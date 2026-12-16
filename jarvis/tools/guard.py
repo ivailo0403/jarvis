@@ -2,7 +2,8 @@
 
 1. Hard blocks: a few actions that could wreck Windows are refused outright
    (formatting disks, deleting system folders, wiping boot config, turning
-   off the antivirus). Not even a "yes" runs these.
+   off the antivirus), and JARVIS can't change its own program, settings or
+   data with its file tools. Not even a "yes" runs these.
 2. Confirmation: a few risky actions (deleting a folder, shell commands that
    delete or uninstall, any shell command after reading a web page, buy/pay
    clicks) are shown to you and run only if you answer yes. Other CONFIRM-risk
@@ -19,6 +20,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
+from ..config import PROJECT_DIR
 from .registry import Risk, Tool, ToolContext
 
 # Shell commands that are refused outright (case-insensitive).
@@ -87,6 +89,9 @@ class Guard:
                     return "it targets your whole user folder"
                 if np == _norm(self.log_path) or np == _norm(self.log_path.parent):
                     return "the action log is protected"
+                for own in (PROJECT_DIR, self.ctx.data_dir):  # so no web page can talk JARVIS into rewriting itself
+                    if np == _norm(own) or np.startswith(_norm(own) + "/"):
+                        return "JARVIS's own program and data folders are protected"
                 if self.ctx.is_windows:
                     # check both the path as written and as resolved (symlinks, ..\)
                     for cand in {np, _norm(str(args[key]))}:

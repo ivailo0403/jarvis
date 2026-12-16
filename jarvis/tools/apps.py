@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import webbrowser
@@ -39,11 +40,14 @@ def _aliases(ctx: ToolContext) -> dict[str, str]:
 
 
 def open_app(ctx: ToolContext, name: str) -> str:
-    target = _aliases(ctx).get(name.lower().strip(), name)
+    target = _aliases(ctx).get(name.lower().strip(), name.strip())
     if ctx.is_windows:
-        # `start` resolves App Paths (chrome, winword, ...) and URI schemes (ms-settings:).
-        subprocess.Popen(["cmd", "/c", "start", "", target], shell=False,
-                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        # Like the Run box: finds App Paths (chrome, winword...), URI schemes (ms-settings:) and files.
+        # No command line in between, so characters like & or " in a name can't start anything else.
+        try:
+            os.startfile(target)  # type: ignore[attr-defined]  # Windows only
+        except OSError:
+            return f"Couldn't find an app called '{name}'. Try its full name, or ask the user where it is installed."
     else:
         exe = shutil.which(target) or target
         subprocess.Popen([exe], start_new_session=True)
@@ -106,15 +110,24 @@ def focus_window(ctx: ToolContext, title: str) -> str:
     return f"Focused: {w.title}"
 
 
+RUNNABLE = re.compile(r"\.(exe|bat|cmd|com|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|hta|msi|msp|scr|pif|lnk|reg|cpl|jar|pyw?)\s*$", re.I)
+
+
 def _open_risk(a: dict, ctx: ToolContext) -> Risk:
-    # Known apps launch freely; an arbitrary program path asks first.
-    name = str(a.get("name", "")).lower().strip()
-    return Risk.SAFE if name in _aliases(ctx) else Risk.CONFIRM
+    """Apps open without asking. After JARVIS has read a web page in this conversation, a program or
+    script by path, a network path or an unusual link type asks first, like shell commands do."""
+    name = str(a.get("name", "")).strip()
+    aliases = _aliases(ctx)
+    if name.lower() in aliases or name in aliases.values() or not ctx.web_seen:
+        return Risk.SAFE
+    scheme = re.match(r"([a-z][a-z0-9+.-]+):", name, re.I)
+    odd_link = bool(scheme) and len(scheme.group(1)) > 1 and scheme.group(1).lower() not in ("http", "https")
+    return Risk.CONFIRM if RUNNABLE.search(name) or name.startswith(("\\\\", "//")) or odd_link else Risk.SAFE
 
 
 def register(reg: Registry) -> None:
     reg.add(Tool("open_app", "Open an application by common name (chrome, notepad, spotify, settings...) or program path.",
-                 params(["name"], name={"type": "string"}), open_app, risk_fn=_open_risk,
+                 params(["name"], name={"type": "string"}), open_app, risk_fn=_open_risk, never_auto=True,
                  describe=lambda a: f"Launch program: {a['name']}"))
     reg.add(Tool("open_url", "Open a website in the default browser.",
                  params(["url"], url={"type": "string"}), open_url, describe=lambda a: f"Open {a['url']}"))

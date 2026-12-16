@@ -56,7 +56,7 @@ tools:
   # command after JARVIS has read a web page, and buy/pay clicks in the browser.
   auto_approve: [open_app, close_app, type_text, press_keys, mouse_click, list_dir, read_file,
                  search_files, write_file, make_dir, move_path]
-  max_rounds: 20
+  max_rounds: 30
 
 browser:
   channel: chrome       # chrome | msedge. JARVIS uses its own profile (data/browser); log in to sites there once.
@@ -86,7 +86,7 @@ voice:
     model: hey_jarvis
     threshold: 0.5
 
-history_messages: 30
+history_messages: 80        # the conversation is cut rarely and deeply: each cut makes the model re-read it
 history_chars: 24000      # rough size limit for the remembered conversation (~4 chars per token)
 
 # Helper servers JARVIS starts by itself when they aren't running (they keep running in the

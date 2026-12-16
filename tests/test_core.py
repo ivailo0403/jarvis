@@ -119,10 +119,23 @@ def test_dry_run_changes_nothing(env):
     assert "dry run" in out and not (env["ws"] / "c.txt").exists()
 
 
-def test_unknown_app_path_asks_known_app_does_not(env):
+def test_apps_open_freely_but_programs_by_path_ask_after_a_web_page(env):
     t = env["reg"].get("open_app")
-    assert t.risk_for({"name": "notepad"}, env["ctx"]).value == "safe"
-    assert t.risk_for({"name": "C:/Users/x/Downloads/thing.exe"}, env["ctx"]).value == "confirm"
+    risk = lambda name: t.risk_for({"name": name}, env["ctx"]).value
+    assert risk("notepad") == risk("C:/Users/x/Downloads/thing.exe") == "safe"
+    env["ctx"].web_seen = True  # a page could have suggested it
+    assert risk("notepad") == risk("spotify") == risk("C:/Users/x/Documents/report.docx") == "safe"
+    for name in ("C:/Users/x/Downloads/thing.exe", "setup.ps1", "\\\\server\\share\\a", "ms-msdt:/id x"):
+        assert risk(name) == "confirm", name
+    assert t.never_auto  # the auto-approve list can't switch that off
+
+
+def test_jarvis_cannot_rewrite_itself(env):
+    from jarvis.config import PROJECT_DIR
+
+    assert run(env, "write_file", path=str(PROJECT_DIR / "jarvis" / "tools" / "guard.py"), content="").startswith("BLOCKED")
+    assert run(env, "write_file", path=str(PROJECT_DIR / "config.yaml"), content="").startswith("BLOCKED")
+    assert run(env, "delete_path", path=str(env["ctx"].data_dir / "llm.key")).startswith("BLOCKED")
 
 
 # ---------------- agent loop ----------------
@@ -177,7 +190,7 @@ def test_agent_recalls_memory_into_system_prompt(env):
 
 
 def test_agent_stops_after_max_rounds(env):
-    loop = [BrainReply("", [ToolCall(str(i), "get_time", {})]) for i in range(20)]
+    loop = [BrainReply("", [ToolCall(str(i), "get_time", {})]) for i in range(DEFAULTS["tools"]["max_rounds"])]
     agent, _ = make_agent(env, loop)
     assert "too many steps" in agent.ask("loop")
 
@@ -480,13 +493,41 @@ def test_old_page_views_are_dropped_before_conversation(env):
     assert "removed" in agent.history[1]["content"] and len(agent.history[2]["content"]) == 1000
 
 
-def test_browser_stops_repeating_itself_on_one_page():
+def test_browser_stops_repeating_only_what_changes_nothing():
     from types import SimpleNamespace
 
     from jarvis.tools.browser import Browser
 
     b = Browser()
     b.page = SimpleNamespace(url="https://example.com/a#top")
-    assert [b.too_often("scroll", 2) for _ in range(3)] == [False, False, True]
+    b.changed = True
+    for _ in range(5):  # steps that change the page can go on (game keys, "next" buttons)
+        assert not b.stuck("click Next")
+        b.result("click Next")
+    b.changed = False
+    for _ in range(3):
+        assert not b.stuck("click Next")
+        b.result("click Next")
+    assert b.stuck("click Next")
     b.page = SimpleNamespace(url="https://example.com/b")
-    assert b.too_often("scroll", 2) is False  # another page starts from zero
+    assert not b.stuck("click Next")  # another page starts from zero
+    b.new_request()
+    b.page = SimpleNamespace(url="https://example.com/a")
+    assert not b.stuck("click Next")  # and so does a new request
+
+
+def test_history_only_grows_while_a_request_runs(env):
+    """Changing earlier messages makes the model server re-read everything after them, which was
+    most of the time a step took. Within a request every prompt must extend the previous one."""
+    from jarvis.tools.registry import Tool, params
+
+    env["reg"].add(Tool("browser_fake", "test page", params([]), lambda ctx: "p" * 1000))
+    steps = [BrainReply("", [ToolCall(str(i), "browser_fake", {})]) for i in range(6)]
+    agent, brain = make_agent(env, [*steps, BrainReply("Done.")])
+    agent.max_chars = 5000  # six page views pass the limit, but not by 1.4 times
+    agent.ask("play the game")
+    for before, after in zip(brain.seen, brain.seen[1:]):
+        assert after[:len(before)] == before
+    # Once the request is over, the history is cut well below the limit, keeping the newest page.
+    pages = [m["content"] for m in agent.history if m["role"] == "tool"]
+    assert pages[-1] == "p" * 1000 and set(pages[:-1]) == {"(old page view removed)"}

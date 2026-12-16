@@ -3,12 +3,12 @@ from .registry import Registry, Risk, Tool, ToolContext
 
 
 def build_registry(cfg: dict) -> Registry:
-    from . import apps, browser, control, files, shell, system
+    from . import apps, browser, control, files, shell, system, wordle
 
     reg = Registry()
     enabled = set((cfg.get("tools") or {}).get("enabled") or ["files", "apps", "shell", "control", "system", "browser"])
     for name, mod in (("system", system), ("files", files), ("apps", apps), ("shell", shell), ("control", control),
-                      ("browser", browser)):
+                      ("browser", browser), ("browser", wordle)):
         if name in enabled:
             mod.register(reg)
     if "browser_open" in reg.tools:

@@ -40,29 +40,39 @@ Everything runs on your own machine. No subscription, no data leaves the PC
 | Brain | Local model through Ollama (default `qwen3.5:9b`). Optional Claude for hard questions with `/cloud ...` |
 | Memory | Every conversation goes to OpenViking, which distils lasting memories (your preferences, habits, past tasks). Each turn, the relevant ones are pulled back in. `/remember`, `/memory` |
 | Files | List, read, search, create, overwrite, append, move, delete (to Recycle Bin) |
-| Apps | Open apps by name (chrome, spotify, settings, ...), open websites, list running programs, close a program, focus a window |
-| Shell | Run any PowerShell command (always asks first) |
+| Apps | Open apps by name (chrome, spotify, settings, ...), list running programs, close a program, focus a window |
+| Browser | Its own Chrome window: open sites, click and type by number, press keys in games, find facts on a page, play and pause videos. Turns down optional cookies and points out pop-ups by itself. `play_wordle` plays the NYT Wordle from start to finish |
+| Shell | Run any PowerShell command (asks first only for risky ones, see below) |
 | Control | Type text, press shortcuts, click, take screenshots |
 | System | Time, CPU/RAM/disk/battery |
 
 ## Safety model
 
-* **Runs without asking:** reading inside your folders (Documents, Desktop,
-  Downloads, the JARVIS workspace), creating *new* files there, opening known
-  apps and websites, system info, memory.
-* **Asks you first (y/N on screen):** overwriting, moving, deleting, running
-  shell commands, closing apps, typing/clicking, launching an unknown program,
-  and *anything at all* outside your folders.
+* **Runs without asking:** everyday work: reading and writing inside your
+  folders (Documents, Desktop, Downloads, the JARVIS workspace; an overwritten
+  file is backed up to `data/backups` first), opening apps, browsing, typing
+  and clicking, ordinary shell commands, system info, memory.
+* **Asks you first:** deleting a folder, or anything outside your folders;
+  shell commands that delete, uninstall or shut down; a buy/pay click in the
+  browser; and, once JARVIS has read a web page in a conversation, every shell
+  command and any program or script opened by path (a page could have
+  suggested it). Passwords and card numbers are left for you to type.
 * **Refused outright, even if you say yes:** formatting disks, deleting system
   folders (`C:\Windows`, `Program Files`), wiping a whole drive or your whole
   user folder, deleting boot config or restore points, turning off the
-  antivirus, erasing its own action log.
+  antivirus, erasing its own action log, and changing its own program,
+  settings or data with its file tools.
 * **Action log:** every call and decision is in `data/actions.jsonl`; type
   `/log` to see the last ten.
-* **Kill switch:** Ctrl+C stops JARVIS. During keyboard/mouse control, slam the
-  mouse into a screen corner to abort.
-* Trust a tool more over time by adding it to `tools.auto_approve` in
-  `config.yaml`. Shell and delete can never be auto-approved.
+* **Kill switch:** the Stop button on the dashboard, or Ctrl+C in the console.
+  During keyboard/mouse control, slam the mouse into a screen corner to abort.
+
+### Why it is quick
+
+A local model spends most of each step *reading*. JARVIS keeps that short:
+the conversation only grows while it works on a request (any change to
+earlier messages makes the model server read everything after them again),
+and after a click or key press on a page it is told only what changed.
 
 ## "Evolves on its own": what that means here
 

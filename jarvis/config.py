@@ -23,7 +23,7 @@ DEFAULTS: dict = {
     "paths": {"data": "data", "workspace": "~/Documents/JARVIS"},
     "files": {"allowed_roots": ["~/Documents", "~/Desktop", "~/Downloads"]},
     # Everyday actions run without asking. The few that always ask are listed in tools/guard.py.
-    "tools": {"enabled": ["files", "apps", "shell", "control", "system", "browser"], "max_rounds": 20,
+    "tools": {"enabled": ["files", "apps", "shell", "control", "system", "browser"], "max_rounds": 30,
               "auto_approve": ["open_app", "close_app", "type_text", "press_keys", "mouse_click", "list_dir",
                                "read_file", "search_files", "write_file", "make_dir", "move_path"]},
     "browser": {"channel": "chrome", "headless": False},  # channel: chrome | msedge
@@ -36,7 +36,7 @@ DEFAULTS: dict = {
         "input_device": "",
         "wake": {"model": "hey_jarvis", "threshold": 0.5},
     },
-    "history_messages": 30,
+    "history_messages": 80,
     "history_chars": 24000,
     # Helper servers to start automatically (see services.py). Empty = start nothing.
     "services": [],
