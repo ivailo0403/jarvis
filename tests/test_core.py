@@ -990,9 +990,14 @@ def _cad_env(env, tmp_path):
 
     progs = {}
     for name, body in (("blender", FAKE_BLENDER), ("freecadcmd", FAKE_FREECAD)):
-        exe = tmp_path / name
-        exe.write_text(body.replace("PYTHON", sys.executable))
-        exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
+        if sys.platform == "win32":  # Windows can't run a #! script: a .cmd hands it to Python instead
+            (tmp_path / f"{name}.py").write_text(body.split("\n", 1)[1])
+            exe = tmp_path / f"{name}.cmd"
+            exe.write_text(f'@"{sys.executable}" "%~dp0{name}.py" %*\n')
+        else:
+            exe = tmp_path / name
+            exe.write_text(body.replace("PYTHON", sys.executable))
+            exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
         progs[name] = str(exe)
     cfg = {**DEFAULTS, "cad": {"blender": progs["blender"], "freecad": progs["freecadcmd"]}}
     env["ctx"].cfg = cfg

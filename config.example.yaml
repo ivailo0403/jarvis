@@ -57,7 +57,7 @@ files:
     - ~/Downloads
 
 tools:
-  enabled: [files, apps, shell, control, system, browser, cad]
+  enabled: [files, apps, shell, control, system, browser, cad, video]
   # These run without asking. Remove a name to be asked first.
   # Always ask: deleting a folder (or anything outside your folders), commands that delete or
   # uninstall, buy/pay clicks in the browser, and running a program or code from the internet.

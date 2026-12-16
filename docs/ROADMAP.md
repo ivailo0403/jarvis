@@ -28,7 +28,8 @@ Built in layers. Each layer should work on its own before the next starts.
 1. **Sees the screen** (built): `screenshot` and `browser_look` hand Claude a
    picture, and after two fruitless rounds JARVIS looks by itself. The local
    brain sees too once llama-server runs with `--mmproj` (`brain.local.vision`)
-2. **Test drive**: about 20 real tasks, fixing whatever fails
+2. **Test drive** (script built: `scripts/test_drive.py`): 22 real tasks in a
+   sandbox, scored, fixing whatever fails
 3. **Learned skills** (built): when a multi-step task works, its steps are
    saved and shown to the brain the next time a similar request comes
 4. **Daily diary** (built) of what JARVIS did, with passwords, keys, codes and
@@ -37,9 +38,11 @@ Built in layers. Each layer should work on its own before the next starts.
 ## v2: tool modules (in this order)
 Each module wraps proven open-source programs, so JARVIS drives them instead
 of reinventing them.
-1. **Video**: Concat (an editor an assistant can drive), FFmpeg (cut, join,
-   convert, shrink, add music), subtitles with faster-whisper, yt-dlp for
-   downloads you're entitled to
+1. **Video** (tools built: `video`, `video_download`): FFmpeg cuts, joins,
+   converts, shrinks to a size, adds music, reshapes for phones and changes
+   speed; faster-whisper writes subtitles; yt-dlp downloads what you're
+   entitled to. Still to come: Concat (an editor an assistant can drive),
+   through the plug-in connector
 2. **Pictures** (tool built: `make_picture`): stable-diffusion.cpp with the
    Vulkan backend, which runs on AMD cards like the RX 5700 XT, with Z-Image
    Turbo (Apache 2.0). The brain pauses while a picture is made (8 GB of video

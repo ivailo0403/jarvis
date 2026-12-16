@@ -3,12 +3,12 @@ from .registry import Registry, Risk, Tool, ToolContext
 
 
 def build_registry(cfg: dict) -> Registry:
-    from . import apps, browser, control, files, shell, system, wordle
+    from . import apps, browser, control, files, shell, system, video, wordle
 
     reg = Registry()
-    enabled = set((cfg.get("tools") or {}).get("enabled") or ["files", "apps", "shell", "control", "system", "browser", "cad"])
+    enabled = set((cfg.get("tools") or {}).get("enabled") or ["files", "apps", "shell", "control", "system", "browser", "cad", "video"])
     for name, mod in (("system", system), ("files", files), ("apps", apps), ("shell", shell), ("control", control),
-                      ("browser", browser), ("browser", wordle)):
+                      ("browser", browser), ("browser", wordle), ("video", video)):
         if name in enabled:
             mod.register(reg)
     if (cfg.get("pictures") or {}).get("command"):  # only once picture making is set up on this PC

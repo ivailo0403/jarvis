@@ -46,6 +46,7 @@ Everything runs on your own machine. No subscription, no data leaves the PC
 | Control | Type text, press shortcuts, click, look at the screen (screenshots reach the brain as pictures) |
 | System | Time, CPU/RAM/disk/battery |
 | Pictures | `make_picture`: pictures from a description on your graphics card (stable-diffusion.cpp, Z-Image Turbo), once set up under `pictures:` |
+| Video | `video`: cut, take a part out, join, convert (also to MP3 or GIF), shrink to fit a size, add music, subtitles from the speech, vertical/square for phones, speed up or slow down, save a frame. Always a new file; the original stays. `video_download` (yt-dlp) for videos you may download, with no logins or copy protection. FFmpeg goes in `tools/ffmpeg` |
 | 3D and CAD | `blender_run` (models, renders, STL/GLB export) and `freecad_run` (precise parts in mm, STL/STEP), once Blender or FreeCAD is installed |
 | Plug-ins | Tools from any MCP server you list under `mcp:` (the same plug-ins Claude uses), as `<server>__<tool>` |
 | Its own record | A daily diary (`read_diary`), and skills: methods that worked, reused next time (`skills`) |

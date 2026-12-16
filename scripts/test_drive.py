@@ -1,0 +1,203 @@
+"""Test drive: about 20 real tasks through JARVIS, silently, scored, with a report.
+
+    python scripts/test_drive.py --brain local
+    python scripts/test_drive.py --brain claude --model claude-haiku-5-5 --max-calls 150
+
+Runs in its own sandbox so nothing touches your real JARVIS: a separate data folder (memory,
+diary, skills, browser profile, action log), a workspace folder `drive-test`, and no voice.
+Nothing is sent to anyone and nothing is bought. Every "may I?" is answered no and counted,
+since none of these tasks should need one. The model servers and your Claude key are the real
+ones (reading the key from data/anthropic.key, never printing it).
+Writes drive-report-<brain>.md and .json in the sandbox folder.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import shutil
+import sys
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from jarvis.agent import Agent  # noqa: E402
+from jarvis.brain import build_brains  # noqa: E402
+from jarvis.config import PROJECT_DIR, load_config, resolve_dir  # noqa: E402
+from jarvis.memory.local import LocalMemory  # noqa: E402
+from jarvis.tools import Guard, ToolContext, build_registry  # noqa: E402
+
+
+@dataclass
+class Task:
+    ask: str
+    check: Callable[[str, "Drive"], bool]
+    needs: str = ""  # a tool that must exist, else the task is skipped
+    new: bool = False  # start a fresh conversation first
+
+
+@dataclass
+class Drive:
+    ws: Path
+    steps: list[str] = field(default_factory=list)
+
+
+def has(*words: str) -> Callable[[str, Drive], bool]:
+    return lambda answer, d: all(w.lower() in answer.lower() for w in words)
+
+
+def used(tool: str, also: Callable[[str, Drive], bool] | None = None) -> Callable[[str, Drive], bool]:
+    return lambda answer, d: any(s.startswith(tool) for s in d.steps) and (also is None or also(answer, d))
+
+
+TASKS = [
+    Task("What time is it?", lambda a, d: bool(re.search(r"\b\d{1,2}[:.]\d{2}\b|o'clock", a))),
+    Task("How much memory does this PC have, and how much is free?", lambda a, d: bool(re.search(r"\bGB\b|gigabyte", a, re.I))),
+    Task("Create a file notes.txt in the drive-test folder of your workspace with the text: test drive one",
+         lambda a, d: (d.ws / "notes.txt").exists() and "test drive one" in (d.ws / "notes.txt").read_text()),
+    Task("Read that file back to me.", has("test drive one")),
+    Task("Rename notes.txt in the drive-test folder to notes-old.txt.",
+         lambda a, d: (d.ws / "notes-old.txt").exists() and not (d.ws / "notes.txt").exists()),
+    Task("List the files in the drive-test folder.", has("notes-old.txt")),
+    Task("Delete notes-old.txt from the drive-test folder.", lambda a, d: not (d.ws / "notes-old.txt").exists()),
+    Task("Which program is using the most memory right now?", used("list_running")),
+    Task("Open Notepad.", used("open_app"), new=True),
+    Task("Close Notepad.", used("close_app")),
+    Task("Search the web: how tall is the Burj Khalifa?", has("828"), new=True),
+    Task("On Wikipedia, in what year was the Eiffel Tower completed?", has("1889"), new=True),
+    Task("Open the BBC weather page for Sofia and tell me tomorrow's highest temperature.",
+         lambda a, d: bool(re.search(r"-?\d+\s*°|\d+\s*degrees", a)), new=True),
+    Task("Take a look at my screen and tell me which windows are open.", used("screenshot"), new=True),
+    Task("Look at the browser page and describe its layout in one sentence.", used("browser_look"), needs="browser_look"),
+    Task("Make a picture of a red bicycle leaning on a stone wall, watercolour.", used("make_picture"), needs="make_picture", new=True),
+    Task("In FreeCAD, make a 20 mm cube with a 5 mm hole straight through the middle, for 3D printing.",
+         used("freecad_run", has("20")), needs="freecad_run", new=True),
+    Task("In Blender, make a simple low-poly tree and show me a render.", used("blender_run"), needs="blender_run", new=True),
+    Task("How long is the video clip.mp4 in the drive-test folder?",
+         used("video", lambda a, d: bool(re.search(r"0:06|\b6 ?s|six seconds|6 seconds", a))), needs="video", new=True),
+    Task("Make that clip vertical for my phone.", lambda a, d: any(d.ws.glob("clip-vertical*.mp4")), needs="video"),
+    Task("What did you do in the last few minutes? Check your diary.", used("read_diary"), new=True),
+    Task("What skills have you saved so far?", used("skills")),
+]
+
+
+def _make_clip(cfg: dict, out: Path) -> None:
+    """A 6-second test video with a tone, for the video tasks (skipped when FFmpeg is missing)."""
+    import subprocess
+
+    from jarvis.tools import video
+
+    try:
+        ffmpeg = video._find(ToolContext(workspace=out.parent, allowed_roots=[out.parent], data_dir=out.parent, cfg=cfg), "ffmpeg")
+    except video.VideoError:
+        return
+    subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=1280x720:rate=30:d=6",
+                    "-f", "lavfi", "-i", "sine=frequency=440:d=6", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
+                    "-shortest", str(out)], check=False, stdin=subprocess.DEVNULL)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--brain", choices=["local", "claude", "auto"], default="local")
+    ap.add_argument("--model", default="claude-haiku-5-5")
+    ap.add_argument("--max-calls", type=int, default=150, help="stop using Claude after this many requests to it")
+    ap.add_argument("--only", default="", help="comma-separated task numbers to run")
+    args = ap.parse_args()
+
+    cfg = load_config()
+    real_data = resolve_dir(cfg["paths"]["data"])
+    workspace = resolve_dir(cfg["paths"]["workspace"])
+    sandbox = workspace / "drive-test"
+    shutil.rmtree(sandbox, ignore_errors=True)
+    sandbox.mkdir(parents=True)
+    _make_clip(cfg, sandbox / "clip.mp4")
+    data = workspace / "drive-test-data"  # its own memory, diary, skills, browser profile and log
+    shutil.rmtree(data, ignore_errors=True)
+    data.mkdir(parents=True)
+
+    memory = LocalMemory(data / "memory.sqlite3")
+    roots = [workspace] + [resolve_dir(r) for r in cfg["files"]["allowed_roots"]]
+    ctx = ToolContext(workspace=workspace, allowed_roots=roots, data_dir=data, cfg=cfg, memory=memory)
+    asked: list[str] = []
+    guard = Guard(ctx, lambda s: asked.append(s) or False, data / "actions.jsonl",
+                  auto_approve=set(cfg["tools"].get("auto_approve") or []))
+    brain, cloud = build_brains(cfg)
+    cloud.key_file = real_data / "anthropic.key"
+    cloud.model = args.model
+    calls = {"n": 0}
+    if args.brain != "local":
+        inner = cloud.chat
+
+        def counted(messages, tools):
+            calls["n"] += 1
+            if calls["n"] > args.max_calls:
+                from jarvis.brain.base import BrainError
+
+                raise BrainError("test-drive budget for Claude used up")
+            return inner(messages, tools)
+
+        cloud.chat = counted
+    steps: list[str] = []
+    agent = Agent(brain, memory, build_registry(cfg), guard, ctx, cfg, cloud=cloud,
+                  on_tool=lambda name, summary: steps.append(f"{name}: {summary}"))
+    agent.set_brain(args.brain, args.model if args.brain != "local" else None)
+
+    only = {int(x) for x in args.only.split(",") if x.strip()}
+    rows = []
+    for i, task in enumerate(TASKS, 1):
+        if only and i not in only:
+            continue
+        if task.needs and agent.registry.get(task.needs) is None:
+            rows.append({"n": i, "ask": task.ask, "result": "skipped", "why": f"{task.needs} isn't set up"})
+            print(f"{i:2}. SKIP  {task.ask}")
+            continue
+        if task.new:
+            agent.reset()
+        steps.clear()
+        asked_before = len(asked)
+        began = time.monotonic()
+        try:
+            answer = agent.ask(task.ask)
+        except Exception as e:
+            answer = f"(crashed: {type(e).__name__}: {e})"
+        seconds = time.monotonic() - began
+        d = Drive(ws=sandbox, steps=[s.split(":", 1)[0] for s in steps])
+        try:
+            ok = bool(task.check(answer, d))
+        except Exception:
+            ok = False
+        rows.append({"n": i, "ask": task.ask, "result": "pass" if ok else "fail", "seconds": round(seconds, 1),
+                     "brain": agent.answered_by, "steps": steps[:], "asked": asked[asked_before:], "answer": answer[:600]})
+        print(f"{i:2}. {'PASS' if ok else 'FAIL'}  {seconds:5.1f}s  {task.ask}")
+    passed = sum(r["result"] == "pass" for r in rows)
+    ran = sum(r["result"] != "skipped" for r in rows)
+    out = sandbox.parent / f"drive-report-{args.brain}"
+    out.with_suffix(".json").write_text(json.dumps(rows, indent=1, ensure_ascii=False), encoding="utf-8")
+    lines = [f"# Test drive: {args.brain}" + (f" ({args.model})" if args.brain != "local" else ""),
+             f"{passed}/{ran} passed, {len(rows) - ran} skipped, {len(asked)} asks, Claude requests: {calls['n']}", ""]
+    for r in rows:
+        lines.append(f"## {r['n']}. {r['result'].upper()}: {r['ask']}")
+        if r["result"] == "skipped":
+            lines.append(f"- {r['why']}")
+            continue
+        lines.append(f"- {r['seconds']} s, answered by {r['brain'] or 'nobody'}")
+        lines += [f"- step: {s}" for s in r["steps"][:15]]
+        lines += [f"- ASKED: {s}" for s in r["asked"]]
+        lines.append(f"- answer: {r['answer']}")
+    out.with_suffix(".md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"\n{passed}/{ran} passed. Report: {out.with_suffix('.md')}")
+    try:
+        from jarvis.tools.browser import BROWSER
+
+        BROWSER.close()
+    except Exception:
+        pass
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -25,6 +25,7 @@ class ToolContext:
     memory: Any = None
     web_seen: bool = False  # True once a web page was read in this conversation
     image: dict | None = None  # a picture the last tool took (tools/pictures.py), shown to a brain that can see
+    stopped: Callable[[], bool] | None = None  # True once the user pressed Stop: long jobs (video, pictures) end early
     is_windows: bool = field(default_factory=lambda: platform.system() == "Windows")
 
     def resolve(self, path: str) -> Path:

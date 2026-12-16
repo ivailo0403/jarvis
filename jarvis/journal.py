@@ -155,12 +155,12 @@ class Skills:
     def listing(self) -> str:
         if not self.items:
             return "No saved skills yet. A request that works in two steps or more is saved as one."
-        recent = sorted(self.items, key=lambda s: -s["last"])
+        recent = sorted(reversed(self.items), key=lambda s: -s["last"])  # newest first, also when two share a time
         return "\n".join(f"{i}. '{s['ask']}': {' -> '.join(s['steps'])[:200]} (worked {s.get('ok', 1)}x)"
                          for i, s in enumerate(recent, 1))
 
     def forget(self, number: int) -> str:
-        recent = sorted(self.items, key=lambda s: -s["last"])
+        recent = sorted(reversed(self.items), key=lambda s: -s["last"])  # newest first, also when two share a time
         if not 1 <= int(number) <= len(recent):
             return f"There is no skill number {number}. Use skills with action=list to see them."
         gone = recent[int(number) - 1]

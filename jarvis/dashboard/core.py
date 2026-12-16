@@ -98,6 +98,7 @@ class Core:
         # The dashboard answers "may I?" questions and shows tool activity itself.
         agent.guard.confirm = self.confirm
         agent.on_tool = self.on_tool
+        agent.ctx.stopped = self._stop.is_set  # long tool jobs (video, pictures) check this and end early
         # Everything the agent does runs on this one thread. Browser automation insists on it:
         # the thread that opens the browser must make every later call.
         self._jobs: queue.Queue = queue.Queue()
