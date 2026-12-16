@@ -62,6 +62,13 @@ class LocalMemory:
                                    (limit,)).fetchall()
         return ["Fact: " + r[0][:400] for r in rows]
 
+    def since(self, ts: float) -> list[tuple[str, str, str]]:
+        """Everything added from `ts` on, oldest first, as (kind, role, text). Used to hand over
+        to the real memory store when it comes up after JARVIS has already started talking."""
+        with self._lock:
+            return self.db.execute("SELECT kind, role, text FROM notes WHERE CAST(ts AS REAL) >= ? ORDER BY rowid",
+                                   (ts,)).fetchall()
+
     def facts(self) -> list[str]:
         with self._lock:
             return [r[0] for r in self.db.execute("SELECT text FROM notes WHERE kind='fact' ORDER BY ts").fetchall()]

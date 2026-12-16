@@ -252,7 +252,7 @@ def test_sleep_only_touches_its_own_servers(tmp_path):
                   {"root": tmp_path, "data": tmp_path, "home": tmp_path}, tmp_path / "logs")
     assert power._owned_pids(power.services[0]) == []
     assert power.sleep() == {"brain": True}
-    assert power.service_status() == [{"name": "brain", "up": False}]
+    assert power.service_status() == [{"name": "brain", "up": False, "starting": False}]
 
 
 # ---------------- one thread, stop, start-up, quit ----------------
@@ -361,9 +361,156 @@ def test_quit_turns_everything_off(dash):
         httpx.get(dash.url + "health", timeout=1)
 
 
+def test_memory_gets_time_to_learn_before_its_server_is_stopped(dash):
+    order = []
+
+    class Settling(FakeStore):
+        def commit(self):
+            order.append("commit")
+
+        def settle(self, timeout):
+            order.append("settle")
+
+    dash.core.agent.memory.close()
+    dash.core.agent.memory = Settling()
+    dash.power.cfg["services"] = [{"name": "brain", "health": "http://127.0.0.1:9/health", "command": ["x"]}]
+    dash.power.sleep = lambda: order.append("servers stopped")
+    assert dash.client.post("/api/sleep", json={}).status_code == 202
+    wait_for(lambda: "servers stopped" in order)
+    assert order == ["commit", "settle", "servers stopped"]
+    wait_for(lambda: not dash.power.changing)
+    del order[:]
+    from jarvis.dashboard.__main__ import running
+
+    assert running(dash.url) == "ok" and running("http://127.0.0.1:9/") == ""
+    assert dash.client.post("/api/quit", json={}).status_code == 202
+    wait_for(lambda: dash.quitting)
+    assert order == ["commit", "settle", "servers stopped"]
+
+
 def test_quit_can_leave_the_helper_servers_running(dash):
     slept = []
     dash.power.sleep = lambda: slept.append(True)
     assert dash.client.post("/api/quit", json={"servers": "keep"}).status_code == 202
     wait_for(lambda: dash.quitting)
     assert dash.core._closed and slept == []
+
+
+# ---------------- memory that joins after the start ----------------
+class FakeStore:
+    name = "openviking"
+
+    def __init__(self):
+        self.turns, self.facts, self.closed = [], [], False
+
+    def record(self, role, text):
+        self.turns.append((role, text))
+
+    def remember(self, fact):
+        self.facts.append(fact)
+
+    def recall(self, query, limit=5):
+        return []
+
+    def recent(self, limit=12):
+        return [f"Fact: {f}" for f in self.facts][::-1]
+
+    def commit(self):
+        pass
+
+    def close(self):
+        self.closed = True
+
+
+def test_real_memory_takes_over_and_gets_what_was_said_meanwhile(dash):
+    old = dash.core.agent.memory
+    old.remember("something from an earlier day")  # before this start: must not be carried over
+    dash.core.started = time.time()
+    dash.brain.replies.append(BrainReply("Good evening."))
+    dash.core.chat("hello there")
+    dash.client.post("/api/remember", json={"fact": "The user likes tea"})
+    dash.core.set_memory_note("Long-term memory is still starting. It joins in a moment.")
+    assert dash.client.get("/api/status").json()["memory_note"].startswith("Long-term memory is still starting")
+
+    store = FakeStore()
+    dash.core.adopt_memory(store)
+    assert store.turns == [("user", "hello there"), ("assistant", "Good evening.")]
+    assert store.facts == ["The user likes tea"]
+    assert dash.core.agent.memory is store and dash.core.agent.ctx.memory is store
+    st = dash.client.get("/api/status").json()
+    assert st["memory"] == "openviking" and st["memory_note"] == ""
+    assert dash.client.get("/api/memory").json()["memories"] == ["Fact: The user likes tea"]
+    with pytest.raises(Exception):  # the stand-in was closed
+        old.recall("anything")
+    dash.core.agent.memory = old.__class__(old.path)  # give the fixture something to close
+
+
+class SlowPower(Power):
+    """Pretend servers: the brain needs a moment, the memory server needs longer (or never comes)."""
+
+    def __init__(self, tmp_path, memory_comes=True):
+        cfg = {"services": [{"name": "brain", "health": "http://127.0.0.1:11434/health", "command": ["x"]},
+                            {"name": "memory", "health": "http://127.0.0.1:1933/health", "command": ["x"]}]}
+        super().__init__(cfg, {"root": tmp_path, "data": tmp_path, "home": tmp_path}, tmp_path / "logs")
+        self.up, self.memory_comes = set(), memory_comes
+
+    def wake(self, say=lambda m: None):
+        self.starting = {"brain", "memory"}
+        time.sleep(0.3)
+        self.up.add("brain")
+        self.starting.discard("brain")
+        time.sleep(0.8)
+        if self.memory_comes:
+            self.up.add("memory")
+        self.starting.discard("memory")
+        return {"brain": True, "memory": self.memory_comes}
+
+
+def start_up(tmp_path, monkeypatch, power, store):
+    import copy
+
+    import jarvis.__main__  # noqa: F401  (loaded first, so build() keeps the real build_memory)
+    import jarvis.dashboard.__main__ as launcher
+    import jarvis.memory
+    import jarvis.services
+
+    cfg = copy.deepcopy(DEFAULTS)
+    cfg["paths"] = {"data": str(tmp_path / "data"), "workspace": str(tmp_path / "ws")}
+    cfg["files"]["allowed_roots"] = [str(tmp_path / "ws")]
+    cfg["services"] = power.cfg["services"]
+    cfg["voice"]["tts"]["enabled"] = False
+    up = lambda url, timeout=2.0: ("1933" in url and "memory" in power.up) or ("11434" in url and "brain" in power.up)
+    monkeypatch.setattr(jarvis.services, "ready", up)
+    monkeypatch.setattr(jarvis.memory, "build_memory", lambda cfg, data: store)
+    monkeypatch.setattr(launcher, "MEMORY_POLL", 0.05)
+    monkeypatch.setattr(launcher, "MEMORY_PATIENCE", 0.2)
+    d = Dashboard(None, power, port=0)
+    began = time.time()
+    threading.Thread(target=launcher.bring_up, args=(cfg, d, power, False), daemon=True).start()
+    wait_for(lambda: d.core is not None)
+    return d, time.time() - began
+
+
+def test_jarvis_is_ready_when_the_brain_is_and_memory_joins_later(tmp_path, monkeypatch):
+    power, store = SlowPower(tmp_path), FakeStore()
+    d, took = start_up(tmp_path, monkeypatch, power, store)
+    try:
+        assert 0.25 < took < 1.0  # after the brain (0.3 s), not after the memory server (1.1 s)
+        assert d.core.agent.memory.name == "local" and "still starting" in d.core.memory_note
+        assert d.status()["services"][1] == {"name": "memory", "up": False, "starting": True}
+        wait_for(lambda: d.core.agent.memory is store)
+        assert d.core.memory_note == "" and not d.core.memory_warn
+    finally:
+        d.core.close()
+        d.httpd.server_close()
+
+
+def test_a_memory_server_that_never_comes_is_said_plainly(tmp_path, monkeypatch):
+    power = SlowPower(tmp_path, memory_comes=False)
+    d, _ = start_up(tmp_path, monkeypatch, power, FakeStore())
+    try:
+        wait_for(lambda: d.core.memory_warn)
+        assert "simple local memory" in d.core.memory_note and d.core.agent.memory.name == "local"
+    finally:
+        d.core.close()
+        d.httpd.server_close()

@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlparse
 
-from ..services import _fill, ready, start_all
+from ..services import _fill, ready, start
 
 GIB = 1024 ** 3
 
@@ -28,6 +28,7 @@ class Power:
         self._cache: tuple[float, list[dict[str, Any]]] = (0.0, [])
         self._lock = threading.Lock()
         self.changing = False
+        self.starting: set[str] = set()  # servers that are being started right now
 
     @property
     def services(self) -> list[dict]:
@@ -44,7 +45,8 @@ class Power:
                     ups = list(pool.map(lambda s: ready(s["health"], timeout=0.6), services))
             else:
                 ups = [ready(s["health"], timeout=0.6) for s in services]
-            rows = [{"name": s["name"], "up": up} for s, up in zip(services, ups)]
+            rows = [{"name": s["name"], "up": up, "starting": not up and s["name"] in self.starting}
+                    for s, up in zip(services, ups)]
             self._cache = (time.time(), rows)
             return rows
 
@@ -133,9 +135,28 @@ class Power:
         return out
 
     def wake(self, say: Callable[[str], None] = lambda m: None) -> dict[str, bool]:
-        out = start_all(self.cfg, self.places, self.log_dir, say)
+        """Start whatever isn't running, in the configured order. Returns {name: ready}."""
+        waiting = [s for s in self.services if not ready(s["health"], timeout=0.6)]
+        self.starting = {s["name"] for s in waiting}
         self._cache = (0.0, [])
+        out = {s["name"]: True for s in self.services}
+        try:
+            for svc in waiting:
+                out[svc["name"]] = start(svc, self.places, self.log_dir, say)
+                self.starting.discard(svc["name"])
+                self._cache = (0.0, [])
+        finally:
+            self.starting = set()
+            self._cache = (0.0, [])
         return out
+
+    def service_for(self, url: str) -> str | None:
+        """Name of the configured server that listens where `url` points (matched by port)."""
+        port = urlparse(url).port
+        for s in self.services:
+            if port and urlparse(s["health"]).port == port:
+                return s["name"]
+        return None
 
 
 def open_app_window(url: str, size: str = "maximized") -> None:
