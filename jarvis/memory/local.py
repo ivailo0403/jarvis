@@ -55,6 +55,13 @@ class LocalMemory:
             ).fetchall()
         return [("Fact: " if k == "fact" else "Earlier: ") + t[:400] for k, t in rows]
 
+    def recent(self, limit: int = 12) -> list[str]:
+        """Saved facts, newest first. The conversation log is left out: that is for search."""
+        with self._lock:
+            rows = self.db.execute("SELECT text FROM notes WHERE kind='fact' ORDER BY rowid DESC LIMIT ?",
+                                   (limit,)).fetchall()
+        return ["Fact: " + r[0][:400] for r in rows]
+
     def facts(self) -> list[str]:
         with self._lock:
             return [r[0] for r in self.db.execute("SELECT text FROM notes WHERE kind='fact' ORDER BY ts").fetchall()]

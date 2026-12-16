@@ -305,8 +305,15 @@ class Core:
         return rows[::-1]
 
     def memories(self, query: str, limit: int = 12) -> list[str]:
+        """Search memory. With no query, show what is stored, newest first."""
+        memory = self.agent.memory
         try:
-            return self.agent.memory.recall(query or "the user's preferences, habits, plans and facts", limit=limit)
+            if query:
+                return memory.recall(query, limit=limit)
+            recent = getattr(memory, "recent", None)
+            found = recent(limit) if recent else []
+            # A store without recent(), or with nothing to list yet: fall back to a broad search.
+            return found or memory.recall("the user's preferences, habits, plans and facts", limit=limit)
         except Exception as e:
             return [f"(memory search failed: {e})"]
 
