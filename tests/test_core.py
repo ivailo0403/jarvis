@@ -277,6 +277,64 @@ def test_openviking_recent_lists_real_memories_newest_first():
     assert mem.recent() == []
 
 
+class FakeViking:
+    """An OpenViking client whose server can go down or forget its sessions."""
+
+    def __init__(self):
+        self.up, self.sessions, self.commits = True, {}, []
+
+    def create_session(self, session_id):
+        if not self.up:
+            raise ConnectionError("down")
+        self.sessions[session_id] = []
+
+    def session(self, session_id):
+        outer = self
+
+        class Session:
+            def add_message(self, role, content):
+                if not outer.up:
+                    raise ConnectionError("down")
+                outer.sessions[session_id].append((role, content))  # KeyError when the session is gone
+
+            def commit(self):
+                if not outer.up:
+                    raise ConnectionError("down")
+                outer.commits.append(session_id)
+
+        return Session()
+
+
+@pytest.fixture
+def viking():
+    from jarvis.memory.openviking_store import OpenVikingMemory
+
+    mem = OpenVikingMemory.__new__(OpenVikingMemory)
+    mem.client, mem.session_id, mem.commit_every, mem._pending, mem._unsent = FakeViking(), "jarvis-1", 20, 0, []
+    mem.client.create_session("jarvis-1")
+    return mem
+
+
+def test_openviking_remember_alone_is_committed(viking):
+    viking.remember("I like tea")
+    assert viking.client.commits == ["jarvis-1"]
+
+
+def test_openviking_survives_a_lost_session_and_a_stopped_server(viking):
+    c = viking.client
+    c.sessions.clear()  # restarted without its sessions: a new one is made
+    viking.record("user", "one")
+    assert viking.session_id != "jarvis-1" and c.sessions[viking.session_id] == [("user", "one")]
+    c.up = False  # stopped: the conversation goes on, nothing raises and nothing is lost
+    viking.record("assistant", "two")
+    with pytest.raises(ConnectionError):  # but never claim a fact was saved
+        viking.remember("I like tea")
+    c.up = True
+    viking.record("user", "three")
+    assert [text for _, text in c.sessions[viking.session_id]] == ["one", "two", "three"]
+    viking.settle(1)  # the fake has no wait_processed: quiet on errors
+
+
 # ---------------- brain wire formats ----------------
 def test_ollama_round_trip():
     msgs = [{"role": "user", "content": "hi"},

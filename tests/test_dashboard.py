@@ -481,6 +481,7 @@ def start_up(tmp_path, monkeypatch, power, store):
     cfg["voice"]["tts"]["enabled"] = False
     up = lambda url, timeout=2.0: ("1933" in url and "memory" in power.up) or ("11434" in url and "brain" in power.up)
     monkeypatch.setattr(jarvis.services, "ready", up)
+    monkeypatch.setattr("jarvis.dashboard.power.ready", up)  # or a real server on this PC answers
     monkeypatch.setattr(jarvis.memory, "build_memory", lambda cfg, data: store)
     monkeypatch.setattr(launcher, "MEMORY_POLL", 0.05)
     monkeypatch.setattr(launcher, "MEMORY_PATIENCE", 0.2)

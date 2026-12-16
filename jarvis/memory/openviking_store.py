@@ -64,21 +64,43 @@ class OpenVikingMemory:
         self.session_id = f"{session_prefix}-{time.strftime('%Y%m%d-%H%M%S')}"
         self.client.create_session(session_id=self.session_id)
         self._pending = 0
+        self._unsent: list[tuple[str, str]] = []
 
     def _session(self):
         return self.client.session(session_id=self.session_id)
 
+    def _send(self, role: str, text: str) -> None:
+        """Add one message. If the session is gone, start a new one and try once more."""
+        try:
+            self._session().add_message(role=role, content=text)
+        except Exception:
+            fresh = f"{self.session_id.split('_')[0]}_{time.time_ns()}"
+            self.client.create_session(session_id=fresh)  # raises when the server itself is down
+            self.session_id = fresh
+            self._session().add_message(role=role, content=text)
+        self._pending += 1
+
     def record(self, role: str, text: str) -> None:
         if not text.strip():
             return
-        self._session().add_message(role="user" if role == "user" else "assistant", content=text)
-        self._pending += 1
-        if self._pending >= self.commit_every:
-            self.commit()
+        # A memory server that is down must not break the conversation: keep the line, send it later.
+        self._unsent = [*self._unsent, ("user" if role == "user" else "assistant", text)][-200:]
+        try:
+            self._flush()
+            if self._pending >= self.commit_every:
+                self.commit()
+        except Exception:
+            pass
+
+    def _flush(self) -> None:
+        while self._unsent:
+            self._send(*self._unsent[0])
+            self._unsent.pop(0)
 
     def remember(self, fact: str) -> None:
         # Recorded as an explicit user statement, then committed so it is extracted now.
-        self._session().add_message(role="user", content=f"Please remember this about me permanently: {fact}")
+        # Raises when it can't be saved, so nobody is told "saved" when it wasn't.
+        self._send("user", f"Please remember this about me permanently: {fact}")
         self.commit()
 
     def recall(self, query: str, limit: int = 5) -> list[str]:
@@ -114,12 +136,19 @@ class OpenVikingMemory:
             return []
 
     def commit(self) -> None:
+        self._flush()
         if self._pending == 0:
             return
+        self._session().commit()
+        self._pending = 0
+
+    def settle(self, timeout: float = 30.0) -> None:
+        """Wait until the server has finished learning from what was committed. Only a courtesy:
+        its queue is on disk, and unfinished work resumes when it starts again."""
         try:
-            self._session().commit()
-        finally:
-            self._pending = 0
+            self.client.wait_processed(timeout=timeout)
+        except Exception:
+            pass
 
     def close(self) -> None:
         try:
