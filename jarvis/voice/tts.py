@@ -17,7 +17,11 @@ def _clean(text: str) -> str:
 
 
 class PiperTTS:
-    def __init__(self, voice: str = "en_GB-alan-medium", voices_dir: str | Path = "voices", use_cuda: bool = False):
+    def __init__(self, voice: str = "en_GB-alan-medium", voices_dir: str | Path = "voices", use_cuda: bool = False,
+                 device: str | int | None = None):
+        from .audio import pick_device
+
+        self.device = pick_device(device, "output")
         try:
             from piper_tts import PiperVoice
         except ImportError:  # piper-tts < 1.9
@@ -44,5 +48,5 @@ class PiperTTS:
         with wave.open(buf, "rb") as wf:
             rate = wf.getframerate()
             audio = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16)
-        sd.play(audio, rate)
+        sd.play(audio, rate, device=self.device)
         sd.wait()

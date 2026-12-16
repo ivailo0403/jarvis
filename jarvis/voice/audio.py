@@ -10,6 +10,53 @@ import numpy as np
 RATE = 16_000
 BLOCK = 1280  # 80 ms, what openWakeWord wants
 
+# On Windows every device is listed once per sound system; MME resamples for us, so prefer it.
+HOSTAPI_PREFERENCE = ["MME", "Windows DirectSound", "Windows WASAPI", "Windows WDM-KS"]
+
+_input_device: int | None = None
+
+
+def pick_device(name: str | int | None, kind: str = "output") -> int | None:
+    """Turn a device name (any part of it, any case) into a sounddevice index. None/'' = Windows default."""
+    if name in (None, ""):
+        return None
+    if isinstance(name, int) or str(name).isdigit():
+        return int(name)
+    import sounddevice as sd
+
+    channels = "max_output_channels" if kind == "output" else "max_input_channels"
+    apis = [a["name"] for a in sd.query_hostapis()]
+    hits = [(i, d) for i, d in enumerate(sd.query_devices())
+            if d[channels] > 0 and str(name).lower() in d["name"].lower()]
+    if not hits:
+        raise ValueError(f"No {kind} device matching {name!r}. Run: python -m jarvis --devices")
+
+    def rank(hit):
+        api = apis[hit[1]["hostapi"]]
+        return HOSTAPI_PREFERENCE.index(api) if api in HOSTAPI_PREFERENCE else len(HOSTAPI_PREFERENCE)
+
+    return sorted(hits, key=rank)[0][0]
+
+
+def list_devices() -> str:
+    import sounddevice as sd
+
+    apis = [a["name"] for a in sd.query_hostapis()]
+    out_default, in_default = sd.default.device
+    rows = []
+    for i, d in enumerate(sd.query_devices()):
+        if apis[d["hostapi"]] != "MME":
+            continue  # the same devices repeat under other sound systems
+        kinds = ("out" if d["max_output_channels"] else "") + (" in" if d["max_input_channels"] else "")
+        mark = " (default)" if i in (out_default, in_default) else ""
+        rows.append(f"{i:>3}  [{kinds.strip():^6}]  {d['name']}{mark}")
+    return "\n".join(rows)
+
+
+def set_input_device(name: str | int | None) -> None:
+    global _input_device
+    _input_device = pick_device(name, "input")
+
 
 def _stream(q: "queue.Queue[np.ndarray]"):
     import sounddevice as sd
@@ -17,7 +64,8 @@ def _stream(q: "queue.Queue[np.ndarray]"):
     def cb(indata, frames, t, status):
         q.put(indata[:, 0].copy())
 
-    return sd.InputStream(samplerate=RATE, channels=1, dtype="int16", blocksize=BLOCK, callback=cb)
+    return sd.InputStream(samplerate=RATE, channels=1, dtype="int16", blocksize=BLOCK, callback=cb,
+                          device=_input_device)
 
 
 def record_while_held(key: str, max_seconds: float = 60) -> np.ndarray:

@@ -74,6 +74,10 @@ voice:
     voices_dir: voices
     use_cuda: false
   push_to_talk_key: right ctrl
+  # Which speakers/headphones and microphone to use: any part of the name shown by
+  #   python -m jarvis --devices      (empty = the Windows default)
+  output_device: ""
+  input_device: ""
   wake:
     model: hey_jarvis
     threshold: 0.5

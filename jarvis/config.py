@@ -28,6 +28,8 @@ DEFAULTS: dict = {
         "stt": {"model": "large-v3-turbo", "device": "auto", "language": "en"},
         "tts": {"enabled": True, "voice": "en_GB-alan-medium", "voices_dir": "voices", "use_cuda": False},
         "push_to_talk_key": "right ctrl",
+        "output_device": "",  # part of the device name, e.g. "Headphones"; empty = Windows default
+        "input_device": "",
         "wake": {"model": "hey_jarvis", "threshold": 0.5},
     },
     "history_messages": 30,

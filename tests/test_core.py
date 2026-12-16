@@ -305,3 +305,26 @@ def test_brain_key_read_from_data_dir(tmp_path):
     (tmp_path / "llm.key").write_text("s3cret\n")
     brain, _ = build_brains({"brain": {"local": {"backend": "openai"}}, "paths": {"data": str(tmp_path)}})
     assert brain._http.headers["Authorization"] == "Bearer s3cret"
+
+
+def test_pick_device_prefers_mme_and_matches_any_case(monkeypatch):
+    import sys
+    import types
+
+    fake = types.SimpleNamespace(
+        query_hostapis=lambda: [{"name": "MME"}, {"name": "Windows WASAPI"}],
+        query_devices=lambda: [
+            {"name": "Speakers (High Definition Audio)", "hostapi": 0, "max_output_channels": 2, "max_input_channels": 0},
+            {"name": "Headphones (HyperX Cloud)", "hostapi": 1, "max_output_channels": 2, "max_input_channels": 0},
+            {"name": "Headphones (HyperX Cloud)", "hostapi": 0, "max_output_channels": 2, "max_input_channels": 0},
+            {"name": "Microphone (Trust GXT 232)", "hostapi": 0, "max_output_channels": 0, "max_input_channels": 1},
+        ],
+    )
+    monkeypatch.setitem(sys.modules, "sounddevice", fake)
+    from jarvis.voice.audio import pick_device
+
+    assert pick_device("headphones") == 2  # the MME copy, not WASAPI
+    assert pick_device("trust", "input") == 3
+    assert pick_device("") is None and pick_device("5") == 5
+    with pytest.raises(ValueError):
+        pick_device("trust", "output")

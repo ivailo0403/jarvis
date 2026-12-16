@@ -83,6 +83,9 @@ def load_voice(cfg: dict, need_ears: bool):
     v = cfg["voice"]
     ears = mouth = None
     if need_ears:
+        from .voice.audio import set_input_device
+
+        set_input_device(v.get("input_device"))
         from .voice.stt import WhisperSTT
 
         with console.status("Loading speech recognition..."):
@@ -91,7 +94,8 @@ def load_voice(cfg: dict, need_ears: bool):
         try:
             from .voice.tts import PiperTTS
 
-            mouth = PiperTTS(v["tts"]["voice"], resolve_dir(v["tts"]["voices_dir"]), v["tts"].get("use_cuda", False))
+            mouth = PiperTTS(v["tts"]["voice"], resolve_dir(v["tts"]["voices_dir"]), v["tts"].get("use_cuda", False),
+                             device=v.get("output_device"))
         except Exception as e:
             console.print(f"[yellow]Voice output off: {e}[/yellow]")
     return ears, mouth
@@ -248,6 +252,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--wake", action="store_true", help='wake-word mode ("Hey Jarvis")')
     ap.add_argument("--speak", action="store_true", help="speak replies in text mode")
     ap.add_argument("--check", action="store_true", help="check the setup and exit")
+    ap.add_argument("--devices", action="store_true", help="list microphones and speakers/headphones and exit")
+    ap.add_argument("--say", metavar="TEXT", help="speak TEXT with JARVIS's voice and exit (sound test)")
     ap.add_argument("--dry-run", action="store_true", help="never actually run tools; show what would happen")
     ap.add_argument("--config", help="path to config.yaml")
     ap.add_argument("-v", "--verbose", action="store_true")
@@ -257,6 +263,18 @@ def main(argv: list[str] | None = None) -> int:
     cfg = load_config(args.config)
     if args.check:
         return check(cfg)
+    if args.devices:
+        from .voice.audio import list_devices
+
+        console.print(escape(list_devices()))
+        console.print("Put part of a name in config.yaml as voice.output_device / voice.input_device.")
+        return 0
+    if args.say:
+        _, mouth = load_voice(cfg, need_ears=False)
+        if mouth is None:
+            return 1
+        mouth.speak(args.say)
+        return 0
 
     start_services(cfg)
     voice_mode = args.voice or args.wake
