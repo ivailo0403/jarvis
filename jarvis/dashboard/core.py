@@ -286,9 +286,11 @@ class Core:
 
         self.on_worker(run)
 
-    def settle_memory(self, timeout: float = 30.0) -> None:
-        """Before the memory server is stopped: hand it the conversation so far and, if the store
-        can tell, wait until it has finished learning from it. Never raises."""
+    def settle_memory(self, timeout: float = 6.0) -> None:
+        """Before the memory server is stopped: hand it the conversation so far and give it a
+        moment to learn from it. The wait is short on purpose: OpenViking keeps its work queue on
+        disk and finishes after its next start (checked on a live server by stopping it 0.4 s
+        after a commit), so Sleep should not keep the graphics card waiting. Never raises."""
 
         def run() -> None:
             memory = self.agent.memory
