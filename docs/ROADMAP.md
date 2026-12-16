@@ -44,7 +44,9 @@ of reinventing them.
    Vulkan backend, which runs on AMD cards like the RX 5700 XT, with Z-Image
    Turbo (Apache 2.0). The brain pauses while a picture is made (8 GB of video
    memory is not enough for both)
-3. **3D and CAD**: Blender and FreeCAD driven by Python scripts. AI image-to-3D
+3. **3D and CAD** (tools built: `blender_run`, `freecad_run`): Blender and
+   FreeCAD driven by Python scripts; renders come back as pictures, parts as
+   STL/STEP with their sizes. AI image-to-3D
    models (TRELLIS, Hunyuan3D-2, Wonder3D) need an NVIDIA card, so on an AMD
    card they would go through a cloud service
 4. **Plug-in connector (MCP client)**: use ready-made MCP tool servers

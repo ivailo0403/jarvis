@@ -6,7 +6,7 @@ def build_registry(cfg: dict) -> Registry:
     from . import apps, browser, control, files, shell, system, wordle
 
     reg = Registry()
-    enabled = set((cfg.get("tools") or {}).get("enabled") or ["files", "apps", "shell", "control", "system", "browser"])
+    enabled = set((cfg.get("tools") or {}).get("enabled") or ["files", "apps", "shell", "control", "system", "browser", "cad"])
     for name, mod in (("system", system), ("files", files), ("apps", apps), ("shell", shell), ("control", control),
                       ("browser", browser), ("browser", wordle)):
         if name in enabled:
@@ -15,6 +15,10 @@ def build_registry(cfg: dict) -> Registry:
         from . import draw
 
         draw.register(reg)
+    if "cad" in enabled:  # Blender / FreeCAD tools appear once the programs are installed
+        from . import cad
+
+        cad.register(reg, cfg)
     if "browser_open" in reg.tools:
         reg.tools.pop("open_url", None)  # one way to open a site, so the model can't pick the blind one
     return reg

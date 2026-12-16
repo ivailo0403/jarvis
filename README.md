@@ -43,8 +43,11 @@ Everything runs on your own machine. No subscription, no data leaves the PC
 | Apps | Open apps by name (chrome, spotify, settings, ...), list running programs, close a program, focus a window |
 | Browser | Its own Chrome window: open sites, click and type by number, press keys in games, find facts on a page, play and pause videos. Turns down optional cookies and points out pop-ups by itself. `play_wordle` plays the NYT Wordle from start to finish |
 | Shell | Run any PowerShell command (asks first only for risky ones, see below) |
-| Control | Type text, press shortcuts, click, take screenshots |
+| Control | Type text, press shortcuts, click, look at the screen (screenshots reach the brain as pictures) |
 | System | Time, CPU/RAM/disk/battery |
+| Pictures | `make_picture`: pictures from a description on your graphics card (stable-diffusion.cpp, Z-Image Turbo), once set up under `pictures:` |
+| 3D and CAD | `blender_run` (models, renders, STL/GLB export) and `freecad_run` (precise parts in mm, STL/STEP), once Blender or FreeCAD is installed |
+| Its own record | A daily diary (`read_diary`), and skills: methods that worked, reused next time (`skills`) |
 
 ## Safety model
 

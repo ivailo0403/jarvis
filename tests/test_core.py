@@ -954,3 +954,79 @@ def test_the_brain_pauses_while_a_picture_is_made(env, tmp_path, monkeypatch):
     env["ctx"].cfg["pictures"]["pause_brain"] = True
     assert env["guard"].run(reg.get("make_picture"), {"prompt": "a red bicycle"}).startswith("Made a")
     assert calls == [("sleep", {"brain"}), ("wake", {"brain"})]  # only the brain, and it comes back
+
+
+# ---------------- 3D and CAD ----------------
+FAKE_BLENDER = r'''#!PYTHON
+import os, sys
+from PIL import Image
+a = sys.argv[1:]
+script = open(a[a.index("--python") + 1], encoding="utf-8").read()
+assert "added by JARVIS" in script and "--background" in a
+out, name = os.environ["JARVIS_OUT_DIR"], os.environ["JARVIS_NAME"]
+if "raise" in script:
+    print("Traceback (most recent call last):\nNameError: name 'cube' is not defined", file=sys.stderr); sys.exit(1)
+open(os.path.join(out, name + ".blend"), "w").write("blend")
+for fmt in filter(None, os.environ.get("JARVIS_EXPORT", "").split(",")):
+    open(os.path.join(out, name + "." + fmt), "w").write(fmt)
+if os.environ.get("JARVIS_RENDER") == "1":
+    Image.new("RGB", (1280, 720), (90, 90, 90)).save(os.path.join(out, name + ".png"))
+'''
+FAKE_FREECAD = r'''#!PYTHON
+import os, sys
+script = open(sys.argv[1], encoding="utf-8").read()
+out, name = os.environ["JARVIS_OUT_DIR"], os.environ["JARVIS_NAME"]
+for ext in ("FCStd", "stl", "step"):
+    open(os.path.join(out, name + "." + ext), "w").write(ext)
+print("JARVIS solid Bracket: 40.00 x 20.00 x 5.00 mm, volume 3600.0 mm3")
+'''
+
+
+def _cad_env(env, tmp_path):
+    import stat
+    import sys
+
+    from jarvis.tools import build_registry
+
+    progs = {}
+    for name, body in (("blender", FAKE_BLENDER), ("freecadcmd", FAKE_FREECAD)):
+        exe = tmp_path / name
+        exe.write_text(body.replace("PYTHON", sys.executable))
+        exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
+        progs[name] = str(exe)
+    cfg = {**DEFAULTS, "cad": {"blender": progs["blender"], "freecad": progs["freecadcmd"]}}
+    env["ctx"].cfg = cfg
+    return build_registry(cfg)
+
+
+def test_blender_saves_exports_and_shows_its_render(env, tmp_path):
+    reg = _cad_env(env, tmp_path)
+    t = reg.get("blender_run")
+    out = env["guard"].run(t, {"script": "import bpy\nbpy.ops.mesh.primitive_monkey_add()", "name": "Monkey head",
+                                 "export": "stl, glb"})
+    assert out.startswith("Blender ran the script.") and "monkey-head.blend" in out and "monkey-head.stl" in out
+    assert "monkey-head.glb" in out and "render is attached" in out and env["asked"] == []
+    pic, env["ctx"].image = env["ctx"].image, None
+    assert pic["width"] == 1280
+    failed = env["guard"].run(t, {"script": "raise SystemExit", "render": False})
+    assert failed.startswith("ERROR: the script failed in Blender") and "NameError" in failed
+
+
+def test_freecad_reports_sizes_and_risky_scripts_ask(env, tmp_path):
+    reg = _cad_env(env, tmp_path)
+    t = reg.get("freecad_run")
+    out = env["guard"].run(t, {"script": "import FreeCAD as App\ndoc = App.newDocument()", "name": "bracket"})
+    assert "bracket.FCStd" in out and "bracket.stl" in out and "Bracket: 40.00 x 20.00 x 5.00 mm" in out
+    risky = lambda s: t.risk_for({"script": s}, env["ctx"]).value
+    assert risky("import Part\nPart.makeBox(10, 10, 10)") == "safe"
+    for s in ("import shutil\nshutil.rmtree('C:/x')", "import os\nos.remove('a')", "import subprocess",
+              "import urllib.request", "exec(open('x').read())", "from pathlib import Path\nPath('a').unlink()"):
+        assert risky(s) == "confirm", s
+
+
+def test_cad_tools_appear_only_when_installed(env):
+    from jarvis.tools import build_registry
+
+    cfg = {**DEFAULTS, "cad": {"blender": "/nope/blender", "freecad": "/nope/freecadcmd"}}
+    reg = build_registry(cfg)
+    assert "blender_run" not in reg.tools and "freecad_run" not in reg.tools
