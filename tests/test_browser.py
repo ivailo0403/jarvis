@@ -22,7 +22,7 @@ WORDS = Path(wordle.__file__).with_name("words5.txt")
 
 PAGES = {
     "/test.html": """<!doctype html><title>Test page</title><h1>Shop of tests</h1>
-<p>Intro text that stays.</p>
+<p>Intro text that stays.<a href="#c1">[1]</a> <a href="#e">edit</a> <a href="#n">Next page</a></p>
 <button id="more" onclick="more()">Show more</button> <button id="noop">Does nothing</button>
 <input id="q" placeholder="Search"><div id="out"></div>
 <div role="img" aria-label="1st letter, S, absent" style="width:30px;height:30px">S</div>
@@ -142,6 +142,9 @@ def test_after_a_step_only_changes_are_shown(web):
     first = run("browser_open", url=f"{base}/test.html")
     assert "CONTROLS:" in first and "Shop of tests" in first
     assert "1st letter, S, absent" in first  # labelled pictures (game tiles) read as text
+    rows = [ln for ln in first.splitlines() if ln.startswith("[")]
+    assert any(ln.endswith("] Next page") for ln in rows)
+    assert not any(ln.endswith(("] [1]", "] edit")) for ln in rows)  # footnote and edit links aren't worth listing
     more, noop = number(first, "Show more"), number(first, "Does nothing")
     step = run("browser_click", number=more)
     assert "ONLY WHAT CHANGED" in step and "Hide" in step and "Extra text 1" in step

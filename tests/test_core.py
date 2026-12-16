@@ -213,14 +213,25 @@ def test_history_trim_keeps_tool_pairs(env):
 def test_each_request_extends_the_previous_one_exactly(env):
     # Local model servers only reuse their cache when the new prompt starts with the old one.
     agent, brain = make_agent(env, [
-        BrainReply("", [ToolCall("1", "get_time", {})]), BrainReply("It is noon."), BrainReply("Hello."),
+        BrainReply("", [ToolCall("1", "get_time", {})]), BrainReply("It is noon."), BrainReply("Hello."), BrainReply("Bye."),
     ])
     agent.ask("what time is it?")
     agent.ask("hi")
-    first, second, third = brain.seen
-    assert second[:len(first)] == first
-    assert third[:len(second)] == second[:len(second)]
+    agent.ask("bye")
+    first, second, third, fourth = brain.seen
+    assert second[:len(first)] == first  # within a request the prompt only grows
+    assert fourth[:len(third)] == third  # and between requests without tool steps too
     assert third[0] == first[0]  # system prompt never changes
+    # A new question keeps the earlier question and answer, but not the steps in between.
+    assert [m["role"] for m in third] == ["system", "user", "assistant", "user"] and third[2]["content"] == "It is noon."
+
+
+def test_findings_written_next_to_tool_calls_reach_the_answer(env):
+    agent, _ = make_agent(env, [
+        BrainReply("The first article is about cats. Now let me click the first link.", [ToolCall("1", "get_time", {})]),
+        BrainReply("The second article is about dogs."),
+    ])
+    assert agent.ask("describe two articles") == "The first article is about cats. The second article is about dogs."
 
 
 def test_history_trimmed_by_size(env):

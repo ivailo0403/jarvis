@@ -22,8 +22,8 @@ import time
 
 from .registry import Registry, Risk, Tool, ToolContext, params
 
-MAX_TEXT = 1800
-MAX_ITEMS = 45
+MAX_TEXT = 1500
+MAX_ITEMS = 36
 STUB = "(old page view removed)"
 
 PAY = re.compile(
@@ -85,6 +85,7 @@ SNAPSHOT_JS = r"""
       const name = clean(el.getAttribute('aria-label') || lab || (field ? '' : el.innerText) || el.placeholder ||
         el.title || (img && img.alt) || (field ? el.name : el.value)).slice(0, 70);
       if (!name && !field) continue;
+      if ((tag === 'a' || role === 'link') && /^(\[\s*[\w\s]{1,4}\]|edit|\^|↑|¶|#)$/i.test(name)) continue;  // footnote and edit links
       const secret = el.type === 'password' || /^cc-/.test(el.autocomplete || '');
       const kind = field ? 'field' : tag === 'select' ? 'list' : (tag === 'a' || role === 'link') ? 'link' :
         ['checkbox', 'radio'].includes(el.type || role) ? 'checkbox' : 'button';
@@ -109,9 +110,9 @@ SNAPSHOT_JS = r"""
     }
   };
   walk(document);
-  // Page content first, then at most 12 menu links, so menus can't crowd out what matters.
+  // Page content first, then at most 8 menu links, so menus can't crowd out what matters.
   const main = items.filter(i => !i.menu), menus = items.filter(i => i.menu);
-  const keep = [...main.slice(0, maxItems - Math.min(12, menus.length)), ...menus.slice(0, 12)];
+  const keep = [...main.slice(0, maxItems - Math.min(8, menus.length)), ...menus.slice(0, 8)];
   // A pop-up that covers the page has to go first.
   const pop = pops.find(p => { const r = p.getBoundingClientRect(); return inView(r) && shown(p) && onTop(p, r) && keep.some(i => p.contains(i.el)); });
   const used = new Set();
@@ -195,6 +196,15 @@ class Browser:
         if self.page is None or self.page.is_closed():
             self.page = self.context.pages[-1]
         return self.page
+
+    def where(self) -> str:
+        """Title and address of the open page, without opening a window. Empty when none is open."""
+        try:
+            if self.context is None or self.page is None or self.page.is_closed() or self.page.url == "about:blank":
+                return ""
+            return f"{self.page.title()[:80]} ({self.page.url[:150]})"
+        except Exception:
+            return ""
 
     def _use(self, page) -> None:
         self.page = page
@@ -339,7 +349,8 @@ class Browser:
         prev = self.shown
         url = _page_url(page.url)
         self.items = {i["n"]: i for i in snap["items"]}
-        row = lambda i: f"[{i['n']}] {i['kind']}: {i['name']}" + (f" = {i['value']!r}" if i["value"] else "")
+        row = lambda i: f"[{i['n']}] " + ("" if i["kind"] in ("link", "button") else i["kind"] + ": ") + i["name"] + \
+            (f" = {i['value']!r}" if i["value"] else "")
         lines = [ln for ln in snap["text"].split("\n") if ln.strip()]
         self.shown = {"url": url, "items": {i["n"]: row(i) for i in snap["items"]}, "lines": lines}
 
