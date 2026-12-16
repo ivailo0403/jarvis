@@ -138,10 +138,15 @@ class Power:
         return out
 
 
-def open_app_window(url: str) -> None:
-    """Open the dashboard as its own window (Edge or Chrome app mode), else a normal browser tab."""
+def open_app_window(url: str, size: str = "maximized") -> None:
+    """Open the dashboard as its own window (Edge or Chrome app mode), else a normal browser tab.
+    size is "maximized" or "WIDTH,HEIGHT" in pixels (dashboard.window in config.yaml)."""
+    import re
     import subprocess
     import webbrowser
+
+    size = str(size).replace("x", ",").replace(" ", "")
+    flag = f"--window-size={size}" if re.fullmatch(r"\d{3,5},\d{3,5}", size) else "--start-maximized"
 
     candidates = []
     if os.name == "nt":
@@ -153,7 +158,7 @@ def open_app_window(url: str) -> None:
     for exe in candidates:
         if exe.exists():
             try:
-                subprocess.Popen([str(exe), f"--app={url}", "--window-size=1500,920"])
+                subprocess.Popen([str(exe), f"--app={url}", flag])
                 return
             except OSError:
                 continue

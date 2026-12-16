@@ -171,6 +171,10 @@ main{display:grid;grid-template-columns:300px minmax(0,1fr) 370px;gap:16px;paddi
   .col.right{grid-template-columns:minmax(0,1fr);height:auto}.col.right .panel{height:280px}
   .greet{display:none}.ringbox{width:150px;height:150px}.mid b{font-size:19px}
 }
+@media (max-height:860px) and (min-width:761px){
+  .ringbox{width:128px;height:128px;margin:10px auto 0}.mid b{font-size:18px}.mid span{font-size:11px;max-width:92px}
+  .grp{padding-top:7px}.ctl p{display:none}
+}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.ringbox[data-s=thinking] .sweep{opacity:.95}}
 </style>
 </head>

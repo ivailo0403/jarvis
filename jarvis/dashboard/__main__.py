@@ -97,11 +97,13 @@ def _main(argv: list[str] | None = None) -> int:
     from ..services import ready
     from .power import Power, open_app_window
 
-    port = args.port or int((cfg.get("dashboard") or {}).get("port", 8765))
+    settings = cfg.get("dashboard") or {}
+    port = args.port or int(settings.get("port", 8765))
+    window = str(settings.get("window", "maximized"))
     url = f"http://127.0.0.1:{port}/"
     if ready(url + "health", timeout=1.0):  # already running: just show it
         if not args.no_window:
-            open_app_window(url)
+            open_app_window(url, window)
         return 0
 
     from .server import Dashboard
@@ -116,7 +118,7 @@ def _main(argv: list[str] | None = None) -> int:
     print(f"JARVIS dashboard: {dash.url}")
     threading.Thread(target=bring_up, args=(cfg, dash, power, not args.no_voice), daemon=True).start()
     if not args.no_window:
-        threading.Timer(0.3, open_app_window, args=(dash.url,)).start()
+        threading.Timer(0.3, open_app_window, args=(dash.url, window)).start()
     try:
         dash.serve_forever()
     except KeyboardInterrupt:
