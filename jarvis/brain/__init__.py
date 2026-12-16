@@ -1,4 +1,22 @@
+import os
+from pathlib import Path
+
 from .base import Brain, BrainError, BrainReply, ToolCall, ToolSpec
+
+
+def _api_key(local: dict, cfg: dict) -> str:
+    """Key for a local model server started with --api-key-file: config, env var, or data/llm.key."""
+    if local.get("api_key"):
+        return str(local["api_key"])
+    if os.environ.get("JARVIS_LLM_KEY"):
+        return os.environ["JARVIS_LLM_KEY"]
+    from ..config import PROJECT_DIR
+
+    data = Path(os.path.expanduser(cfg.get("paths", {}).get("data", "data")))
+    key_file = (data if data.is_absolute() else PROJECT_DIR / data) / "llm.key"
+    if key_file.exists():
+        return key_file.read_text(encoding="utf-8").strip()
+    return "none"
 
 
 def build_brains(cfg: dict) -> tuple[Brain, Brain | None]:
@@ -17,6 +35,7 @@ def build_brains(cfg: dict) -> tuple[Brain, Brain | None]:
         primary = OpenAICompatBrain(
             base_url=local.get("base_url", "http://127.0.0.1:8080/v1"),
             model=local.get("model", "jarvis"),
+            api_key=_api_key(local, cfg),
             options=local.get("options") or {},
             think=bool(local.get("think", False)),
         )

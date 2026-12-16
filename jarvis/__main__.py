@@ -12,6 +12,7 @@ import argparse
 import json
 import logging
 import sys
+from pathlib import Path
 
 from rich.console import Console
 from rich.markup import escape
@@ -20,8 +21,9 @@ from rich.panel import Panel
 
 from .agent import Agent
 from .brain import build_brains
-from .config import load_config, resolve_dir
+from .config import PROJECT_DIR, load_config, resolve_dir
 from .memory import build_memory
+from .services import start_all
 from .tools import Guard, ToolContext, build_registry
 
 console = Console()
@@ -49,6 +51,19 @@ def make_confirm(speaker=None):
         return ans in {"y", "yes", "д", "да"}
 
     return confirm
+
+
+def start_services(cfg: dict) -> dict[str, bool]:
+    if not cfg.get("services"):
+        return {}
+    data = resolve_dir(cfg["paths"]["data"])
+    places = {"root": PROJECT_DIR, "data": data, "home": Path.home()}
+    with console.status("Waking up the brain and memory..."):
+        status = start_all(cfg, places, data / "logs", say=lambda m: console.print(f"[dim]{escape(m)}[/dim]"))
+    for name, ok in status.items():
+        if not ok:
+            console.print(f"[yellow]! {name} isn't running; see data/logs/{name}.log[/yellow]")
+    return status
 
 
 def build(cfg: dict, speaker=None, dry_run: bool = False) -> Agent:
@@ -197,6 +212,9 @@ def wake_loop(agent: Agent, cfg: dict, ears, mouth) -> None:
 
 def check(cfg: dict) -> int:
     ok = True
+    for name, up in start_services(cfg).items():
+        console.print(("[green]✓[/green]" if up else "[red]✗[/red]") + f" service {name}")
+        ok = ok and up
     brain, cloud = build_brains(cfg)
     if brain.available():
         console.print(f"[green]✓[/green] Brain ready: {brain.name} ({brain.model})")
@@ -240,6 +258,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.check:
         return check(cfg)
 
+    start_services(cfg)
     voice_mode = args.voice or args.wake
     ears = mouth = None
     if voice_mode or args.speak:

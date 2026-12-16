@@ -171,7 +171,8 @@ def test_agent_recalls_memory_into_system_prompt(env):
     agent.ask("how do I take my coffee?")
     sent = brain.seen[0]
     assert "black coffee" in sent[-1]["content"] and "black coffee" not in sent[0]["content"]  # context on the user turn, not system
-    assert agent.history[0]["content"] == "how do I take my coffee?"  # history stays clean
+    assert agent.history[0]["content"].endswith("how do I take my coffee?")
+    assert "[context]" not in env["mem"].recall("coffee")[0]  # memory gets the raw words, not the context block
 
 
 def test_agent_stops_after_max_rounds(env):
@@ -193,6 +194,28 @@ def test_history_trim_keeps_tool_pairs(env):
     ]
     agent._trim()
     assert agent.history[0]["role"] == "user" and agent.history[0]["content"] == "c"
+
+
+def test_each_request_extends_the_previous_one_exactly(env):
+    # Local model servers only reuse their cache when the new prompt starts with the old one.
+    agent, brain = make_agent(env, [
+        BrainReply("", [ToolCall("1", "get_time", {})]), BrainReply("It is noon."), BrainReply("Hello."),
+    ])
+    agent.ask("what time is it?")
+    agent.ask("hi")
+    first, second, third = brain.seen
+    assert second[:len(first)] == first
+    assert third[:len(second)] == second[:len(second)]
+    assert third[0] == first[0]  # system prompt never changes
+
+
+def test_history_trimmed_by_size(env):
+    agent, _ = make_agent(env, [])
+    agent.max_chars = 1000
+    agent.history = [{"role": "user", "content": "a" * 600}, {"role": "assistant", "content": "b" * 300},
+                     {"role": "user", "content": "c" * 300}, {"role": "assistant", "content": "d"}]
+    agent._trim()
+    assert agent.history[0]["content"].startswith("c") and len(agent.history) == 2
 
 
 def test_unknown_tool_is_reported(env):
@@ -259,3 +282,26 @@ def test_openai_compat_round_trip():
     r = parse_openai_reply({"choices": [{"message": {"content": None, "tool_calls": [
         {"id": "x", "type": "function", "function": {"name": "get_time", "arguments": ""}}]}}]})
     assert r.tool_calls[0].name == "get_time" and r.tool_calls[0].arguments == {}
+
+
+def test_services_skip_when_ready_and_report_missing(tmp_path, monkeypatch):
+    from jarvis import services
+
+    said = []
+    monkeypatch.setattr(services, "ready", lambda url, timeout=2.0: url.endswith("up"))
+    places = {"root": tmp_path, "data": tmp_path}
+    ok = services.start_all({"services": [
+        {"name": "a", "health": "http://x/up", "command": ["nothing-here"]},
+        {"name": "b", "health": "http://x/down", "command": ["{root}/missing.exe"]},
+        {"name": "c", "health": "http://x/down", "command": ["x"], "autostart": False},
+    ]}, places, tmp_path / "logs", said.append)
+    assert ok == {"a": True, "b": False, "c": False}
+    assert any("can't find" in m for m in said)
+
+
+def test_brain_key_read_from_data_dir(tmp_path):
+    from jarvis.brain import build_brains
+
+    (tmp_path / "llm.key").write_text("s3cret\n")
+    brain, _ = build_brains({"brain": {"local": {"backend": "openai"}}, "paths": {"data": str(tmp_path)}})
+    assert brain._http.headers["Authorization"] == "Bearer s3cret"

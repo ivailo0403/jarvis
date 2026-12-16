@@ -40,6 +40,8 @@ class Agent:
         self.history: list[dict[str, Any]] = []
         self.max_rounds = int(cfg.get("tools", {}).get("max_rounds", 8))
         self.max_history = int(cfg.get("history_messages", 30))
+        # ~4 characters per token: 24k chars keeps history near 6k tokens, leaving room in a 12k context.
+        self.max_chars = int(cfg.get("history_chars", 24000))
         self.on_tool = on_tool or (lambda name, summary: None)
 
     def _system(self) -> str:
@@ -62,34 +64,42 @@ class Agent:
             lines += [f"- {m}" for m in mems]
         return "[context]\n" + "\n".join(lines) + "\n[/context]\n\n"
 
+    @staticmethod
+    def _size(m: dict[str, Any]) -> int:
+        n = len(m.get("content") or "")
+        for tc in m.get("tool_calls") or []:
+            n += len(tc.name) + len(json.dumps(tc.arguments, ensure_ascii=False))
+        return n
+
     def _trim(self) -> None:
-        """Keep the last N messages, cutting only at a user message so tool calls stay paired."""
-        if len(self.history) <= self.max_history:
-            return
-        cut = len(self.history) - self.max_history
-        while cut < len(self.history) and self.history[cut]["role"] != "user":
-            cut += 1
-        self.history = self.history[cut:]
+        """Keep history under the message and size limits, cutting only where a user message
+        starts, so tool calls always stay paired with their results."""
+        def too_big() -> bool:
+            return len(self.history) > self.max_history or sum(map(self._size, self.history)) > self.max_chars
+
+        while too_big():
+            starts = [i for i, m in enumerate(self.history) if m["role"] == "user" and i > 0]
+            if not starts:
+                break  # a single turn bigger than the limit: keep it, it's the current one
+            self.history = self.history[starts[0]:]
 
     def ask(self, text: str, use_cloud: bool = False) -> str:
         brain = self.cloud if (use_cloud and self.cloud) else self.brain
         if use_cloud and not self.cloud:
             return "The cloud brain is off. Turn it on in config.yaml (brain.cloud.enabled) and set ANTHROPIC_API_KEY."
 
-        self.history.append({"role": "user", "content": text})
+        # The context block (time, memories) is stored with the message, so every request is an
+        # exact extension of the previous one. Local model servers then reuse their cache instead
+        # of re-reading the whole conversation (this matters a lot for hybrid models like Qwen3.5).
+        self.history.append({"role": "user", "content": self._context(text) + text})
         self.memory.record("user", text)
         system = {"role": "system", "content": self._system()}
         tools = self.registry.specs()
-        # Time and memories ride on the newest user message only, so the cached prefix stays valid.
-        turn_start = len(self.history) - 1
-        context = self._context(text)
 
         answer = ""
         for _ in range(self.max_rounds):
-            msgs = [system, *self.history]
-            msgs[turn_start + 1] = {"role": "user", "content": context + text}
             try:
-                reply = brain.chat(msgs, tools)
+                reply = brain.chat([system, *self.history], tools)
             except BrainError as e:
                 answer = f"My brain is offline: {e}"
                 break

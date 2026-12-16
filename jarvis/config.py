@@ -31,6 +31,9 @@ DEFAULTS: dict = {
         "wake": {"model": "hey_jarvis", "threshold": 0.5},
     },
     "history_messages": 30,
+    "history_chars": 24000,
+    # Helper servers to start automatically (see services.py). Empty = start nothing.
+    "services": [],
 }
 
 

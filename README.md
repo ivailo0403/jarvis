@@ -84,10 +84,12 @@ Short version, once Python 3.12 and Ollama are installed:
 
 ```powershell
 cd jarvis
-powershell -ExecutionPolicy Bypass -File scripts\install.ps1
-.\run_jarvis.bat          # text chat
-.\run_jarvis_voice.bat    # hold Right Ctrl to talk
+powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -UserName "YourName"
 ```
+
+Then double-click **JARVIS** on your desktop (hold Right Ctrl to talk) or
+**JARVIS (type)**. It starts its own brain and memory servers in the
+background; the first start takes a minute while the model loads.
 
 What hardware you need: **[docs/HARDWARE.md](docs/HARDWARE.md)**
 (short answer: an NVIDIA card with 8 GB+ of video memory, 16 GB+ RAM).
@@ -118,6 +120,7 @@ Things to try:
 ```
 jarvis/
   agent.py            the loop: memory → brain → guarded tools → memory
+  services.py         starts the model / embedding / memory servers when needed
   brain/              base.py (interface), ollama.py, claude.py
   memory/             base.py (interface), openviking_store.py, local.py (fallback)
   tools/              registry.py, guard.py (safety), files, apps, shell, control, system

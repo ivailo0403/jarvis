@@ -79,3 +79,20 @@ voice:
     threshold: 0.5
 
 history_messages: 30
+history_chars: 24000      # rough size limit for the remembered conversation (~4 chars per token)
+
+# Helper servers JARVIS starts by itself when they aren't running (they keep running in the
+# background afterwards; logs in data/logs/). The installer writes these for you.
+# {root} = this folder, {data} = the data folder, {home} = your user folder.
+# Example for an AMD card with llama.cpp:
+# services:
+#   - name: brain
+#     health: http://127.0.0.1:8080/health
+#     startup_timeout: 300
+#     command: ["{root}/tools/llama.cpp/llama-server.exe", "-m", "{root}/models/Qwen3.5-9B-Q4_K_M.gguf",
+#               "--host", "127.0.0.1", "--port", "8080", "-ngl", "99", "-c", "16384", "-np", "2",
+#               "--kv-unified", "--jinja", "--alias", "jarvis", "--api-key-file", "{data}/llm.key"]
+#   - name: memory
+#     health: http://127.0.0.1:1933/health
+#     command: ["openviking-server", "--config", "{home}/.openviking/ov.conf"]
+services: []

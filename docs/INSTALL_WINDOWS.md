@@ -2,10 +2,14 @@
 
 Takes about 30-60 minutes, mostly downloads. Do the steps in order.
 
-**Shortcut:** `scripts\install.ps1` does steps 1, 2, 4 and most of 5 for you
-(it installs Python, Ollama and uv with winget if they're missing, picks a
-model for your GPU, pulls it, and sets everything up). The manual steps below
-are the same thing by hand, and what to do if a step fails.
+**Shortcut:** `scripts\install.ps1` does all of this for you. It installs
+Python, Git and uv with winget if they're missing, looks at your graphics card
+and picks the engine (llama.cpp with Vulkan on AMD, Ollama on NVIDIA),
+downloads the models, sets up voice and OpenViking memory, writes your
+`config.yaml`, and puts **JARVIS** and **JARVIS (type)** shortcuts on your
+desktop. After that, JARVIS starts its brain, embedding and memory servers by
+itself whenever you open it. The manual steps below are the NVIDIA/Ollama
+route by hand, and what to do if a step fails.
 
 ## 1. Python 3.12
 
