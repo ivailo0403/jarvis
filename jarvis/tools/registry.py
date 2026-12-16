@@ -23,6 +23,7 @@ class ToolContext:
     data_dir: Path
     cfg: dict
     memory: Any = None
+    web_seen: bool = False  # True once a web page was read in this conversation
     is_windows: bool = field(default_factory=lambda: platform.system() == "Windows")
 
     def resolve(self, path: str) -> Path:

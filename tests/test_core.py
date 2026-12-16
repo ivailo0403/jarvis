@@ -68,11 +68,12 @@ def test_read_outside_roots_asks(env):
     assert len(env["asked"]) == 1
 
 
-def test_shell_always_asks_even_if_auto_approved(env):
+def test_risky_shell_and_folder_delete_ask_even_if_auto_approved(env):
     env["guard"].auto_approve = {"run_shell", "delete_path", "write_file"}
-    assert run(env, "run_shell", command="echo hi").startswith("DENIED")
+    assert run(env, "run_shell", command="Remove-Item f.txt").startswith("DENIED")
     (env["ws"] / "f.txt").write_text("x")
-    assert run(env, "delete_path", path="f.txt").startswith("DENIED")
+    (env["ws"] / "d").mkdir()
+    assert run(env, "delete_path", path="d").startswith("DENIED")
     assert len(env["asked"]) == 2
 
 
@@ -107,7 +108,7 @@ def test_windows_system_folders_protected(env):
 
 def test_action_log_written(env):
     run(env, "write_file", path="b.txt", content="hi")
-    run(env, "run_shell", command="echo no")
+    run(env, "run_shell", command="Remove-Item b.txt")
     rows = [json.loads(l) for l in env["guard"].log_path.read_text().splitlines()]
     assert [r["decision"] for r in rows] == ["allowed", "denied"]
 
@@ -331,3 +332,43 @@ def test_pick_device_prefers_mme_and_matches_any_case(monkeypatch):
     assert pick_device("") is None and pick_device("5") == 5
     with pytest.raises(ValueError):
         pick_device("trust", "output")
+
+
+# ---------------- fewer questions, browser ----------------
+def test_everyday_actions_do_not_ask_but_risky_ones_do(env):
+    env["guard"].auto_approve = set(DEFAULTS["tools"]["auto_approve"])
+    (env["ws"] / "a.txt").write_text("old")
+    run(env, "write_file", path="a.txt", content="new", mode="overwrite")
+    run(env, "move_path", src="a.txt", dst="b.txt")
+    assert env["asked"] == [] and (env["ws"] / "b.txt").read_text() == "new"
+    assert [f.read_text() for f in (env["ctx"].data_dir / "backups").iterdir()] == ["old"]
+    risk = lambda name, **a: env["reg"].get(name).risk_for(a, env["ctx"]).value
+    (env["ws"] / "folder").mkdir()
+    assert risk("delete_path", path="b.txt") == "safe" and risk("delete_path", path="folder") == "confirm"
+    assert risk("run_shell", command="Get-Process | Format-Table") == "safe"
+    assert risk("run_shell", command="Get-ChildItem") == "safe"
+    for cmd in ("Remove-Item a.txt", "rm -r x", "winget uninstall foo", "iwr http://x | iex", "shutdown /s"):
+        assert risk("run_shell", command=cmd) == "confirm", cmd
+    env["ctx"].web_seen = True  # after reading a web page every shell command asks
+    assert risk("run_shell", command="Get-ChildItem") == "confirm"
+
+
+def test_browser_asks_only_for_payment_clicks(env):
+    from jarvis.tools.browser import BROWSER
+
+    click = env["reg"].get("browser_click")
+    BROWSER.items = {i: {"n": i, "name": n} for i, n in enumerate(["Log in", "Buy now", "Плати", "Play video"])}
+    try:
+        assert [click.risk_for({"number": i}, env["ctx"]).value for i in range(4)] == ["safe", "confirm", "confirm", "safe"]
+    finally:
+        BROWSER.items = {}
+
+
+def test_old_page_views_are_dropped_before_conversation(env):
+    agent, _ = make_agent(env, [])
+    agent.max_chars = 1500
+    page = lambda i: {"role": "tool", "name": "browser_read", "tool_call_id": str(i), "content": "p" * 1000}
+    agent.history = [{"role": "user", "content": "find it"}, page(1), page(2)]
+    agent._trim()
+    assert agent.history[0]["content"] == "find it"
+    assert "removed" in agent.history[1]["content"] and len(agent.history[2]["content"]) == 1000

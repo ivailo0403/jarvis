@@ -3,13 +3,16 @@ from .registry import Registry, Risk, Tool, ToolContext
 
 
 def build_registry(cfg: dict) -> Registry:
-    from . import apps, control, files, shell, system
+    from . import apps, browser, control, files, shell, system
 
     reg = Registry()
-    enabled = set((cfg.get("tools") or {}).get("enabled") or ["files", "apps", "shell", "control", "system"])
-    for name, mod in (("system", system), ("files", files), ("apps", apps), ("shell", shell), ("control", control)):
+    enabled = set((cfg.get("tools") or {}).get("enabled") or ["files", "apps", "shell", "control", "system", "browser"])
+    for name, mod in (("system", system), ("files", files), ("apps", apps), ("shell", shell), ("control", control),
+                      ("browser", browser)):
         if name in enabled:
             mod.register(reg)
+    if "browser_open" in reg.tools:
+        reg.tools.pop("open_url", None)  # one way to open a site, so the model can't pick the blind one
     return reg
 
 

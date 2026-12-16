@@ -22,7 +22,11 @@ DEFAULTS: dict = {
     "memory": {"backend": "openviking", "url": "http://127.0.0.1:1933", "commit_every": 20, "recall_limit": 5},
     "paths": {"data": "data", "workspace": "~/Documents/JARVIS"},
     "files": {"allowed_roots": ["~/Documents", "~/Desktop", "~/Downloads"]},
-    "tools": {"enabled": ["files", "apps", "shell", "control", "system"], "auto_approve": [], "max_rounds": 8},
+    # Everyday actions run without asking. The few that always ask are listed in tools/guard.py.
+    "tools": {"enabled": ["files", "apps", "shell", "control", "system", "browser"], "max_rounds": 20,
+              "auto_approve": ["open_app", "close_app", "type_text", "press_keys", "mouse_click", "list_dir",
+                               "read_file", "search_files", "write_file", "make_dir", "move_path"]},
+    "browser": {"channel": "chrome", "headless": False},  # channel: chrome | msedge
     "apps": {"aliases": {}},
     "voice": {
         "stt": {"model": "large-v3-turbo", "device": "auto", "language": "en"},

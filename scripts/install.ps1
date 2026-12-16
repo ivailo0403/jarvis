@@ -136,6 +136,9 @@ if (-not (Test-Path .venv)) {
 $Py = Join-Path $Root ".venv\Scripts\python.exe"
 & $Py -m pip install --upgrade pip --quiet
 & $Py -m pip install -r requirements.txt --quiet
+# Browser control uses your installed Chrome; without it, download Playwright's own Chromium.
+$chrome = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe", "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe" | Where-Object { Test-Path $_ }
+if (-not $chrome) { & $Py -m playwright install chromium }
 if (-not $NoVoice) {
     & $Py -m pip install -r requirements-voice.txt --quiet
     if ($isNvidia) { & $Py -m pip install nvidia-cublas-cu12 "nvidia-cudnn-cu12==9.*" --quiet }

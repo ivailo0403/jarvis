@@ -74,6 +74,11 @@ def close_app(ctx: ToolContext, name: str) -> str:
     import psutil
 
     name_l = name.lower().removesuffix(".exe")
+    if ctx.is_windows:
+        # Without /F, taskkill closes windows the polite way: apps can still offer to save your work.
+        r = subprocess.run(["taskkill", "/IM", name_l + ".exe"], capture_output=True,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return f"Asked '{name}' to close." if r.returncode == 0 else f"Couldn't close '{name}': not running, or it refused."
     hit = 0
     for p in psutil.process_iter(["name"]):
         n = (p.info["name"] or "").lower().removesuffix(".exe")
@@ -114,8 +119,8 @@ def register(reg: Registry) -> None:
     reg.add(Tool("open_url", "Open a website in the default browser.",
                  params(["url"], url={"type": "string"}), open_url, describe=lambda a: f"Open {a['url']}"))
     reg.add(Tool("list_running", "List running programs, biggest memory users first.", params([]), list_running))
-    reg.add(Tool("close_app", "Close a running program by process name (e.g. chrome). Unsaved work may be lost.",
+    reg.add(Tool("close_app", "Close a running program by process name (e.g. chrome).",
                  params(["name"], name={"type": "string"}), close_app, Risk.CONFIRM,
-                 describe=lambda a: f"Close every '{a['name']}' window (unsaved work could be lost)"))
+                 describe=lambda a: f"Close every '{a['name']}' window"))
     reg.add(Tool("focus_window", "Bring a window to the front by part of its title.",
                  params(["title"], title={"type": "string"}), focus_window))

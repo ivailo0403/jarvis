@@ -9,6 +9,7 @@ from __future__ import annotations
 import fnmatch
 import os
 import shutil
+import time
 
 from .registry import Registry, Risk, Tool, ToolContext, params
 
@@ -60,6 +61,10 @@ def write_file(ctx: ToolContext, path: str, content: str, mode: str = "create") 
     if mode == "create" and p.exists():
         return f"{p} already exists. Use mode='overwrite' or mode='append'."
     p.parent.mkdir(parents=True, exist_ok=True)
+    if mode == "overwrite" and p.is_file():
+        backups = ctx.data_dir / "backups"  # overwriting doesn't ask, so keep the old version
+        backups.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(p, backups / f"{time.strftime('%Y%m%d-%H%M%S')}-{time.time_ns() % 10**6:06d}-{p.name}")
     with p.open("a" if mode == "append" else "w", encoding="utf-8") as f:
         f.write(content)
     return f"Wrote {len(content):,} chars to {p} ({mode})."
@@ -102,6 +107,12 @@ def _write_risk(a: dict, c: ToolContext) -> Risk:
     return Risk.SAFE
 
 
+def _delete_risk(a: dict, c: ToolContext) -> Risk:
+    # One file goes to the Recycle Bin without asking. A whole folder may not fit there, so ask.
+    p = c.resolve(str(a.get("path", "")))
+    return Risk.SAFE if p.is_file() and c.inside_roots(p) else Risk.CONFIRM
+
+
 def register(reg: Registry) -> None:
     path = {"type": "string", "description": "File or folder path. Relative paths are inside the JARVIS workspace."}
     reg.add(Tool("list_dir", "List the files and folders in a folder.", params([], path=path), list_dir,
@@ -122,5 +133,5 @@ def register(reg: Registry) -> None:
                  params(["src", "dst"], src=path, dst=path), move_path, Risk.CONFIRM,
                  describe=lambda a: f"Move {a['src']} to {a['dst']}"))
     reg.add(Tool("delete_path", "Delete a file or folder (sends it to the Recycle Bin).",
-                 params(["path"], path=path), delete_path, Risk.CONFIRM, never_auto=True,
+                 params(["path"], path=path), delete_path, risk_fn=_delete_risk, never_auto=True,
                  describe=lambda a: f"DELETE {a['path']} (to Recycle Bin)"))

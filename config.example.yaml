@@ -43,19 +43,23 @@ paths:
 
 files:
   # Folders JARVIS may read freely and create new files in.
-  # Anything else asks you first, even just reading.
+  # Elsewhere, whether it asks first depends on tools.auto_approve below.
   allowed_roots:
     - ~/Documents
     - ~/Desktop
     - ~/Downloads
 
 tools:
-  enabled: [files, apps, shell, control, system]
-  # Tools that normally ask first but you trust to run without asking.
-  # Allowed here: write_file, move_path, close_app, type_text, press_keys, mouse_click, open_app, make_dir
-  # Never allowed here (always ask): run_shell, delete_path
-  auto_approve: []
-  max_rounds: 8
+  enabled: [files, apps, shell, control, system, browser]
+  # These run without asking. Remove a name to be asked first.
+  # Always ask: deleting a folder, shell commands that delete/uninstall/shut down, any shell
+  # command after JARVIS has read a web page, and buy/pay clicks in the browser.
+  auto_approve: [open_app, close_app, type_text, press_keys, mouse_click, list_dir, read_file,
+                 search_files, write_file, make_dir, move_path]
+  max_rounds: 20
+
+browser:
+  channel: chrome       # chrome | msedge. JARVIS uses its own profile (data/browser); log in to sites there once.
 
 apps:
   # Extra names you can say -> what to launch (program, path, or URI)
