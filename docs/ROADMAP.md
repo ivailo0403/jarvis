@@ -29,10 +29,10 @@ Built in layers. Each layer should work on its own before the next starts.
    picture, and after two fruitless rounds JARVIS looks by itself. The local
    brain sees too once llama-server runs with `--mmproj` (`brain.local.vision`)
 2. **Test drive**: about 20 real tasks, fixing whatever fails
-3. **Learned skills**: when a multi-step task works, save the procedure to
-   OpenViking `skills/` and reuse it next time
-4. **Daily diary** of what JARVIS did, with passwords and codes hidden before
-   anything is stored
+3. **Learned skills** (built): when a multi-step task works, its steps are
+   saved and shown to the brain the next time a similar request comes
+4. **Daily diary** (built) of what JARVIS did, with passwords, keys, codes and
+   card numbers hidden before anything is stored (the action log too)
 
 ## v2: tool modules (in this order)
 Each module wraps proven open-source programs, so JARVIS drives them instead

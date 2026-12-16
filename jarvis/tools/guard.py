@@ -155,5 +155,8 @@ class Guard:
         return str(result)
 
     def _log(self, entry: dict) -> None:
+        from ..redact import redact_obj
+
+        entry = redact_obj(json.loads(json.dumps(entry, ensure_ascii=False, default=str)))  # no passwords or keys on disk
         with self.log_path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(entry, ensure_ascii=False, default=str) + "\n")
+            f.write(json.dumps(entry, ensure_ascii=False) + "\n")

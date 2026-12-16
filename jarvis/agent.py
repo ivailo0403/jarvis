@@ -7,9 +7,11 @@ import json
 import logging
 import platform
 import re
+import time
 from typing import Any, Callable
 
-from . import settings
+from . import journal, settings
+from .journal import Diary, Skills, worked_steps
 from .brain import Brain, BrainError
 from .memory import Memory
 from .tools import Guard, Registry, ToolContext
@@ -61,6 +63,11 @@ class Agent:
         if cloud is not None and saved.get("cloud_model"):
             cloud.model = saved["cloud_model"]
         self.answered_by = ""  # the brain that gave the last answer
+        # Its own record: a diary of every request, and the methods that worked (reused later).
+        self.diary = Diary(ctx.data_dir / "diary") if cfg.get("diary", True) else None
+        self.skills = Skills(ctx.data_dir / "skills.json") if cfg.get("skills", True) else None
+        if self.diary is not None and self.skills is not None and registry.get("read_diary") is None:
+            journal.register(registry, self.diary, self.skills)
 
     def set_brain(self, mode: str | None = None, model: str | None = None) -> dict[str, Any]:
         """Switch brains (from the dashboard or /brain). Remembered across restarts."""
@@ -112,6 +119,14 @@ class Agent:
         if mems:
             lines.append("Relevant memories:")
             lines += [f"- {m}" for m in mems]
+        try:
+            known = self.skills.find(query) if self.skills is not None else []
+        except Exception as e:
+            log.warning("skill lookup failed: %s", e)
+            known = []
+        if known:
+            lines.append("Methods that worked before for similar requests (reuse them if they fit):")
+            lines += [f"- '{k['ask']}': {' -> '.join(k['steps'])[:400]}" for k in known]
         return "[context]\n" + "\n".join(lines) + "\n[/context]\n\n"
 
     @staticmethod
@@ -183,6 +198,8 @@ class Agent:
         tools = self.registry.specs()
 
         answer = ""
+        worked = False  # True only when the brain gave a final answer (not stuck, offline or out of steps)
+        began = time.monotonic()
         aside: list[str] = []  # what the model wrote next to its tool calls
         start = len(self.history) - 1
         loops = Loops()
@@ -204,6 +221,7 @@ class Agent:
             if not reply.tool_calls:
                 answer = _with_asides(aside, reply.text) or "(no answer)"
                 self.history.append({"role": "assistant", "content": answer})
+                worked = bool(reply.text)
                 break
             if reply.text:
                 aside.append(reply.text)
@@ -248,8 +266,21 @@ class Agent:
             self.history.append({"role": "assistant", "content": answer})
 
         self.memory.record("assistant", answer)
+        self._note(text, answer, self.history[start:], worked, time.monotonic() - began)
         self._trim()
         return answer
+
+    def _note(self, ask: str, answer: str, steps: list[dict[str, Any]], worked: bool, seconds: float) -> None:
+        """Write the request in the diary, and keep its method if it worked. Never fails the answer."""
+        try:
+            done = worked_steps(steps)
+            if self.diary is not None:
+                self.diary.add(ask, answer, done, self.answered_by, seconds)
+            denied = any(m["role"] == "tool" and str(m.get("content", "")).startswith("DENIED") for m in steps)
+            if worked and not denied and self.skills is not None:
+                self.skills.learn(ask, done, self.answered_by)
+        except Exception as e:
+            log.warning("diary/skills: %s", e)
 
     # ---- pictures ------------------------------------------------------------
     def _take_picture(self) -> dict | None:

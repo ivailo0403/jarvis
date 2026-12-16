@@ -117,8 +117,18 @@ files under `viking://user/.../memories/`. The next time anything related comes
 up, those memories are pulled into the conversation. So it gets more useful
 the more you use it, and you can open, edit or delete anything it "knows".
 Self-modifying code is deliberately left out: it's the least reliable and least
-safe way to get there. Learned *skills* (saving a procedure that worked so it
-can repeat it) are the next step on the roadmap.
+safe way to get there.
+
+It also learns **skills**: when a request works in two steps or more, the steps
+are saved (`data/skills.json`), and the next similar request is shown "a method
+that worked before". A later, shorter method replaces a longer one. Ask
+"what skills do you have?" to see them, or tell it to forget one.
+
+And it keeps a **diary** (`data/diary/YYYY-MM-DD.md`): every request, its
+answer, which brain answered and the steps taken, so "what did you do
+yesterday?" has a real answer. Passwords, keys, codes, card numbers and IBANs
+are hidden before anything is written, in the diary, the skills and the
+action log alike.
 
 ## Install (Windows)
 
