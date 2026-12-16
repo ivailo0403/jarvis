@@ -1,1 +1,141 @@
-# jarvis
+# JARVIS: your personal desktop assistant (v1)
+
+A local-first assistant for your Windows PC. You talk to it by **text or voice**,
+it **remembers you** across days, and it can **act on your PC**: open apps and
+websites, read and write files, run commands, type and click. Every risky
+action is shown to you first and only runs if you say yes.
+
+Everything runs on your own machine. No subscription, no data leaves the PC
+(unless you switch on the optional cloud brain).
+
+```
+ You (keyboard / mic)
+        │
+        ▼
+ ┌─────────────┐   recall / record   ┌──────────────────────┐
+ │   Agent     │ ◄─────────────────► │ Memory: OpenViking   │  (falls back to a
+ │   loop      │                     │ viking://user/...    │   local SQLite file)
+ └─────┬───────┘                     └──────────────────────┘
+       │ chat + tools
+       ▼
+ ┌─────────────┐  swappable  ┌──────────────────────────────┐
+ │   Brain     │ ──────────► │ Ollama (local, default)      │
+ │  interface  │             │ Claude API (optional, /cloud)│
+ └─────┬───────┘             └──────────────────────────────┘
+       │ tool calls
+       ▼
+ ┌─────────────┐   ask you   ┌──────────────────────────────┐
+ │ Safety guard│ ──────────► │ Tools: files, apps, shell,   │
+ │ + action log│             │ keyboard/mouse, system, memory│
+ └─────────────┘             └──────────────────────────────┘
+
+ Voice: faster-whisper (ears) · Piper (mouth) · openWakeWord ("Hey Jarvis")
+```
+
+## What it does in v1
+
+| Area | What works |
+|---|---|
+| Talk | Text chat; push-to-talk (hold **Right Ctrl** anywhere); spoken replies in a British voice; "Hey Jarvis" wake word (experimental) |
+| Brain | Local model through Ollama (default `qwen3.5:9b`). Optional Claude for hard questions with `/cloud ...` |
+| Memory | Every conversation goes to OpenViking, which distils lasting memories (your preferences, habits, past tasks). Each turn, the relevant ones are pulled back in. `/remember`, `/memory` |
+| Files | List, read, search, create, overwrite, append, move, delete (to Recycle Bin) |
+| Apps | Open apps by name (chrome, spotify, settings, ...), open websites, list running programs, close a program, focus a window |
+| Shell | Run any PowerShell command (always asks first) |
+| Control | Type text, press shortcuts, click, take screenshots |
+| System | Time, CPU/RAM/disk/battery |
+
+## Safety model
+
+* **Runs without asking:** reading inside your folders (Documents, Desktop,
+  Downloads, the JARVIS workspace), creating *new* files there, opening known
+  apps and websites, system info, memory.
+* **Asks you first (y/N on screen):** overwriting, moving, deleting, running
+  shell commands, closing apps, typing/clicking, launching an unknown program,
+  and *anything at all* outside your folders.
+* **Refused outright, even if you say yes:** formatting disks, deleting system
+  folders (`C:\Windows`, `Program Files`), wiping a whole drive or your whole
+  user folder, deleting boot config or restore points, turning off the
+  antivirus, erasing its own action log.
+* **Action log:** every call and decision is in `data/actions.jsonl`; type
+  `/log` to see the last ten.
+* **Kill switch:** Ctrl+C stops JARVIS. During keyboard/mouse control, slam the
+  mouse into a screen corner to abort.
+* Trust a tool more over time by adding it to `tools.auto_approve` in
+  `config.yaml`. Shell and delete can never be auto-approved.
+
+## "Evolves on its own": what that means here
+
+JARVIS grows through **memory, not by rewriting its own code.** Every
+conversation is fed to OpenViking; when a session is committed, OpenViking
+extracts what's worth keeping (you train at 19:00, you take your coffee black, how you like
+reports formatted, which folder your invoices live in) into readable Markdown
+files under `viking://user/.../memories/`. The next time anything related comes
+up, those memories are pulled into the conversation. So it gets more useful
+the more you use it, and you can open, edit or delete anything it "knows".
+Self-modifying code is deliberately left out: it's the least reliable and least
+safe way to get there. Learned *skills* (saving a procedure that worked so it
+can repeat it) are the next step on the roadmap.
+
+## Install (Windows)
+
+Step-by-step: **[docs/INSTALL_WINDOWS.md](docs/INSTALL_WINDOWS.md)**.
+Short version, once Python 3.12 and Ollama are installed:
+
+```powershell
+cd jarvis
+powershell -ExecutionPolicy Bypass -File scripts\install.ps1
+.\run_jarvis.bat          # text chat
+.\run_jarvis_voice.bat    # hold Right Ctrl to talk
+```
+
+What hardware you need: **[docs/HARDWARE.md](docs/HARDWARE.md)**
+(short answer: an NVIDIA card with 8 GB+ of video memory, 16 GB+ RAM).
+
+## Use
+
+```
+python -m jarvis            text chat (press Enter on an empty line to talk)
+python -m jarvis --voice    hold Right Ctrl anywhere to talk, it answers out loud
+python -m jarvis --wake     say "Hey Jarvis", then your request (experimental)
+python -m jarvis --speak    text chat, but it also answers out loud
+python -m jarvis --dry-run  shows what it would do without doing anything
+python -m jarvis --check    checks Ollama, models, memory and voice
+```
+
+In chat: `/help`, `/remember <fact>`, `/memory <query>`, `/log`, `/new`,
+`/cloud <question>`, `/quit`.
+
+Things to try:
+* "Open Chrome and go to github.com"
+* "What's eating my RAM right now?"
+* "Make a folder called Invoices 2027 on my Desktop"
+* "Read my notes.txt in Documents and summarise it"
+* "Remember that I train at 7 pm on weekdays"
+
+## Project layout
+
+```
+jarvis/
+  agent.py            the loop: memory → brain → guarded tools → memory
+  brain/              base.py (interface), ollama.py, claude.py
+  memory/             base.py (interface), openviking_store.py, local.py (fallback)
+  tools/              registry.py, guard.py (safety), files, apps, shell, control, system
+  voice/              audio.py (mic), stt.py (whisper), tts.py (piper), wake.py
+  __main__.py         command line: text / voice / wake / check
+config.example.yaml   copy to config.yaml
+docs/                 install, hardware, architecture, roadmap
+scripts/install.ps1   one-shot Windows setup
+tests/                python -m pytest
+```
+
+## Adding to it
+
+* **A new tool:** write a function `(ctx, **args) -> str` in `jarvis/tools/`,
+  register it with a JSON schema and a risk level. The guard and the log apply
+  automatically.
+* **A new brain:** implement `chat(messages, tools) -> BrainReply` in
+  `jarvis/brain/` and build it in `brain/__init__.py`.
+* **A new memory store:** implement `recall / record / remember / commit`.
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/ROADMAP.md](docs/ROADMAP.md).

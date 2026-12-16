@@ -1,0 +1,2 @@
+# Optional cloud brain (Claude). Only needed if brain.cloud.enabled is true.
+anthropic>=0.40

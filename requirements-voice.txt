@@ -1,0 +1,8 @@
+# Voice: ears (faster-whisper), mouth (Piper), wake word (openWakeWord), mic + hotkey
+faster-whisper>=1.1
+piper-tts>=1.9
+openwakeword>=0.6
+onnxruntime>=1.18
+sounddevice>=0.4.6
+numpy>=1.26
+keyboard>=0.13.5

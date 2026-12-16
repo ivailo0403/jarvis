@@ -1,0 +1,81 @@
+# Copy this file to config.yaml and change what you need.
+# Anything you leave out uses the default.
+
+user:
+  name: Sir   # what JARVIS calls you
+assistant:
+  name: JARVIS
+
+brain:
+  local:
+    # backend: ollama  -> Ollama (best on NVIDIA cards)
+    # backend: openai  -> llama.cpp llama-server with Vulkan (best on AMD RX 5000/6000), or LM Studio.
+    #                     Start it with scripts\start-brain.bat; set base_url and model: jarvis.
+    backend: ollama
+    base_url: http://127.0.0.1:8080/v1
+    # Pick by your graphics card's memory (VRAM). See docs/HARDWARE.md.
+    #   8 GB   -> qwen3.5:9b
+    #   12-16  -> qwen3.5:9b (fast) or qwen3.5:35b-a3b (smarter, partly on CPU)
+    #   24 GB+ -> qwen3.5:27b or qwen3.5:35b-a3b
+    model: qwen3.5:9b
+    host: http://localhost:11434
+    think: false          # true = slower but more careful reasoning (if the model supports it)
+    options:
+      num_ctx: 16384      # context window; lower it if you run out of VRAM
+      temperature: 0.4
+  cloud:
+    # The swappable cloud brain for heavy reasoning. Off by default.
+    # To use: set enabled: true, pip install -r requirements-cloud.txt,
+    # and set the ANTHROPIC_API_KEY environment variable. Then type: /cloud <question>
+    enabled: false
+    model: claude-sonnet-5-5
+
+memory:
+  backend: openviking     # openviking | local
+  url: http://127.0.0.1:1933
+  # api_key: put it in the OPENVIKING_API_KEY environment variable instead of here
+  commit_every: 20        # after this many messages, OpenViking distils them into memories
+  recall_limit: 5
+
+paths:
+  data: data                       # action log, local memory, etc. (inside the project)
+  workspace: ~/Documents/JARVIS    # JARVIS's own folder; relative paths land here
+
+files:
+  # Folders JARVIS may read freely and create new files in.
+  # Anything else asks you first, even just reading.
+  allowed_roots:
+    - ~/Documents
+    - ~/Desktop
+    - ~/Downloads
+
+tools:
+  enabled: [files, apps, shell, control, system]
+  # Tools that normally ask first but you trust to run without asking.
+  # Allowed here: write_file, move_path, close_app, type_text, press_keys, mouse_click, open_app, make_dir
+  # Never allowed here (always ask): run_shell, delete_path
+  auto_approve: []
+  max_rounds: 8
+
+apps:
+  # Extra names you can say -> what to launch (program, path, or URI)
+  aliases:
+    # mysite: "https://example.com"
+    # obs: "C:/Program Files/obs-studio/bin/64bit/obs64.exe"
+
+voice:
+  stt:
+    model: large-v3-turbo   # auto-drops to "small" if there's no NVIDIA GPU
+    device: auto            # auto | cuda | cpu
+    language: en            # en, bg, or leave empty to auto-detect
+  tts:
+    enabled: true
+    voice: en_GB-alan-medium   # British male. Others: en_GB-northern_english_male-medium, en_US-ryan-high
+    voices_dir: voices
+    use_cuda: false
+  push_to_talk_key: right ctrl
+  wake:
+    model: hey_jarvis
+    threshold: 0.5
+
+history_messages: 30

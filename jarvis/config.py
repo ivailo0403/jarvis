@@ -1,0 +1,57 @@
+"""Load config.yaml (next to the project, or the path in JARVIS_CONFIG)."""
+
+from __future__ import annotations
+
+import copy
+import os
+from pathlib import Path
+
+import yaml
+
+PROJECT_DIR = Path(__file__).resolve().parent.parent
+
+DEFAULTS: dict = {
+    "user": {"name": "Sir"},
+    "assistant": {"name": "JARVIS"},
+    "brain": {
+        "local": {"backend": "ollama", "model": "qwen3.5:9b", "host": "http://localhost:11434",
+                  "base_url": "http://127.0.0.1:8080/v1", "think": False,
+                  "options": {"num_ctx": 16384, "temperature": 0.4}},
+        "cloud": {"enabled": False, "model": "claude-sonnet-5-5", "max_tokens": 4096},
+    },
+    "memory": {"backend": "openviking", "url": "http://127.0.0.1:1933", "commit_every": 20, "recall_limit": 5},
+    "paths": {"data": "data", "workspace": "~/Documents/JARVIS"},
+    "files": {"allowed_roots": ["~/Documents", "~/Desktop", "~/Downloads"]},
+    "tools": {"enabled": ["files", "apps", "shell", "control", "system"], "auto_approve": [], "max_rounds": 8},
+    "apps": {"aliases": {}},
+    "voice": {
+        "stt": {"model": "large-v3-turbo", "device": "auto", "language": "en"},
+        "tts": {"enabled": True, "voice": "en_GB-alan-medium", "voices_dir": "voices", "use_cuda": False},
+        "push_to_talk_key": "right ctrl",
+        "wake": {"model": "hey_jarvis", "threshold": 0.5},
+    },
+    "history_messages": 30,
+}
+
+
+def _merge(base: dict, over: dict) -> dict:
+    out = copy.deepcopy(base)
+    for k, v in (over or {}).items():
+        out[k] = _merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    return out
+
+
+def load_config(path: str | os.PathLike | None = None) -> dict:
+    p = Path(path or os.environ.get("JARVIS_CONFIG") or PROJECT_DIR / "config.yaml")
+    user_cfg = yaml.safe_load(p.read_text(encoding="utf-8")) if p.exists() else {}
+    cfg = _merge(DEFAULTS, user_cfg or {})
+    cfg["_config_path"] = str(p)
+    return cfg
+
+
+def resolve_dir(value: str) -> Path:
+    p = Path(os.path.expandvars(value)).expanduser()
+    if not p.is_absolute():
+        p = PROJECT_DIR / p
+    p.mkdir(parents=True, exist_ok=True)
+    return p.resolve()

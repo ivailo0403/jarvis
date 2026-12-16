@@ -1,0 +1,261 @@
+"""Core tests: guard, file sandbox, agent loop, memory, brain wire formats. No GPU or Ollama needed."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from jarvis.agent import Agent
+from jarvis.brain.base import BrainReply, ToolCall, ToolSpec
+from jarvis.brain.claude import to_claude
+from jarvis.brain.ollama import parse_ollama_reply, to_ollama_messages
+from jarvis.config import DEFAULTS
+from jarvis.memory.local import LocalMemory
+from jarvis.memory.openviking_store import _snippets
+from jarvis.tools import Guard, ToolContext, build_registry
+
+
+@pytest.fixture
+def env(tmp_path: Path):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    mem = LocalMemory(tmp_path / "mem.sqlite3")
+    ctx = ToolContext(workspace=ws, allowed_roots=[ws], data_dir=tmp_path / "data", cfg=DEFAULTS, memory=mem)
+    answers: list[bool] = []
+    asked: list[str] = []
+
+    def confirm(summary):
+        asked.append(summary)
+        return answers.pop(0) if answers else False
+
+    guard = Guard(ctx, confirm, tmp_path / "data" / "actions.jsonl")
+    reg = build_registry(DEFAULTS)
+    return dict(ws=ws, mem=mem, ctx=ctx, guard=guard, reg=reg, answers=answers, asked=asked, tmp=tmp_path)
+
+
+def run(env, name, **args):
+    return env["guard"].run(env["reg"].get(name), args)
+
+
+# ---------------- guard ----------------
+def test_new_file_in_workspace_needs_no_confirm(env):
+    out = run(env, "write_file", path="notes/a.txt", content="hi")
+    assert "Wrote" in out and env["asked"] == []
+    assert (env["ws"] / "notes/a.txt").read_text() == "hi"
+
+
+def test_overwrite_asks_and_respects_no(env):
+    (env["ws"] / "a.txt").write_text("old")
+    out = run(env, "write_file", path="a.txt", content="new", mode="overwrite")
+    assert out.startswith("DENIED") and len(env["asked"]) == 1
+    assert (env["ws"] / "a.txt").read_text() == "old"
+
+
+def test_overwrite_runs_on_yes(env):
+    (env["ws"] / "a.txt").write_text("old")
+    env["answers"].append(True)
+    run(env, "write_file", path="a.txt", content="new", mode="overwrite")
+    assert (env["ws"] / "a.txt").read_text() == "new"
+
+
+def test_read_outside_roots_asks(env):
+    outside = env["tmp"] / "secret.txt"
+    outside.write_text("x")
+    assert run(env, "read_file", path=str(outside)).startswith("DENIED")
+    assert run(env, "read_file", path="missing.txt").startswith("No such file")  # inside: no ask
+    assert len(env["asked"]) == 1
+
+
+def test_shell_always_asks_even_if_auto_approved(env):
+    env["guard"].auto_approve = {"run_shell", "delete_path", "write_file"}
+    assert run(env, "run_shell", command="echo hi").startswith("DENIED")
+    (env["ws"] / "f.txt").write_text("x")
+    assert run(env, "delete_path", path="f.txt").startswith("DENIED")
+    assert len(env["asked"]) == 2
+
+
+@pytest.mark.parametrize("cmd", [
+    "format c:", "Format-Volume -DriveLetter D", "diskpart", "bcdedit /delete", "vssadmin delete shadows /all",
+    "Remove-Item -Recurse -Force C:\\", "Set-MpPreference -DisableRealtimeMonitoring $true", "rm -rf /",
+])
+def test_catastrophic_shell_blocked_without_asking(env, cmd):
+    env["answers"].append(True)
+    assert run(env, "run_shell", command=cmd).startswith("BLOCKED")
+    assert env["asked"] == []
+
+
+def test_ordinary_shell_runs_on_yes(env):
+    env["answers"].append(True)
+    out = run(env, "run_shell", command="echo hello-jarvis")
+    assert "hello-jarvis" in out
+
+
+def test_cannot_delete_drive_root_home_or_log(env):
+    assert run(env, "delete_path", path="/").startswith("BLOCKED")
+    assert run(env, "delete_path", path=str(Path.home())).startswith("BLOCKED")
+    assert run(env, "delete_path", path=str(env["guard"].log_path)).startswith("BLOCKED")
+
+
+def test_windows_system_folders_protected(env):
+    env["ctx"].is_windows = True
+    t = env["reg"].get("write_file")
+    assert env["guard"].blocked_reason(t, {"path": "C:\\Windows\\System32\\x.dll", "content": ""})
+    assert env["guard"].blocked_reason(t, {"path": "C:/Program Files/app/x", "content": ""})
+
+
+def test_action_log_written(env):
+    run(env, "write_file", path="b.txt", content="hi")
+    run(env, "run_shell", command="echo no")
+    rows = [json.loads(l) for l in env["guard"].log_path.read_text().splitlines()]
+    assert [r["decision"] for r in rows] == ["allowed", "denied"]
+
+
+def test_dry_run_changes_nothing(env):
+    env["guard"].dry_run = True
+    out = run(env, "write_file", path="c.txt", content="hi")
+    assert "dry run" in out and not (env["ws"] / "c.txt").exists()
+
+
+def test_unknown_app_path_asks_known_app_does_not(env):
+    t = env["reg"].get("open_app")
+    assert t.risk_for({"name": "notepad"}, env["ctx"]).value == "safe"
+    assert t.risk_for({"name": "C:/Users/x/Downloads/thing.exe"}, env["ctx"]).value == "confirm"
+
+
+# ---------------- agent loop ----------------
+class FakeBrain:
+    name = "fake"
+
+    def __init__(self, replies):
+        self.replies = list(replies)
+        self.seen = []
+
+    def available(self):
+        return True
+
+    def chat(self, messages, tools):
+        self.seen.append(messages)
+        return self.replies.pop(0)
+
+
+def make_agent(env, replies):
+    brain = FakeBrain(replies)
+    return Agent(brain, env["mem"], env["reg"], env["guard"], env["ctx"], DEFAULTS), brain
+
+
+def test_agent_uses_tool_then_answers(env):
+    agent, brain = make_agent(env, [
+        BrainReply("", [ToolCall("1", "write_file", {"path": "todo.txt", "content": "buy milk"})]),
+        BrainReply("Done, sir."),
+    ])
+    assert agent.ask("make a todo file") == "Done, sir."
+    assert (env["ws"] / "todo.txt").read_text() == "buy milk"
+    tool_msg = brain.seen[1][-1]
+    assert tool_msg["role"] == "tool" and "Wrote" in tool_msg["content"]
+
+
+def test_agent_reports_denial_to_brain(env):
+    agent, brain = make_agent(env, [
+        BrainReply("", [ToolCall("1", "run_shell", {"command": "shutdown /s"})]),
+        BrainReply("Understood, I won't."),
+    ])
+    agent.ask("shut down")
+    assert brain.seen[1][-1]["content"].startswith("DENIED")
+
+
+def test_agent_recalls_memory_into_system_prompt(env):
+    env["mem"].remember("The user prefers metric units and black coffee")
+    agent, brain = make_agent(env, [BrainReply("Noted.")])
+    agent.ask("how do I take my coffee?")
+    sent = brain.seen[0]
+    assert "black coffee" in sent[-1]["content"] and "black coffee" not in sent[0]["content"]  # context on the user turn, not system
+    assert agent.history[0]["content"] == "how do I take my coffee?"  # history stays clean
+
+
+def test_agent_stops_after_max_rounds(env):
+    loop = [BrainReply("", [ToolCall(str(i), "get_time", {})]) for i in range(20)]
+    agent, _ = make_agent(env, loop)
+    assert "too many steps" in agent.ask("loop")
+
+
+def test_history_trim_keeps_tool_pairs(env):
+    agent, _ = make_agent(env, [])
+    agent.max_history = 4
+    agent.history = [
+        {"role": "user", "content": "a"},
+        {"role": "assistant", "content": "", "tool_calls": [ToolCall("1", "get_time", {})]},
+        {"role": "tool", "content": "x", "tool_call_id": "1", "name": "get_time"},
+        {"role": "assistant", "content": "b"},
+        {"role": "user", "content": "c"},
+        {"role": "assistant", "content": "d"},
+    ]
+    agent._trim()
+    assert agent.history[0]["role"] == "user" and agent.history[0]["content"] == "c"
+
+
+def test_unknown_tool_is_reported(env):
+    agent, brain = make_agent(env, [BrainReply("", [ToolCall("1", "hack_nasa", {})]), BrainReply("Sorry.")])
+    agent.ask("x")
+    assert "no tool called" in brain.seen[1][-1]["content"]
+
+
+# ---------------- memory ----------------
+def test_local_memory_facts_rank_first(env):
+    m = env["mem"]
+    m.record("user", "I went running today, 5 km")
+    m.remember("The running goal is 10 km")
+    hits = m.recall("running goal")
+    assert hits[0].startswith("Fact:")
+
+
+def test_openviking_snippet_parsing():
+    res = {"memories": [{"uri": "viking://user/i/memories/a", "abstract": "Likes black coffee", "score": 0.4},
+                        {"uri": "viking://user/i/memories/b", "abstract": "Trains at 19:00", "score": 0.9}],
+           "resources": []}
+    out = _snippets(res, 5)
+    assert out[0].startswith("Trains at 19:00") and len(out) == 2
+
+
+# ---------------- brain wire formats ----------------
+def test_ollama_round_trip():
+    msgs = [{"role": "user", "content": "hi"},
+            {"role": "assistant", "content": "", "tool_calls": [ToolCall("1", "get_time", {})]},
+            {"role": "tool", "content": "noon", "tool_call_id": "1", "name": "get_time"}]
+    wire = to_ollama_messages(msgs)
+    assert wire[1]["tool_calls"][0]["function"]["name"] == "get_time"
+    assert wire[2] == {"role": "tool", "content": "noon", "tool_name": "get_time"}
+    r = parse_ollama_reply({"message": {"content": "", "tool_calls": [
+        {"function": {"name": "open_app", "arguments": '{"name": "chrome"}'}}]}})
+    assert r.tool_calls[0].arguments == {"name": "chrome"}
+
+
+def test_claude_conversion_groups_tool_results():
+    msgs = [{"role": "system", "content": "sys"}, {"role": "user", "content": "hi"},
+            {"role": "assistant", "content": "", "tool_calls": [ToolCall("a", "x", {}), ToolCall("b", "y", {})]},
+            {"role": "tool", "content": "1", "tool_call_id": "a"}, {"role": "tool", "content": "2", "tool_call_id": "b"}]
+    system, out = to_claude(msgs)
+    assert system == "sys"
+    assert [m["role"] for m in out] == ["user", "assistant", "user"]
+    assert len(out[2]["content"]) == 2 and out[2]["content"][0]["type"] == "tool_result"
+
+
+def test_every_tool_has_valid_schema(env):
+    for spec in env["reg"].specs():
+        assert isinstance(spec, ToolSpec) and spec.parameters["type"] == "object"
+        for req in spec.parameters["required"]:
+            assert req in spec.parameters["properties"]
+
+
+def test_openai_compat_round_trip():
+    from jarvis.brain.openai_compat import parse_openai_reply, to_openai_messages
+
+    msgs = [{"role": "assistant", "content": "", "tool_calls": [ToolCall("c1", "open_app", {"name": "chrome"})]},
+            {"role": "tool", "content": "ok", "tool_call_id": "c1", "name": "open_app"}]
+    wire = to_openai_messages(msgs)
+    assert json.loads(wire[0]["tool_calls"][0]["function"]["arguments"]) == {"name": "chrome"}
+    assert wire[1] == {"role": "tool", "tool_call_id": "c1", "content": "ok"}
+    r = parse_openai_reply({"choices": [{"message": {"content": None, "tool_calls": [
+        {"id": "x", "type": "function", "function": {"name": "get_time", "arguments": ""}}]}}]})
+    assert r.tool_calls[0].name == "get_time" and r.tool_calls[0].arguments == {}

@@ -1,0 +1,55 @@
+"""The brain interface.
+
+Every model backend (local Ollama, cloud Claude, anything later) implements
+`Brain.chat`. The rest of JARVIS only ever talks to this interface, so a new
+backend is one new file, not a rewrite.
+
+Messages use one neutral shape, close to the OpenAI/Ollama format:
+    {"role": "system" | "user" | "assistant" | "tool", "content": str,
+     "tool_calls": [ToolCall, ...]  (assistant only, optional),
+     "tool_call_id": str, "name": str  (tool only)}
+Each backend converts to and from its own wire format.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Protocol
+
+
+@dataclass
+class ToolCall:
+    id: str
+    name: str
+    arguments: dict[str, Any]
+
+
+@dataclass
+class ToolSpec:
+    """What a brain sees of a tool: name, description and JSON-schema params."""
+
+    name: str
+    description: str
+    parameters: dict[str, Any]
+
+
+@dataclass
+class BrainReply:
+    text: str
+    tool_calls: list[ToolCall] = field(default_factory=list)
+
+
+class BrainError(RuntimeError):
+    """The backend could not answer (not running, model missing, network, ...)."""
+
+
+class Brain(Protocol):
+    name: str
+
+    def chat(self, messages: list[dict[str, Any]], tools: list[ToolSpec]) -> BrainReply:
+        """Answer the conversation, optionally asking for tool calls."""
+        ...
+
+    def available(self) -> bool:
+        """Cheap check that the backend can be reached."""
+        ...

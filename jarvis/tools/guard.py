@@ -1,0 +1,139 @@
+"""The safety guard: every tool call goes through here.
+
+1. Hard blocks: a few actions that could wreck Windows are refused outright
+   (formatting disks, deleting system folders, wiping boot config, turning
+   off the antivirus). Not even a "yes" runs these.
+2. Confirmation: any CONFIRM-risk action (delete, overwrite, move, shell,
+   close an app, type/click, anything outside your allowed folders) is shown
+   to you in plain words and runs only if you answer yes.
+3. Action log: every call, its decision and its result go to
+   data/actions.jsonl, so you can always see what JARVIS did.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+from pathlib import Path
+from typing import Callable
+
+from .registry import Risk, Tool, ToolContext
+
+# Shell commands that are refused outright (case-insensitive).
+BLOCKED_SHELL = [
+    r"\bformat(\.com)?\s+[a-z]:",
+    r"\bformat-volume\b",
+    r"\bclear-disk\b",
+    r"\binitialize-disk\b",
+    r"\bdiskpart\b",
+    r"\bbcdedit\b",
+    r"\bvssadmin\s+delete\b",
+    r"\bwbadmin\s+delete\b",
+    r"\bcipher\s+/w",
+    r"\bset-mppreference\b.*-disable",
+    r"\breg(\.exe)?\s+delete\s+hklm",
+    r"remove-item\b.*-recurse.*\b[a-z]:\\(windows|program files|users)?\\?[\"']?\s*($|-)",
+    r"\brm\s+-rf\s+/(\s|$)",
+    r"\bdel\s+/[sq].*\b[a-z]:\\(windows)?\\?\s*$",
+    r"\brd\s+/s.*\b[a-z]:\\(windows)?\\?\s*$",
+    r"\btakeown\b.*\\windows",
+]
+
+# Folders JARVIS may never write, move or delete in.
+PROTECTED_DIRS_WIN = [
+    "C:/Windows",
+    "C:/Program Files",
+    "C:/Program Files (x86)",
+    "C:/ProgramData/Microsoft",
+    "C:/Boot",
+]
+
+WRITE_TOOLS = {"write_file", "delete_path", "move_path", "make_dir"}
+PATH_ARGS = ("path", "src", "dst")
+
+
+def _norm(p: str | Path) -> str:
+    return str(p).replace("\\", "/").rstrip("/").lower()
+
+
+class Guard:
+    def __init__(self, ctx: ToolContext, confirm: Callable[[str], bool], log_path: Path,
+                 auto_approve: set[str] | None = None, dry_run: bool = False):
+        self.ctx = ctx
+        self.confirm = confirm
+        self.log_path = log_path
+        self.log_path.parent.mkdir(parents=True, exist_ok=True)
+        self.auto_approve = auto_approve or set()
+        self.dry_run = dry_run
+
+    # ---- hard blocks -------------------------------------------------------
+    def blocked_reason(self, tool: Tool, args: dict) -> str | None:
+        if tool.name == "run_shell":
+            cmd = str(args.get("command", "")).lower()
+            for pat in BLOCKED_SHELL:
+                if re.search(pat, cmd):
+                    return "this command could damage Windows or wipe a disk"
+        if tool.name in WRITE_TOOLS:
+            for key in PATH_ARGS:
+                if key not in args:
+                    continue
+                p = self.ctx.resolve(str(args[key]))
+                np = _norm(p)
+                if p.parent == p or re.fullmatch(r"[a-z]:", np):
+                    return "it targets the root of a drive"
+                if np == _norm(Path.home()):
+                    return "it targets your whole user folder"
+                if np == _norm(self.log_path) or np == _norm(self.log_path.parent):
+                    return "the action log is protected"
+                if self.ctx.is_windows:
+                    # check both the path as written and as resolved (symlinks, ..\)
+                    for cand in {np, _norm(str(args[key]))}:
+                        for d in PROTECTED_DIRS_WIN:
+                            if cand == _norm(d) or cand.startswith(_norm(d) + "/"):
+                                return f"{d} is a protected system folder"
+        return None
+
+    # ---- run ---------------------------------------------------------------
+    def run(self, tool: Tool, args: dict) -> str:
+        summary = tool.summary(args)
+        entry = {"ts": time.strftime("%Y-%m-%d %H:%M:%S"), "tool": tool.name, "args": args, "summary": summary}
+
+        reason = self.blocked_reason(tool, args)
+        if reason:
+            entry["decision"] = "blocked"
+            self._log(entry)
+            return f"BLOCKED by safety guard: {reason}. Tell the user it was refused and why."
+
+        risk = tool.risk_for(args, self.ctx)
+        entry["risk"] = risk.value
+        if risk == Risk.CONFIRM:
+            auto = tool.name in self.auto_approve and not tool.never_auto
+            if not auto and not self.confirm(summary):
+                entry["decision"] = "denied"
+                self._log(entry)
+                return "DENIED: the user said no to this action. Do not retry it; ask what they want instead."
+            entry["decision"] = "auto-approved" if auto else "approved"
+        else:
+            entry["decision"] = "allowed"
+
+        if self.dry_run:
+            entry["result"] = "dry-run"
+            self._log(entry)
+            return f"(dry run) Would have done: {summary}"
+
+        try:
+            result = tool.func(self.ctx, **args)
+            entry["result"] = str(result)[:500]
+        except TypeError as e:
+            result = f"ERROR: bad arguments for {tool.name}: {e}"
+            entry["error"] = result
+        except Exception as e:
+            result = f"ERROR: {type(e).__name__}: {e}"
+            entry["error"] = result
+        self._log(entry)
+        return str(result)
+
+    def _log(self, entry: dict) -> None:
+        with self.log_path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, ensure_ascii=False, default=str) + "\n")
