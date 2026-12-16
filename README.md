@@ -96,6 +96,28 @@ What hardware you need: **[docs/HARDWARE.md](docs/HARDWARE.md)**
 
 ## Use
 
+### The dashboard
+
+```
+python -m jarvis.dashboard      or double-click run_jarvis_dashboard.bat
+```
+
+One window with everything: the conversation (type, or hold Right Ctrl in any window to talk),
+what JARVIS is doing right now, every action he has taken on the PC, his memory, and the state
+of the helper servers. The window opens at once and shows the servers coming up; after a restart
+of the PC that takes about a minute.
+
+* **Stop** (where Send was) ends the current request before its next action.
+* **Allow / Refuse** appears when an action needs your go-ahead. No answer in two minutes counts as no.
+* **Sleep** stops the model servers so the graphics card is free for games; **Wake** brings them back.
+* **Quit** turns JARVIS off completely. Closing the window only hides it: JARVIS keeps listening
+  for the talk key, and starting the dashboard again brings the window back.
+
+The dashboard only answers this PC: it listens on 127.0.0.1, refuses requests that arrive under
+any other site's name, and every request must carry a secret that only the page it serves knows.
+
+### The command line
+
 ```
 python -m jarvis            text chat (press Enter on an empty line to talk)
 python -m jarvis --voice    hold Right Ctrl anywhere to talk, it answers out loud
@@ -125,6 +147,8 @@ jarvis/
   memory/             base.py (interface), openviking_store.py, local.py (fallback)
   tools/              registry.py, guard.py (safety), files, apps, shell, control, system
   voice/              audio.py (mic), stt.py (whisper), tts.py (piper), wake.py
+  dashboard/          the window: core.py (one conversation, one agent thread), server.py (local
+                      web server), power.py (servers, sleep/wake), voice.py, static/ (the page)
   __main__.py         command line: text / voice / wake / check
 config.example.yaml   copy to config.yaml
 docs/                 install, hardware, architecture, roadmap
