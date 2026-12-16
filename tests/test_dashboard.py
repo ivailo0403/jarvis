@@ -586,3 +586,25 @@ def test_talking_stops_the_voice_and_a_spoken_question_replaces_the_running_one(
     assert out["answer"] == "new answer"
     texts = [m["text"] for m in core.transcript if m["role"] == "jarvis"]
     assert texts[-1] == "new answer" and texts[-2] in ("Stopped.", "old answer")  # the old one ends, unspoken
+
+
+def test_brain_switch_and_key_from_the_page(dash):
+    from jarvis.brain.claude import ClaudeBrain
+
+    dash.core.agent.cloud = ClaudeBrain(key_file=dash.core.agent.ctx.data_dir / "anthropic.key")
+    st = dash.client.get("/api/status").json()["brain_mode"]
+    assert st["mode"] == "local" and st["cloud"]["model"] == "claude-opus-5-5"
+    r = dash.client.post("/api/brain", json={"mode": "auto", "model": "claude-sonnet-5-5"}).json()
+    assert r["mode"] == "auto" and r["cloud"]["label"] == "Claude Sonnet 5.5"
+    assert dash.client.post("/api/brain", json={"mode": "gpt"}).status_code == 400
+    assert dash.client.post("/api/brain/key", json={"key": "hello"}).status_code == 400
+    key = "sk-ant-api03-" + "x" * 40
+    r = dash.client.post("/api/brain/key", json={"key": key})
+    assert r.status_code == 200 and key not in r.text and r.json()["cloud"]["ready"]
+    path = dash.core.agent.ctx.data_dir / "anthropic.key"
+    assert path.read_text() == key
+    assert key not in dash.client.get("/api/state").text
+    dash.client.post("/api/brain/key", json={"key": ""})
+    assert not path.exists()
+    dash.client.post("/api/chat", json={"text": "/brain local"})
+    wait_for(lambda: dash.core.agent.mode == "local")

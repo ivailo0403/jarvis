@@ -53,6 +53,9 @@ PROTECTED_DIRS_WIN = [
 ]
 
 WRITE_TOOLS = {"write_file", "delete_path", "move_path", "make_dir"}
+# Keys and sign-ins JARVIS holds (its model-server key, the Claude key, Anthropic's sign-in file).
+# No tool may read them, so no web page can talk JARVIS into sending them anywhere.
+SECRET_SHELL = r"(anthropic\.key|llm\.key|anthropic[\\/]+credentials|anthropic_api_key|anthropic_auth_token)"
 PATH_ARGS = ("path", "src", "dst")
 
 
@@ -77,6 +80,16 @@ class Guard:
             for pat in BLOCKED_SHELL:
                 if re.search(pat, cmd):
                     return "this command could damage Windows or wipe a disk"
+            if re.search(SECRET_SHELL, cmd):
+                return "JARVIS's keys and sign-ins are private"
+        for key in PATH_ARGS:  # any tool, reading too: JARVIS's data folder holds its keys and browser logins
+            if key in args:
+                np = _norm(self.ctx.resolve(str(args[key])))
+                own = _norm(self.ctx.data_dir)
+                if (np == own or np.startswith(own + "/")) and tool.name not in WRITE_TOOLS:
+                    return "JARVIS's private data folder (keys, browser logins) is off limits to tools"
+                if re.search(SECRET_SHELL, np):
+                    return "JARVIS's keys and sign-ins are private"
         if tool.name in WRITE_TOOLS:
             for key in PATH_ARGS:
                 if key not in args:

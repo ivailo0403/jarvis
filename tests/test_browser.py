@@ -7,6 +7,7 @@ JARVIS's own browser profile.
 from __future__ import annotations
 
 import random
+import time
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -55,6 +56,7 @@ window.pressed = 0; noop.addEventListener('click', () => pressed++);
 <dialog id="help"><p>How To Play</p><button aria-label="Close" onclick="help.close()">X</button></dialog>
 <div id="board" hidden></div><div id="toasts"></div>
 <div id="acct" role="dialog" aria-modal="true" hidden><p>Create a free account</p><button onclick="acct.hidden=true">Close</button></div>
+<div id="fides" role="alertdialog" aria-modal="true" style="visibility:hidden;position:absolute;top:2400px"><button>Manage</button></div>
 <script>
 const q = new URLSearchParams(location.search), ANSWER = q.get('a'), REFUSE = (q.get('refuse') || '').split(',');
 let words = null; window.tried = [];
@@ -218,8 +220,10 @@ def test_play_wordle_solves_it(web, answer, refuse, popup):
     run, base, ctx = web
     BROWSER.new_request()
     BROWSER.get(ctx).goto(f"{base}/games/wordle/index.html?a={answer}&refuse={refuse}&popup={popup}")
+    started = time.time()
     out = run("play_wordle")
     assert out.startswith(f"SOLVED in ") and answer.upper() in out, out
+    assert time.time() - started < 25  # the invisible leftover cookie dialog doesn't count as a pop-up
     page = BROWSER.page
     assert page.evaluate("window.rejected") == 1  # it turned down the cookies on the way in
     if refuse:  # a word the game didn't know cost no guess

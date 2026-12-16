@@ -1,2 +1,2 @@
-# Optional cloud brain (Claude). Only needed if brain.cloud.enabled is true.
-anthropic>=0.40
+# Claude brain (optional). The dashboard's Brain switch uses it.
+anthropic>=2.22

@@ -10,13 +10,17 @@ def _api_key(local: dict, cfg: dict) -> str:
         return str(local["api_key"])
     if os.environ.get("JARVIS_LLM_KEY"):
         return os.environ["JARVIS_LLM_KEY"]
-    from ..config import PROJECT_DIR
-
-    data = Path(os.path.expanduser(cfg.get("paths", {}).get("data", "data")))
-    key_file = (data if data.is_absolute() else PROJECT_DIR / data) / "llm.key"
+    key_file = _data_dir(cfg) / "llm.key"
     if key_file.exists():
         return key_file.read_text(encoding="utf-8").strip()
     return "none"
+
+
+def _data_dir(cfg: dict) -> Path:
+    from ..config import PROJECT_DIR
+
+    data = Path(os.path.expanduser(cfg.get("paths", {}).get("data", "data")))
+    return data if data.is_absolute() else PROJECT_DIR / data
 
 
 def build_brains(cfg: dict) -> tuple[Brain, Brain | None]:
@@ -48,12 +52,12 @@ def build_brains(cfg: dict) -> tuple[Brain, Brain | None]:
             options=local.get("options") or {},
             think=bool(local.get("think", False)),
         )
-    cloud = None
-    c = b.get("cloud") or {}
-    if c.get("enabled"):
-        from .claude import ClaudeBrain
+    # The Claude brain is always there to switch to; it does nothing until it is picked and signed in.
+    from .claude import ClaudeBrain
 
-        cloud = ClaudeBrain(model=c.get("model", "claude-sonnet-5-5"), max_tokens=int(c.get("max_tokens", 4096)))
+    c = b.get("cloud") or {}
+    cloud = ClaudeBrain(model=c.get("model", "claude-opus-5-5"), max_tokens=int(c.get("max_tokens", 16000)),
+                        effort=c.get("effort", "medium"), key_file=_data_dir(cfg) / "anthropic.key")
     return primary, cloud
 
 

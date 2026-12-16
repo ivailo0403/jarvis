@@ -37,6 +37,9 @@ class ToolSpec:
 class BrainReply:
     text: str
     tool_calls: list[ToolCall] = field(default_factory=list)
+    # The backend's own record of the turn, sent back unchanged on the next call (Claude's
+    # reasoning blocks). None for backends that need nothing more than text and tool calls.
+    raw: list[dict[str, Any]] | None = None
 
 
 class BrainError(RuntimeError):

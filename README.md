@@ -6,7 +6,7 @@ websites, read and write files, run commands, type and click. Every risky
 action is shown to you first and only runs if you say yes.
 
 Everything runs on your own machine. No subscription, no data leaves the PC
-(unless you switch on the optional cloud brain).
+(unless you switch the brain to Claude, see below).
 
 ```
  You (keyboard / mic)
@@ -19,8 +19,8 @@ Everything runs on your own machine. No subscription, no data leaves the PC
        │ chat + tools
        ▼
  ┌─────────────┐  swappable  ┌──────────────────────────────┐
- │   Brain     │ ──────────► │ Ollama (local, default)      │
- │  interface  │             │ Claude API (optional, /cloud)│
+ │   Brain     │ ──────────► │ Local: llama.cpp / Ollama    │
+ │  interface  │             │ Claude API (optional switch) │
  └─────┬───────┘             └──────────────────────────────┘
        │ tool calls
        ▼
@@ -37,7 +37,7 @@ Everything runs on your own machine. No subscription, no data leaves the PC
 | Area | What works |
 |---|---|
 | Talk | Text chat; push-to-talk (hold **Right Ctrl** anywhere); spoken replies in a British voice; "Hey Jarvis" wake word (experimental) |
-| Brain | Local model through Ollama (default `qwen3.5:9b`). Optional Claude for hard questions with `/cloud ...` |
+| Brain | Swappable on the dashboard: **Local** (llama.cpp or Ollama, free and private), **Claude** (Opus 5.5, Sonnet 5.5 or Haiku 5.5, paid per use), or **Auto** (local first; Claude takes over a request when the local brain gets stuck). `/brain local|auto|claude` does the same in chat. |
 | Memory | Every conversation goes to OpenViking, which distils lasting memories (your preferences, habits, past tasks). Each turn, the relevant ones are pulled back in. `/remember`, `/memory` |
 | Files | List, read, search, create, overwrite, append, move, delete (to Recycle Bin) |
 | Apps | Open apps by name (chrome, spotify, settings, ...), list running programs, close a program, focus a window |
@@ -73,6 +73,16 @@ A local model spends most of each step *reading*. JARVIS keeps that short:
 the conversation only grows while it works on a request (any change to
 earlier messages makes the model server read everything after them again),
 and after a click or key press on a page it is told only what changed.
+
+### Switching the brain
+
+The tools are JARVIS's hands and the model is its head: memory, voice, tools
+and the dashboard stay the same whichever brain answers. Claude needs an
+account at platform.claude.com with credit (separate from a Claude chat
+subscription; set a monthly spend limit there). Paste its API key on the
+dashboard under **Brain**: it is kept in `data/anthropic.key` for JARVIS
+alone, never shown again, and no tool can read it. With Claude, what you ask
+and the pages and files it reads for that request are sent to Anthropic.
 
 ### Why it doesn't go round in circles
 

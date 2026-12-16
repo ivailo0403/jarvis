@@ -241,6 +241,16 @@ class Core:
                 self.agent.reset()
                 self.add("jarvis", "Conversation saved to memory. Fresh start.")
                 return {"answer": "Fresh start."}
+            if cmd == "/brain":
+                try:
+                    info = self.agent.set_brain(rest.strip() or None)
+                    msg = f"Brain: {info['mode']}. Claude model: {info['cloud']['label']}" + (
+                        "." if info["cloud"]["ready"] else ", not connected yet.")
+                except ValueError as e:
+                    msg = str(e)
+                self.hub.publish({"type": "brain", **self.agent.brain_info()})
+                self.add("jarvis", msg)
+                return {"answer": msg}
             use_cloud = cmd == "/cloud" and bool(rest.strip())
             self.set_state("thinking")
             started = time.time()
@@ -253,7 +263,7 @@ class Core:
             except Exception as e:
                 answer = f"Something went wrong: {type(e).__name__}: {e}"
             self.last_seconds = round(time.time() - started, 1)
-            self.add("jarvis", answer, seconds=self.last_seconds)
+            self.add("jarvis", answer, seconds=self.last_seconds, by=self.agent.answered_by)
             if not stopped and not self._stop.is_set():  # a newer question is waiting: don't read this one out
                 self.say(answer, wait=False)
             return {"answer": answer, "seconds": self.last_seconds, "stopped": stopped}
@@ -424,7 +434,8 @@ class Core:
         return {
             "user": self.cfg.get("user", {}).get("name", ""),
             "assistant": self.cfg.get("assistant", {}).get("name", "JARVIS"),
-            "brain": {"engine": getattr(brain, "name", ""), "model": getattr(brain, "model", "")},
+            "brain": {"engine": getattr(brain, "name", ""), "model": getattr(brain, "model", ""),
+                      **self.agent.brain_info()},
             "memory": getattr(self.agent.memory, "name", ""),
             "state": self.state,
             "transcript": list(self.transcript),

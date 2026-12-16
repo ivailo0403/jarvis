@@ -23,12 +23,22 @@ MARK = {"correct": "g", "present": "y", "absent": "-"}
 EVERYDAY, OTHER, PLAIN_S = 1.0, 0.15, 0.02  # how likely a word of each kind is to be the answer
 
 # The tiles as rows of [letter, state], whether a pop-up is open, and any message the game shows.
-BOARD_JS = """() => ({
-  rows: [...document.querySelectorAll('[class*="Row-module_row"]')].filter(r => r.getClientRects().length).map(r =>
-    [...r.querySelectorAll('[data-testid=tile]')].map(t => [t.innerText.trim().toLowerCase(), t.dataset.state])).filter(r => r.length === 5).slice(0, 6),
-  popup: [...document.querySelectorAll('dialog[open],[aria-modal=true],[role=dialog]')].some(d => d.getClientRects().length && d.querySelector('button')),
-  said: [...document.querySelectorAll('[class*="Toast"],[role=alert],[aria-live]')].map(e => e.innerText.trim()).filter(Boolean).join(' ').slice(0, 200)
-})"""
+# A pop-up counts only if it can actually be seen: NYT leaves its cookie banner in the page after
+# "Reject all" as an invisible dialog below the window, which used to stall the game for 45 s.
+BOARD_JS = """() => {
+  const seen = d => {
+    if (!d.getClientRects().length || d.closest('[aria-hidden=true]')) return false;
+    const s = getComputedStyle(d), r = d.getBoundingClientRect();
+    return s.visibility !== 'hidden' && s.display !== 'none' && +s.opacity > 0.05 && r.width > 0 && r.height > 0 &&
+      r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth;
+  };
+  return {
+    rows: [...document.querySelectorAll('[class*="Row-module_row"]')].filter(r => r.getClientRects().length).map(r =>
+      [...r.querySelectorAll('[data-testid=tile]')].map(t => [t.innerText.trim().toLowerCase(), t.dataset.state])).filter(r => r.length === 5).slice(0, 6),
+    popup: [...document.querySelectorAll('dialog[open],[aria-modal=true],[role=dialog],[role=alertdialog]')].some(d => seen(d) && d.querySelector('button')),
+    said: [...document.querySelectorAll('[class*="Toast"],[role=alert],[aria-live]')].map(e => e.innerText.trim()).filter(Boolean).join(' ').slice(0, 200)
+  };
+}"""
 
 
 @lru_cache(maxsize=1)
@@ -213,6 +223,9 @@ def play_wordle(ctx: ToolContext) -> str:
     page.bring_to_front()
     BROWSER.forget()  # the next look at the page should be a full one
     board = _clear_the_way(page)
+    if board is None:  # one fresh start before giving up: a reload often drops a stuck overlay
+        page.goto(URL, wait_until="domcontentloaded", timeout=30000)
+        board = _clear_the_way(page, 25)
     if board is None:
         return BROWSER.view(ctx, "Couldn't reach the Wordle board. Close what is in the way with browser_click, then call "
                             "play_wordle again. Never type Wordle guesses yourself. The page shows:", full=True)

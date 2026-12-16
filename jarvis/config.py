@@ -17,7 +17,8 @@ DEFAULTS: dict = {
         "local": {"backend": "ollama", "model": "qwen3.5:9b", "host": "http://localhost:11434",
                   "base_url": "http://127.0.0.1:8080/v1", "think": False,
                   "options": {"num_ctx": 16384, "temperature": 0.4}},
-        "cloud": {"enabled": False, "model": "claude-sonnet-5-5", "max_tokens": 4096},
+        "mode": "local",  # local | auto | claude (the dashboard's Brain switch saves its own choice)
+        "cloud": {"model": "claude-opus-5-5", "max_tokens": 16000, "effort": "medium"},
     },
     "memory": {"backend": "openviking", "url": "http://127.0.0.1:1933", "commit_every": 20, "recall_limit": 5},
     "paths": {"data": "data", "workspace": "~/Documents/JARVIS"},

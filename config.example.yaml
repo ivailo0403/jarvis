@@ -23,12 +23,17 @@ brain:
     options:
       num_ctx: 16384      # context window; lower it if you run out of VRAM
       temperature: 0.4
+  # Which brain answers. Switch it any time on the dashboard (Brain) or with /brain.
+  #   local  - free and private, on your graphics card
+  #   auto   - local first; Claude takes over a request when the local brain gets stuck
+  #   claude - Claude answers everything (paid per use, what you ask is sent to Anthropic)
+  mode: local
   cloud:
-    # The swappable cloud brain for heavy reasoning. Off by default.
-    # To use: set enabled: true, pip install -r requirements-cloud.txt,
-    # and set the ANTHROPIC_API_KEY environment variable. Then type: /cloud <question>
-    enabled: false
-    model: claude-sonnet-5-5
+    # Claude needs an account at platform.claude.com with credit (separate from a Claude chat
+    # subscription; set a monthly spend limit there). Paste the API key on the dashboard under
+    # Brain: it is kept in data/anthropic.key for JARVIS alone. pip install -r requirements-cloud.txt
+    model: claude-opus-5-5   # or claude-sonnet-5-5 (half the price), claude-haiku-5-5 (cheapest)
+    effort: medium           # low | medium | high: how hard Claude thinks before acting
 
 memory:
   backend: openviking     # openviking | local

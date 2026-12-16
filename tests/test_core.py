@@ -600,3 +600,126 @@ def test_history_only_grows_while_a_request_runs(env):
     # Once the request is over, the history is cut well below the limit, keeping the newest page.
     pages = [m["content"] for m in agent.history if m["role"] == "tool"]
     assert pages[-1] == "005" + "p" * 997 and set(pages[:-1]) == {"(old page view removed)"}
+
+
+# ---------------- brain switch ----------------
+class FakeCloud(FakeBrain):
+    name = "claude"
+    label = "Claude Opus 5.5"
+    model = "claude-opus-5-5"
+
+    def available(self):
+        return True
+
+
+def test_brain_choice_is_remembered_across_restarts(env):
+    agent, _ = make_agent(env, [])
+    assert agent.mode == "local"
+    agent.set_brain("auto")
+    again, _ = make_agent(env, [])
+    assert again.mode == "auto"
+    with pytest.raises(ValueError):
+        agent.set_brain("gpt")
+
+
+def test_claude_mode_without_a_key_says_how_to_connect(env):
+    from jarvis.brain.claude import ClaudeBrain
+
+    agent, brain = make_agent(env, [])
+    agent.cloud = ClaudeBrain(key_file=env["tmp"] / "data" / "anthropic.key")
+    agent.cloud.available = lambda: False
+    agent.set_brain("claude")
+    assert "isn't connected" in agent.ask("hello") and brain.seen == []
+
+
+def test_claude_mode_uses_claude_and_keeps_its_reasoning_blocks(env):
+    (env["ws"] / "a.txt").write_text("hi")
+    raw = [{"type": "thinking", "thinking": "", "signature": "sig"},
+           {"type": "tool_use", "id": "t1", "name": "read_file", "input": {"path": "a.txt"}}]
+    cloud = FakeCloud([BrainReply("", [ToolCall("t1", "read_file", {"path": "a.txt"})], raw=raw),
+                       BrainReply("It says hi.")])
+    agent, local = make_agent(env, [])
+    agent.cloud = cloud
+    agent.set_brain("claude")
+    assert agent.ask("what's in a.txt?") == "It says hi."
+    assert local.seen == [] and agent.answered_by == "Claude Opus 5.5"
+    _, sent = to_claude(cloud.seen[1])
+    assert sent[1] == {"role": "assistant", "content": raw}  # sent back exactly as it came
+
+
+def test_auto_hands_a_stuck_request_to_claude(env):
+    from jarvis.tools.registry import Tool, params
+
+    env["reg"].add(Tool("browser_click", "fake click", params([]), lambda ctx, number: "Nothing on the page changed."))
+    stuck = [BrainReply("", [ToolCall(str(i), "browser_click", {"number": i})]) for i in range(2)]
+    cloud = FakeCloud([BrainReply("The button is behind a pop-up; I closed it and clicked. Done.")])
+    steps = []
+    agent, local = make_agent(env, stuck)
+    agent.cloud, agent.on_tool = cloud, lambda name, summary: steps.append((name, summary))
+    agent.set_brain("auto")
+    assert agent.ask("click it").endswith("Done.")
+    assert len(local.seen) == 2 and len(cloud.seen) == 1
+    assert ("brain", "Handing this over to Claude Opus 5.5") in steps
+    assert cloud.seen[0][-1]["role"] == "tool"  # Claude sees everything tried so far
+
+
+def test_auto_without_claude_stays_local(env):
+    agent, local = make_agent(env, [BrainReply("Hello.")])
+    agent.set_brain("auto")  # no key: just the local brain, as before
+    assert agent.ask("hi") == "Hello." and agent.answered_by == "local"
+
+
+def test_claude_request_shape_and_reply(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from jarvis.brain.claude import ClaudeBrain
+
+    sent = {}
+
+    class Block(SimpleNamespace):
+        def to_dict(self, mode="python"):
+            return dict(self.__dict__)
+
+    class Fake:
+        def __init__(self):
+            self.beta = SimpleNamespace(messages=SimpleNamespace(create=self.create))
+
+        def create(self, **kw):
+            sent.update(kw)
+            return SimpleNamespace(stop_reason="tool_use", content=[
+                Block(type="thinking", thinking="", signature="s"), Block(type="text", text="Looking."),
+                Block(type="tool_use", id="t", name="get_time", input={})])
+
+    key = tmp_path / "anthropic.key"
+    key.write_text("sk-ant-test")
+    brain = ClaudeBrain(key_file=key)
+    brain._client, brain._client_key = Fake(), "sk-ant-test"
+    reply = brain.chat([{"role": "system", "content": "sys"}, {"role": "user", "content": "time?"}],
+                       [ToolSpec("get_time", "Time", {"type": "object", "properties": {}})])
+    assert brain.available() and sent["model"] == "claude-opus-5-5" and sent["system"] == "sys"
+    assert sent["thinking"] == {"type": "adaptive", "block_binding": {"prefix_mismatch_behavior": "drop_block"}}
+    assert sent["fallbacks"] == "default" and "server-side-fallback-2026-07-01" in sent["betas"]
+    assert "tool_choice" not in sent and "temperature" not in sent
+    assert reply.text == "Looking." and reply.tool_calls[0].name == "get_time" and len(reply.raw) == 3
+    brain.model = "claude-haiku-5-5"  # Haiku has no server-side fallback
+    sent.clear()
+    brain.chat([{"role": "user", "content": "hi"}], [])
+    assert "fallbacks" not in sent
+
+
+def test_steps_before_a_mid_answer_fallback_are_not_sent_back():
+    from jarvis.brain.claude import _echo
+
+    blocks = [{"type": "thinking"}, {"type": "text", "text": "a"}, {"type": "fallback"},
+              {"type": "thinking"}, {"type": "tool_use"}]
+    assert _echo(blocks) == blocks[1:]
+
+
+def test_keys_and_jarvis_data_are_off_limits_to_tools(env):
+    data = env["tmp"] / "data"
+    data.mkdir(exist_ok=True)
+    (data / "anthropic.key").write_text("sk-ant-secret")
+    assert run(env, "read_file", path=str(data / "anthropic.key")).startswith("BLOCKED")
+    assert run(env, "list_dir", path=str(data)).startswith("BLOCKED")
+    assert run(env, "run_shell", command="type C:\\jarvis\\data\\anthropic.key").startswith("BLOCKED")
+    assert run(env, "run_shell", command="echo %ANTHROPIC_API_KEY%").startswith("BLOCKED")

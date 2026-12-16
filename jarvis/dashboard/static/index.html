@@ -112,6 +112,19 @@ main{display:grid;grid-template-columns:300px minmax(0,1fr) 370px;gap:16px;paddi
 .ctl{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:8px 14px 12px}
 .ctl .wide,.ctl p{grid-column:1/-1}
 .ctl p{margin:0;font:12px/1.45 var(--mono);color:var(--dim)}
+/* brain switch */
+.seg3{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;padding:8px 14px 4px}
+.seg3 .ib{text-align:center;padding:6px 4px}
+.seg3 .ib[aria-checked=true]{color:#fff;border-color:var(--cy);background:rgba(61,229,255,.18);box-shadow:inset 0 -2px 0 var(--cy)}
+.brainnote{margin:0;padding:4px 14px 2px;font:12px/1.45 var(--mono);color:var(--dim)}
+.brainnote b{font-weight:600;color:var(--cy2)}.brainnote b.off{color:var(--red)}
+.pick{display:flex;align-items:center;gap:8px;padding:6px 14px 2px;font:12px var(--mono);color:var(--dim)}
+.pick select{flex:1;min-height:34px;padding:4px 8px;border:1px solid var(--line);border-radius:6px;background:#04141e;font:13px var(--mono);color:var(--cy2)}
+.keyform{display:flex;gap:6px;padding:6px 14px 2px}
+.keyform input{flex:1;min-height:36px;padding:4px 10px;border:1px solid var(--line);border-radius:6px;background:#04141e;font:13px var(--mono)}
+.keyform .ib{min-height:36px;padding:4px 10px}
+.linkbtn{margin:2px 14px 4px;padding:2px 0;border:0;background:none;font:12px var(--mono);color:var(--dim);text-decoration:underline;text-underline-offset:3px}
+.linkbtn:hover{color:var(--cy2)}
 #quit[data-sure="1"]{border-color:var(--red);color:#fff;background:rgba(255,51,85,.16)}
 
 /* conversation */
@@ -209,6 +222,25 @@ main{display:grid;grid-template-columns:300px minmax(0,1fr) 370px;gap:16px;paddi
             <b id="stateword">Starting</b><span id="statesub"></span>
           </div>
         </div>
+        <div class="grp">Brain</div>
+        <div class="seg3" id="brainseg" role="radiogroup" aria-label="Which brain answers">
+          <button class="ib" type="button" role="radio" data-mode="local" aria-checked="true">Local</button>
+          <button class="ib" type="button" role="radio" data-mode="auto" aria-checked="false">Auto</button>
+          <button class="ib" type="button" role="radio" data-mode="claude" aria-checked="false">Claude</button>
+        </div>
+        <p class="brainnote" id="brainnote"></p>
+        <label class="pick">Claude
+          <select id="cmodel" aria-label="Claude model">
+            <option value="claude-opus-5-5">Opus 5.5, smartest</option>
+            <option value="claude-sonnet-5-5">Sonnet 5.5, half the price</option>
+            <option value="claude-haiku-5-5">Haiku 5.5, cheapest</option>
+          </select>
+        </label>
+        <form class="keyform" id="keyform" hidden>
+          <input id="ckey" type="password" placeholder="Claude API key (sk-ant-…)" aria-label="Claude API key" autocomplete="off" spellcheck="false">
+          <button class="ib" type="submit">Save</button>
+        </form>
+        <button class="linkbtn" type="button" id="keytoggle" hidden>Change Claude key</button>
         <div class="grp">Systems</div>
         <div id="systems"></div>
         <div class="note" id="model"></div>
@@ -265,7 +297,7 @@ const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls)
 const S = { state: "idle", services: [], vitals: null, changing: false, speak: false, voice_ready: false, voice_note: "",
             last_seconds: null, pending: [], ptt_key: "", user: "", online: false, booted: false,
             booting: false, boot_note: "", boot_error: "", browser: false, quit: false,
-            memory: "", memory_note: "", memory_warn: false };
+            memory: "", memory_note: "", memory_warn: false, brain_mode: null };
 const NAMES = { brain: "Brain", embed: "Memory search", memory: "Memory" };
 const WORDS = { idle: "Ready", listening: "Listening", thinking: "Thinking", speaking: "Speaking", asleep: "Asleep",
                 starting: "Starting", fault: "Not started", asking: "Your call" };
@@ -389,7 +421,28 @@ function setHint(text, warn) {
     : S.voice_ready && S.ptt_key ? `Enter sends. Hold ${S.ptt_key.replace(/\b\w/g, c => c.toUpperCase())} in any window to talk.`
     : S.voice_note ? `Enter sends. ${S.voice_note}.` : "Enter sends. Voice is loading…";
 }
-function renderAll() { renderRing(); renderSystems(); renderVitals(); renderControls(); renderAsks(); }
+const BRAIN_NOTES = {
+  local: "Free and private. Runs on your graphics card.",
+  auto: "Local first. Claude takes over when the local brain gets stuck.",
+  claude: "Claude answers everything. Paid per use; what you ask is sent to Anthropic.",
+};
+function renderBrain() {
+  const b = S.brain_mode;
+  if (!b) return;
+  document.querySelectorAll("#brainseg [data-mode]").forEach(x => {
+    x.setAttribute("aria-checked", x.dataset.mode === b.mode ? "true" : "false");
+    x.disabled = S.booting;
+  });
+  const ready = b.cloud && b.cloud.ready, note = $("brainnote");
+  note.textContent = BRAIN_NOTES[b.mode] + " ";
+  const st = el("b", ready ? "" : "off", ready ? "Claude connected." : "Claude not connected.");
+  note.appendChild(st);
+  if (b.cloud && b.cloud.model && $("cmodel").value !== b.cloud.model && document.activeElement !== $("cmodel")) $("cmodel").value = b.cloud.model;
+  const editing = renderBrain.edit || !ready;
+  $("keyform").hidden = !editing;
+  $("keytoggle").hidden = editing;
+}
+function renderAll() { renderRing(); renderSystems(); renderVitals(); renderControls(); renderAsks(); renderBrain(); }
 
 /* ---- conversation ---- */
 function nearBottom() { const s = $("scroll"); return s.scrollHeight - s.scrollTop - s.clientHeight < 90; }
@@ -413,6 +466,7 @@ function addMessage(m) {
     who += "  " + hhmm(m.ts);
     if (m.source === "voice") who += "  by voice";
     if (m.seconds != null) who += `  ${m.seconds} s`;
+    if (m.by && m.by !== "local") who += `  ${m.by}`;
     box.appendChild(el("div", "who", who));
   }
   box.appendChild(el("div", "txt", m.text));
@@ -497,6 +551,7 @@ function connect() {
     else if (e.type === "confirm_done") { S.pending = S.pending.filter(p => p.id !== e.id); renderAsks(); renderRing(); refreshActionsSoon(); }
     else if (e.type === "voice") { S.voice_ready = e.ready; S.voice_note = e.note || ""; renderControls(); }
     else if (e.type === "power") { S.changing = e.changing; S.waking = e.wake; poll(); }
+    else if (e.type === "brain") { const { type, ...info } = e; S.brain_mode = info; renderBrain(); }
     else if (e.type === "cleared") { $("log").textContent = ""; showStart(); }
     else if (e.type === "heard_nothing") setHint("I didn't catch that. Hold the key a moment longer and try again.", true);
   };
@@ -524,6 +579,29 @@ async function boot() {
 }
 
 /* ---- controls ---- */
+$("brainseg").addEventListener("click", async e => {
+  const b = e.target.closest("[data-mode]");
+  if (!b) return;
+  try { S.brain_mode = await api("/api/brain", { mode: b.dataset.mode }); renderBrain();
+        if (b.dataset.mode !== "local" && !S.brain_mode.cloud.ready) { $("ckey").focus(); setHint("Paste your Claude API key under Brain to connect Claude."); } }
+  catch (err) { setHint(err.message, true); }
+});
+$("cmodel").addEventListener("change", async () => {
+  try { S.brain_mode = await api("/api/brain", { model: $("cmodel").value }); renderBrain(); }
+  catch (err) { setHint(err.message, true); }
+});
+$("keytoggle").addEventListener("click", () => { renderBrain.edit = true; renderBrain(); $("ckey").focus(); });
+$("keyform").addEventListener("submit", async e => {
+  e.preventDefault();
+  const key = $("ckey").value.trim();
+  if (!key) return;
+  try {
+    S.brain_mode = await api("/api/brain/key", { key });
+    $("ckey").value = ""; renderBrain.edit = false; renderBrain();
+    setHint("Claude key saved on this PC.");
+  } catch (err) { setHint(err.message, true); }
+});
+
 $("form").addEventListener("submit", e => { e.preventDefault(); if (busy()) stopNow(); else send($("text").value); });
 $("text").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send($("text").value); } });
 $("text").addEventListener("input", grow);

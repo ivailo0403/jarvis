@@ -8,6 +8,8 @@ Safety: it binds to 127.0.0.1, accepts only requests addressed to this PC by nam
 from __future__ import annotations
 
 import json
+import os
+import re
 import queue
 import secrets
 import sys
@@ -108,6 +110,7 @@ class Dashboard:
                 "voice_note": core.voice_note, "last_seconds": core.last_seconds, "pending": core.pending(),
                 "started": core.started, "memory": getattr(core.agent.memory, "name", ""),
                 "memory_note": core.memory_note, "memory_warn": core.memory_warn,
+                "brain_mode": core.agent.brain_info(),
             })
         return out
 
@@ -150,6 +153,15 @@ class Dashboard:
             return 202, {"ok": True}
         if path == "/api/stop":
             return 200, {"stopping": core.stop()}
+        if path == "/api/brain":  # {"mode": "local"|"claude"|"auto", "model": "claude-..."}, either or both
+            try:
+                info = core.agent.set_brain(body.get("mode"), body.get("model"))
+            except ValueError as e:
+                return 400, {"error": str(e)}
+            core.hub.publish({"type": "brain", **info})
+            return 200, info
+        if path == "/api/brain/key":  # {"key": "sk-ant-..."} saves it for JARVIS alone; {"key": ""} removes it
+            return self._claude_key(str(body.get("key", "")).strip())
         if path == "/api/confirm":
             ok = core.answer_confirm(str(body.get("id", "")), bool(body.get("allow")))
             return (200 if ok else 404), {"ok": ok}
@@ -180,6 +192,24 @@ class Dashboard:
             threading.Thread(target=self._power, args=(path == "/api/wake",), daemon=True).start()
             return 202, {"ok": True}
         return 404, {"error": "not found"}
+
+    def _claude_key(self, key: str) -> tuple[int, Any]:
+        """Keep the Claude API key in data/anthropic.key, readable by this Windows user only in
+        practice (the data folder sits in their profile). It is never sent back to the page."""
+        core = self.core
+        path = Path(core.agent.ctx.data_dir) / "anthropic.key"
+        if not key:
+            path.unlink(missing_ok=True)
+        elif not re.fullmatch(r"sk-ant-[A-Za-z0-9_\-]{20,300}", key):
+            return 400, {"error": "That doesn't look like a Claude API key. It starts with sk-ant-."}
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(key)
+        info = core.agent.brain_info()
+        core.hub.publish({"type": "brain", **info})
+        return 200, info
 
     def quit(self, keep_servers: bool = False) -> None:
         """Turn JARVIS off: finish cleanly, stop the helper servers it runs, then end the program.

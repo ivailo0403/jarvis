@@ -30,7 +30,8 @@ console = Console()
 
 HELP = """[bold]Commands[/bold]
   /help              this list
-  /cloud <question>  send one question to the cloud brain (if enabled)
+  /brain local|claude|auto  which brain answers (auto: Claude takes over when the local one is stuck)
+  /cloud <question>  send one question to Claude, whatever the brain setting
   /remember <fact>   save a fact to long-term memory
   /memory <query>    search long-term memory
   /log               last 10 actions JARVIS took
@@ -75,6 +76,8 @@ def build(cfg: dict, speaker=None, dry_run: bool = False) -> Agent:
     guard = Guard(ctx, make_confirm(speaker), data / "actions.jsonl",
                   auto_approve=set(cfg["tools"].get("auto_approve") or []), dry_run=dry_run)
     brain, cloud = build_brains(cfg)
+    if cloud is not None:
+        cloud.key_file = data / "anthropic.key"  # the same file the dashboard saves the key to
     on_tool = lambda name, summary: console.print(f"  [dim]⚙ {escape(summary)}[/dim]")
     return Agent(brain, memory, build_registry(cfg), guard, ctx, cfg, cloud=cloud, on_tool=on_tool)
 
@@ -165,6 +168,13 @@ def text_loop(agent: Agent, cfg: dict, ears=None, mouth=None) -> None:
             elif cmd == "/new":
                 agent.reset()
                 console.print("[dim]Conversation saved to memory. Fresh start.[/dim]")
+            elif cmd == "/brain":
+                try:
+                    info = agent.set_brain(rest.strip() or None)
+                    console.print(f"[dim]Brain: {info['mode']} (Claude model: {info['cloud']['label']}, "
+                                  f"{'connected' if info['cloud']['ready'] else 'not connected yet'})[/dim]")
+                except ValueError as e:
+                    console.print(escape(str(e)))
             elif cmd == "/cloud" and rest:
                 with console.status("Thinking (cloud)..."):
                     show(agent.ask(rest, use_cloud=True), mouth)
@@ -242,7 +252,8 @@ def check(cfg: dict) -> int:
         except Exception:
             console.print(f"[yellow]![/yellow] {label}: {mod} not installed")
     if cloud:
-        console.print(("[green]✓[/green]" if cloud.available() else "[yellow]![/yellow]") + " Cloud brain enabled")
+        console.print(("[green]✓[/green] Claude brain connected" if cloud.available()
+                       else "[dim]-[/dim] Claude brain not connected (optional: add a key on the dashboard)"))
     return 0 if ok else 1
 
 
