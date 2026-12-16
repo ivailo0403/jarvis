@@ -14,6 +14,7 @@ import argparse
 import os
 import sys
 import threading
+import time
 import traceback
 from pathlib import Path
 
@@ -28,35 +29,118 @@ def _quiet_console(log_dir: Path) -> None:
 
 
 def bring_up(cfg: dict, dash, power, use_voice: bool) -> None:
-    """Start the helper servers, build JARVIS and connect him to the open page."""
+    """Start the helper servers, build JARVIS and connect him to the open page.
+
+    JARVIS is ready as soon as his brain answers. The memory server can take a couple of
+    minutes after a cold start, so he starts on the simple local memory and moves to the
+    real one when it comes up (see join_memory) instead of making you wait for it."""
     try:
+        from ..services import ready
+
+        starting = None
         if cfg.get("services"):
             dash.note("starting the helper servers")
 
             def say(message: str) -> None:
                 print(message)
-                dash.note(message)
+                if dash.core is None:
+                    dash.note(message)
 
-            status = power.wake(say=say)
-            down = [name for name, ok in status.items() if not ok]
-            if down:
-                print(f"not running: {', '.join(down)} (see data/logs)")
-        dash.note("loading memory and tools")
+            def wake() -> None:
+                status = power.wake(say=say)
+                down = [name for name, ok in status.items() if not ok]
+                if down:
+                    print(f"not running: {', '.join(down)} (see data/logs)")
+
+            power.starting = {svc["name"] for svc in power.services}  # wake() narrows this to the ones that are down
+            starting = threading.Thread(target=wake, daemon=True)
+            starting.start()
 
         from ..__main__ import build
         from .core import Core
         from .voice import Voice
 
-        core = Core(build(cfg), cfg, hub=dash.hub)
+        mem = cfg.get("memory") or {}
+        wants_store = mem.get("backend", "openviking") == "openviking"
+        mem_health = str(mem.get("url", "http://127.0.0.1:1933")).rstrip("/") + "/health"
+        mem_service = power.service_for(mem_health)
+        store_is_up = wants_store and ready(mem_health, timeout=1.0)
+        # Not up yet: don't even try to connect, start on the local stand-in.
+        build_cfg = cfg if (store_is_up or not wants_store) else {**cfg, "memory": {**mem, "backend": "local"}}
+        agent = build(build_cfg)
+
+        # Wait for the brain only. Its server's own health check says when the model is loaded;
+        # if it was tried and didn't come up, carry on: JARVIS will say his brain is offline.
+        brain_url = str(getattr(agent.brain, "base_url", "") or getattr(agent.brain, "host", ""))
+        brain_service = power.service_for(brain_url) if brain_url else None
+        while starting is not None and starting.is_alive():
+            brain_ready = (brain_service not in power.starting) if brain_service else agent.brain.available()
+            if brain_ready:
+                break
+            time.sleep(0.2)
+
+        core = Core(agent, cfg, hub=dash.hub)
         voice = Voice(core) if use_voice else None
         if not use_voice:
             core.voice_note = "Voice is off"
+        if wants_store and getattr(agent.memory, "name", "") != "openviking":
+            if mem_service and (store_is_up or (starting is not None and starting.is_alive())):
+                core.set_memory_note("Long-term memory is still starting. It joins in a moment.")
+                threading.Thread(target=join_memory, args=(cfg, core, power, mem_health, mem_service),
+                                 daemon=True).start()
+            else:
+                core.set_memory_note(MEMORY_FALLBACK, warn=True)
         dash.attach(core, voice)
         if voice:
             voice.load_in_background()
     except Exception as e:
         traceback.print_exc()
         dash.fail(f"{type(e).__name__}: {e}")
+
+
+MEMORY_FALLBACK = ("The memory server isn't running, so this is the simple local memory. "
+                   "Details are in data\\logs\\memory.log.")
+
+
+MEMORY_POLL = 2.0  # seconds between looks at the memory server while it starts
+MEMORY_PATIENCE = 20.0  # how long to keep looking once nothing is starting it any more
+
+
+def join_memory(cfg: dict, core, power, health: str, service: str) -> None:
+    """Wait for the memory server, then move JARVIS over to it."""
+    from ..config import resolve_dir
+    from ..memory import build_memory
+    from ..services import ready
+
+    try:
+        grace = time.time() + MEMORY_PATIENCE
+        while not ready(health, timeout=1.0):
+            if service not in power.starting and time.time() > grace:
+                core.set_memory_note(MEMORY_FALLBACK, warn=True)  # it was tried and didn't come up
+                return
+            time.sleep(MEMORY_POLL)
+        store = build_memory(cfg, resolve_dir(cfg["paths"]["data"]))
+        if getattr(store, "name", "") != "openviking":  # reachable but refused us: stay as we are
+            store.close()
+            core.set_memory_note(MEMORY_FALLBACK, warn=True)
+            return
+        core.adopt_memory(store)
+        print("long-term memory joined")
+    except Exception as e:
+        traceback.print_exc()
+        core.set_memory_note(f"Long-term memory couldn't join ({type(e).__name__}). Using the simple local memory.", warn=True)
+
+
+def running(url: str) -> str:
+    """Is a dashboard already answering at this address? "ok", "quitting" or "" (nothing there)."""
+    import httpx
+
+    try:
+        r = httpx.get(url + "health", timeout=1.5)
+        data = r.json() if r.status_code == 200 else {}
+        return str(data.get("status", "")) if data.get("app") == "jarvis-dashboard" else ""
+    except Exception:
+        return ""
 
 
 def _tell(message: str) -> None:
@@ -94,14 +178,18 @@ def _main(argv: list[str] | None = None) -> int:
     data = resolve_dir(cfg["paths"]["data"])
     _quiet_console(data / "logs")
 
-    from ..services import ready
     from .power import Power, open_app_window
 
     settings = cfg.get("dashboard") or {}
     port = args.port or int(settings.get("port", 8765))
     window = str(settings.get("window", "maximized"))
     url = f"http://127.0.0.1:{port}/"
-    if ready(url + "health", timeout=1.0):  # already running: just show it
+    state = running(url)
+    waited = time.time()
+    while state == "quitting" and time.time() - waited < 90:  # the last one is still shutting down
+        time.sleep(1)
+        state = running(url)
+    if state == "ok":  # already running: just show it
         if not args.no_window:
             open_app_window(url, window)
         return 0

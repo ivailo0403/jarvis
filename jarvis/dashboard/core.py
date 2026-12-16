@@ -64,6 +64,8 @@ class Core:
         self.speak_enabled = bool(cfg.get("voice", {}).get("tts", {}).get("enabled", True))
         self.voice_ready = False
         self.voice_note = ""
+        self.memory_note = ""  # shown in the Memory panel: still starting, or why it is the simple one
+        self.memory_warn = False
         # The dashboard answers "may I?" questions and shows tool activity itself.
         agent.guard.confirm = self.confirm
         agent.on_tool = self.on_tool
@@ -256,6 +258,56 @@ class Core:
                 self._chat_lock.release()
 
         return self.on_worker(run)
+
+    def adopt_memory(self, new) -> None:
+        """The real memory store came up after JARVIS had already started on the stand-in one:
+        hand over what was said meanwhile and switch to it. Waits its turn behind a running request."""
+
+        def run() -> None:
+            old = self.agent.memory
+            if new is old:
+                return
+            carried = old.since(self.started) if hasattr(old, "since") else []
+            for kind, role, text in carried:
+                try:
+                    if kind == "fact":
+                        new.remember(text)
+                    else:
+                        new.record(role, text)
+                except Exception:
+                    pass  # a lost line of small talk must not block the switch
+            self.agent.memory = new
+            self.agent.ctx.memory = new
+            try:
+                old.close()
+            except Exception:
+                pass
+            self.set_memory_note("")
+
+        self.on_worker(run)
+
+    def settle_memory(self, timeout: float = 30.0) -> None:
+        """Before the memory server is stopped: hand it the conversation so far and, if the store
+        can tell, wait until it has finished learning from it. Never raises."""
+
+        def run() -> None:
+            memory = self.agent.memory
+            try:
+                memory.commit()
+                settle = getattr(memory, "settle", None)
+                if settle:
+                    settle(timeout)
+            except Exception:
+                pass
+
+        try:
+            self.on_worker(run, timeout=timeout + 20)
+        except Exception:
+            pass
+
+    def set_memory_note(self, note: str, warn: bool = False) -> None:
+        self.memory_note, self.memory_warn = note, warn
+        self.hub.publish({"type": "memory", "name": getattr(self.agent.memory, "name", ""), "note": note, "warn": warn})
 
     def close(self, timeout: float = 15.0) -> None:
         """Shut down cleanly: stop the current request, close JARVIS's browser window from the

@@ -54,7 +54,8 @@ class Dashboard:
         self.port = self.httpd.server_address[1]
         self.hosts = {f"127.0.0.1:{self.port}", f"localhost:{self.port}"}
         self.url = f"http://127.0.0.1:{self.port}/"
-        self.quitting = False  # set once Quit was pressed and everything is shut down
+        self.closing = False  # Quit was pressed; /health says so until the program has ended
+        self.quitting = False  # set once everything is shut down
 
     def serve_forever(self) -> None:
         self.httpd.serve_forever()
@@ -90,13 +91,14 @@ class Dashboard:
             "services": self.power.service_status(), "vitals": self.power.vitals(), "changing": self.power.changing,
             "booting": core is None, "boot_note": self.boot_note, "boot_error": self.boot_error,
             "state": "idle", "speak": False, "voice_ready": False, "voice_note": "", "last_seconds": None,
-            "pending": [], "started": self.started,
+            "pending": [], "started": self.started, "memory": "", "memory_note": "", "memory_warn": False,
         }
         if core is not None:
             out.update({
                 "state": core.state, "speak": core.speak_enabled, "voice_ready": core.voice_ready,
                 "voice_note": core.voice_note, "last_seconds": core.last_seconds, "pending": core.pending(),
-                "started": core.started,
+                "started": core.started, "memory": getattr(core.agent.memory, "name", ""),
+                "memory_note": core.memory_note, "memory_warn": core.memory_warn,
             })
         return out
 
@@ -173,9 +175,12 @@ class Dashboard:
     def quit(self, keep_servers: bool = False) -> None:
         """Turn JARVIS off: finish cleanly, stop the helper servers it runs, then end the program.
         With keep_servers the servers stay up, so the next start is quick (used to restart after an update)."""
+        self.closing = True
         self.hub.publish({"type": "quit"})
         time.sleep(0.3)  # let the page hear it before the connection goes
         if self.core is not None:
+            if not keep_servers:
+                self.core.settle_memory()  # the memory server is about to stop: let it finish learning
             self.core.close()
         if not keep_servers:
             try:
@@ -192,6 +197,7 @@ class Dashboard:
             if wake:
                 self.power.wake()
             else:
+                self.core.settle_memory()  # the memory server is about to stop: let it finish learning
                 self.power.sleep()
         finally:
             self.power.changing = False
@@ -236,7 +242,7 @@ class Dashboard:
                 if not self._local():
                     return self._json(403, {"error": "forbidden"})
                 if url.path == "/health":
-                    return self._json(200, {"status": "ok", "app": "jarvis-dashboard"})
+                    return self._json(200, {"status": "quitting" if dash.closing else "ok", "app": "jarvis-dashboard"})
                 if url.path in ("/", "/index.html"):
                     page = (STATIC / "index.html").read_text(encoding="utf-8").replace("__TOKEN__", dash.token)
                     return self._send(200, page.encode(), "text/html; charset=utf-8")

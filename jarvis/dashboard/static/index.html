@@ -42,6 +42,8 @@ button:disabled{cursor:not-allowed;opacity:.45}
 .dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--dim)}
 .dot.ok{background:var(--grn);box-shadow:0 0 8px var(--grn)}
 .dot.bad{background:var(--red);box-shadow:0 0 8px var(--red)}
+.dot.wait{background:var(--cy);animation:blink 1.2s ease-in-out infinite}
+@keyframes blink{50%{opacity:.25}}
 .clock{font:500 15px var(--mono);letter-spacing:.06em}
 .clock small{font:12px var(--mono);color:var(--dim);margin-right:10px;letter-spacing:.02em}
 
@@ -158,6 +160,8 @@ main{display:grid;grid-template-columns:300px minmax(0,1fr) 370px;gap:16px;paddi
 .find .ib{min-height:38px;padding:4px 10px}
 .mem{padding:8px 14px;border-top:1px solid var(--faint);font-size:15px;overflow-wrap:anywhere}
 .mem small{display:block;font:11px var(--mono);color:var(--dim);margin-top:2px}
+.memnote{flex:none;padding:8px 14px;border-bottom:1px solid var(--faint)}
+.memnote.warn{color:var(--red)}
 
 .lost{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:50;padding:10px 16px;border:1px solid var(--red);border-radius:4px;background:rgba(20,4,8,.96);font:13px var(--mono);color:#fff}
 
@@ -245,6 +249,7 @@ main{display:grid;grid-template-columns:300px minmax(0,1fr) 370px;gap:16px;paddi
           <button class="ib" type="submit">Search</button>
           <button class="ib" type="button" id="keep">Remember</button>
         </form>
+        <div class="note memnote" id="memnote" hidden></div>
         <div class="scroll" id="memories"></div>
       </section>
     </div>
@@ -259,7 +264,8 @@ const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
 const S = { state: "idle", services: [], vitals: null, changing: false, speak: false, voice_ready: false, voice_note: "",
             last_seconds: null, pending: [], ptt_key: "", user: "", online: false, booted: false,
-            booting: false, boot_note: "", boot_error: "", browser: false, quit: false };
+            booting: false, boot_note: "", boot_error: "", browser: false, quit: false,
+            memory: "", memory_note: "", memory_warn: false };
 const NAMES = { brain: "Brain", embed: "Memory search", memory: "Memory" };
 const WORDS = { idle: "Ready", listening: "Listening", thinking: "Thinking", speaking: "Speaking", asleep: "Asleep",
                 starting: "Starting", fault: "Not started", asking: "Your call" };
@@ -293,7 +299,7 @@ function setOnline(on) {
 function busy() { return S.state === "thinking" && !S.booting; }
 
 /* ---- core ---- */
-function asleep() { return S.services.length > 0 && S.services.every(s => !s.up); }
+function asleep() { return S.services.length > 0 && S.services.every(s => !s.up && !s.starting); }
 function shownState() {
   return S.boot_error ? "fault" : S.booting ? "starting" : S.changing ? "idle" : asleep() ? "asleep"
     : S.pending.length ? "asking" : S.state;
@@ -323,17 +329,20 @@ function renderRing() {
   $("ringbox").dataset.s = st;
   const moving = S.changing && st !== "fault" && st !== "starting";
   $("stateword").textContent = moving ? (S.waking ? "Waking" : "Going to sleep") : WORDS[st] || st;
-  const down = S.services.filter(s => !s.up).map(s => NAMES[s.name] || s.name);
+  const off = S.services.filter(s => !s.up), down = off.map(s => NAMES[s.name] || s.name);
+  const coming = off.length > 0 && off.every(s => s.starting);
   $("statesub").textContent = st === "fault" ? "see the note below" : st === "starting" ? bootStep()
     : moving ? "one moment" : st === "asleep" ? "press Wake to bring me back"
-    : st === "asking" ? "allow or refuse" : down.length ? down.join(", ") + " is off" : st === "listening" ? "go ahead" : "";
+    : st === "asking" ? "allow or refuse" : st === "listening" ? "go ahead"
+    : coming ? down.join(", ").toLowerCase() + " still starting" : down.length ? down.join(", ") + " is off" : "";
   $("took").textContent = S.last_seconds != null ? `last answer ${S.last_seconds} s` : "";
 }
 function renderSystems() {
   const box = $("systems"); box.textContent = "";
   S.services.forEach(s => {
-    const row = el("div", "row" + (s.up ? "" : " down"));
-    row.append(el("i", "dot " + (s.up ? "ok" : "bad")), el("span", "", NAMES[s.name] || s.name), el("span", "v", s.up ? "on" : "off"));
+    const row = el("div", "row" + (s.up || s.starting ? "" : " down"));
+    row.append(el("i", "dot " + (s.up ? "ok" : s.starting ? "wait" : "bad")), el("span", "", NAMES[s.name] || s.name),
+               el("span", "v", s.up ? "on" : s.starting ? "starting" : "off"));
     box.appendChild(row);
   });
   if (!S.services.length) box.appendChild(el("div", "note", "Helper servers are managed outside JARVIS."));
@@ -365,6 +374,8 @@ function renderControls() {
   sendB.textContent = stop ? "Stop" : "Send"; sendB.classList.toggle("stop", stop);
   sendB.disabled = S.booting || (sleeping && !stop);
   sendB.title = stop ? "Stop before the next action" : "";
+  $("membackend").textContent = S.memory === "openviking" ? "long-term" : S.memory === "local" ? "simple" : S.memory || "";
+  const mn = $("memnote"); mn.hidden = !S.memory_note; mn.textContent = S.memory_note || ""; mn.className = "note memnote" + (S.memory_warn ? " warn" : "");
   if (!setHint.t) setHint();
 }
 function setHint(text, warn) {
@@ -479,6 +490,7 @@ function connect() {
     if (e.type === "message") addMessage(e);
     else if (e.type === "state") { S.state = e.state; renderRing(); renderControls(); }
     else if (e.type === "ready") boot();
+    else if (e.type === "memory") { S.memory = e.name || S.memory; S.memory_note = e.note || ""; S.memory_warn = !!e.warn; renderControls(); loadMemories($("memq").value.trim()); }
     else if (e.type === "boot") { S.boot_note = e.note || ""; S.boot_error = e.error || S.boot_error; renderAll(); }
     else if (e.type === "quit") { S.quit = true; $("lost").textContent = "JARVIS is off. Open it again from the desktop shortcut."; $("lost").hidden = false; setTimeout(() => window.close(), 900); }
     else if (e.type === "confirm") { if (!S.pending.some(p => p.id === e.id)) S.pending.push({ id: e.id, summary: e.summary }); renderAsks(); renderRing(); }
@@ -506,7 +518,6 @@ async function boot() {
     showStart();
     clearInterval(boot.t); if (st.booting) boot.t = setInterval(poll, 1000);
     $("model").textContent = st.brain && st.brain.model ? `Model ${st.brain.model} on ${st.brain.engine}` : "";
-    $("membackend").textContent = st.memory || "";
     S.booted = true; tick(); renderAll(); loadActions(); loadMemories("");
     $("scroll").scrollTop = $("scroll").scrollHeight;
   } catch (e) { setOnline(false); }
