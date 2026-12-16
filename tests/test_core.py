@@ -723,3 +723,38 @@ def test_keys_and_jarvis_data_are_off_limits_to_tools(env):
     assert run(env, "list_dir", path=str(data)).startswith("BLOCKED")
     assert run(env, "run_shell", command="type C:\\jarvis\\data\\anthropic.key").startswith("BLOCKED")
     assert run(env, "run_shell", command="echo %ANTHROPIC_API_KEY%").startswith("BLOCKED")
+
+
+# ---------------- voice ----------------
+def test_kokoro_voice_is_louder_and_float(tmp_path):
+    import numpy as np
+
+    from jarvis.voice.tts import KokoroTTS
+
+    calls = []
+
+    class Engine:
+        def create(self, text, voice, speed, lang):
+            calls.append((text, voice, lang))
+            return np.array([0.2, -0.45, 0.7], dtype=np.float32), 24000
+
+    k = KokoroTTS(engine=Engine())
+    audio, rate = k.synth("**Good** evening, sir.")
+    assert rate == 24000 and audio.dtype == np.float32
+    assert list(np.round(audio, 2)) == [0.4, -0.9, 1.0]  # gain 2, clipped at full scale
+    assert calls[0][0] == "Ready." and calls[1] == ("Good evening, sir.", "bm_daniel", "en-gb")
+    assert k.synth("  ")[0].size == 0
+
+
+def test_missing_kokoro_files_fall_back_to_piper(tmp_path, monkeypatch):
+    from jarvis.voice import tts
+
+    class Piper(tts.Speaker):
+        def __init__(self, voice, voices_dir, use_cuda=False, device=None):
+            self.voice = voice
+
+    monkeypatch.setattr(tts, "PiperTTS", Piper)
+    monkeypatch.setattr("jarvis.voice.audio.pick_device", lambda d, kind: None)
+    speaker, note = tts.build_speaker(DEFAULTS["voice"]["tts"], tmp_path)
+    assert isinstance(speaker, Piper) and speaker.voice == "en_GB-alan-medium"
+    assert "Kokoro voice unavailable" in note and speaker.note == note

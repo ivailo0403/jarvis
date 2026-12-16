@@ -29,14 +29,14 @@ Everything runs on your own machine. No subscription, no data leaves the PC
  │ + action log│             │ keyboard/mouse, system, memory│
  └─────────────┘             └──────────────────────────────┘
 
- Voice: faster-whisper (ears) · Piper (mouth) · openWakeWord ("Hey Jarvis")
+ Voice: faster-whisper (ears) · Kokoro, Piper as fallback (mouth) · openWakeWord ("Hey Jarvis")
 ```
 
 ## What it does in v1
 
 | Area | What works |
 |---|---|
-| Talk | Text chat; push-to-talk (hold **Right Ctrl** anywhere); spoken replies in a British voice; "Hey Jarvis" wake word (experimental) |
+| Talk | Text chat; push-to-talk (hold **Right Ctrl** anywhere); spoken replies in a natural British voice (Kokoro bm_daniel, on the processor; Piper if its files are missing), and talking over him stops him; "Hey Jarvis" wake word (experimental) |
 | Brain | Swappable on the dashboard: **Local** (llama.cpp or Ollama, free and private), **Claude** (Opus 5.5, Sonnet 5.5 or Haiku 5.5, paid per use), or **Auto** (local first; Claude takes over a request when the local brain gets stuck). `/brain local|auto|claude` does the same in chat. |
 | Memory | Every conversation goes to OpenViking, which distils lasting memories (your preferences, habits, past tasks). Each turn, the relevant ones are pulled back in. `/remember`, `/memory` |
 | Files | List, read, search, create, overwrite, append, move, delete (to Recycle Bin) |
@@ -179,7 +179,7 @@ jarvis/
   brain/              base.py (interface), ollama.py, claude.py
   memory/             base.py (interface), openviking_store.py, local.py (fallback)
   tools/              registry.py, guard.py (safety), files, apps, shell, control, system
-  voice/              audio.py (mic), stt.py (whisper), tts.py (piper), wake.py
+  voice/              audio.py (mic), stt.py (whisper), tts.py (kokoro, piper), wake.py
   dashboard/          the window: core.py (one conversation, one agent thread), server.py (local
                       web server), power.py (servers, sleep/wake), voice.py, static/ (the page)
   __main__.py         command line: text / voice / wake / check

@@ -64,7 +64,7 @@ class Voice:
             self.ears, mouth = load_voice(core.cfg, need_ears=True)
             core.speaker = mouth
             core.voice_ready = True
-            core.voice_note = "" if mouth else "voice output is off"
+            core.voice_note = (getattr(mouth, "note", "") or "") if mouth else "voice output is off"
         except Exception as e:
             core.voice_note = f"voice unavailable: {type(e).__name__}: {e}"
         core.hub.publish({"type": "voice", "ready": core.voice_ready, "note": core.voice_note})

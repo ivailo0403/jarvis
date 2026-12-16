@@ -95,10 +95,11 @@ def load_voice(cfg: dict, need_ears: bool):
             ears = WhisperSTT(v["stt"]["model"], v["stt"]["device"], v["stt"].get("language"))
     if v["tts"].get("enabled"):
         try:
-            from .voice.tts import PiperTTS
+            from .voice.tts import build_speaker
 
-            mouth = PiperTTS(v["tts"]["voice"], resolve_dir(v["tts"]["voices_dir"]), v["tts"].get("use_cuda", False),
-                             device=v.get("output_device"))
+            mouth, note = build_speaker(v["tts"], resolve_dir(v["tts"]["voices_dir"]), device=v.get("output_device"))
+            if note:
+                console.print(f"[yellow]{note}[/yellow]")
         except Exception as e:
             console.print(f"[yellow]Voice output off: {e}[/yellow]")
     return ears, mouth

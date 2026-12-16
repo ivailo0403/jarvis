@@ -31,7 +31,10 @@ DEFAULTS: dict = {
     "apps": {"aliases": {}},
     "voice": {
         "stt": {"model": "large-v3-turbo", "device": "auto", "language": "en"},
-        "tts": {"enabled": True, "voice": "en_GB-alan-medium", "voices_dir": "voices", "use_cuda": False},
+        # engine kokoro = natural voice (bm_daniel); falls back to Piper (`voice`) if its files are missing
+        "tts": {"enabled": True, "engine": "kokoro", "kokoro_voice": "bm_daniel", "kokoro_lang": "en-gb",
+                "kokoro_model": "kokoro-v1.0.fp16.onnx", "kokoro_voices": "voices-v1.0.bin", "kokoro_gain": 2.0,
+                "speed": 1.0, "voice": "en_GB-alan-medium", "voices_dir": "voices", "use_cuda": False},
         "push_to_talk_key": "right ctrl",
         "output_device": "",  # part of the device name, e.g. "Headphones"; empty = Windows default
         "input_device": "",

@@ -1,6 +1,7 @@
-# Voice: ears (faster-whisper), mouth (Piper), wake word (openWakeWord), mic + hotkey
+# Voice: ears (faster-whisper), mouth (Kokoro, Piper as fallback), wake word (openWakeWord), mic + hotkey
 faster-whisper>=1.1
 piper-tts>=1.9
+kokoro-onnx>=0.6.1
 openwakeword>=0.6
 onnxruntime>=1.18
 sounddevice>=0.4.6

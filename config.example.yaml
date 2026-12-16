@@ -79,7 +79,10 @@ voice:
     language: en            # en, bg, or leave empty to auto-detect
   tts:
     enabled: true
-    voice: en_GB-alan-medium   # British male. Others: en_GB-northern_english_male-medium, en_US-ryan-high
+    engine: kokoro             # kokoro = natural (needs its files in voices/), piper = fastest, more robotic
+    kokoro_voice: bm_daniel    # British male. Others: bm_george, bm_lewis, bm_fable
+    speed: 1.0
+    voice: en_GB-alan-medium   # the Piper voice, also used if Kokoro can't load
     voices_dir: voices
     use_cuda: false
   push_to_talk_key: right ctrl

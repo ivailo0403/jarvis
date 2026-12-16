@@ -18,9 +18,19 @@ class Stopped(Exception):
     """Raised inside a request when the user presses Stop."""
 
 
-def _first_sentence(text: str) -> tuple[str, str]:
-    parts = re.split(r"(?<=[.!?])\s+", text.strip(), maxsplit=1)
-    return parts[0], parts[1] if len(parts) > 1 else ""
+def _chunks(text: str, least: int = 60) -> list[str]:
+    """What to say, in pieces: the first sentence alone (so speech starts quickly), then sentences
+    joined into pieces of at least `least` characters (fewer seams in the voice)."""
+    sentences = [s for s in re.split(r"(?<=[.!?])\s+", text.strip()) if s]
+    if not sentences:
+        return []
+    out = [sentences[0]]
+    for s in sentences[1:]:
+        if len(out) > 1 and len(out[-1]) < least:
+            out[-1] += " " + s
+        else:
+            out.append(s)
+    return out
 
 
 class Hub:
@@ -181,15 +191,14 @@ class Core:
             threading.Thread(target=run, daemon=True).start()
 
     def _speak(self, text: str, turn: int) -> None:
-        """Say the first sentence as soon as it is ready and prepare the rest meanwhile.
-        Stops between and during sentences when hush() is called."""
+        """Say the first sentence as soon as it is ready, and prepare each next piece while the
+        one before it plays. Stops between and during pieces when hush() is called."""
         sp = self.speaker
         if not all(hasattr(sp, f) for f in ("synth", "play", "wait")):
             sp.speak(text)
             return
-        first, rest = _first_sentence(text)
-        for part in (first, rest):
-            if not part or turn != self._speech_turn:
+        for part in _chunks(text):
+            if turn != self._speech_turn:
                 return
             audio, rate = sp.synth(part)
             if turn != self._speech_turn:

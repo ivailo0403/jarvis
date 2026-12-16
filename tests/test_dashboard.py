@@ -608,3 +608,30 @@ def test_brain_switch_and_key_from_the_page(dash):
     assert not path.exists()
     dash.client.post("/api/chat", json={"text": "/brain local"})
     wait_for(lambda: dash.core.agent.mode == "local")
+
+
+def test_long_answers_are_spoken_piece_by_piece_without_gaps(dash):
+    from jarvis.dashboard.core import _chunks
+
+    assert _chunks("Hi. A. B. A much longer sentence that stands on its own here, at last. End.") == \
+        ["Hi.", "A. B. A much longer sentence that stands on its own here, at last.", "End."]
+    core = dash.core
+    log = []
+
+    class Quick(FakeSpeaker):
+        def synth(self, text):
+            log.append(("synth", text))
+            return text, 1
+
+        def play(self, audio, rate):
+            log.append(("play", audio))
+            super().play(audio, rate)
+
+        def wait(self):
+            self.playing.clear()
+
+    core.speaker, core.speak_enabled = Quick(), True
+    core.say("One. Two is a sentence that is long enough to stand alone in speech. Three.", wait=True)
+    # each piece is prepared before the one before it has finished playing
+    assert [k for k, _ in log] == ["synth", "play", "synth", "play", "synth", "play"]
+    assert [t for k, t in log if k == "play"] == ["One.", "Two is a sentence that is long enough to stand alone in speech.", "Three."]
