@@ -124,8 +124,9 @@ class Dashboard:
 
     def post(self, path: str, body: dict[str, Any]) -> tuple[int, Any]:
         core = self.core
-        if path == "/api/quit":
-            threading.Thread(target=self.quit, daemon=True).start()
+        if path == "/api/quit":  # {"servers": "keep"} ends the program but leaves the helper servers running
+            keep = body.get("servers") == "keep"
+            threading.Thread(target=self.quit, args=(keep,), daemon=True).start()
             return 202, {"ok": True}
         if core is None:
             return 503, {"error": "JARVIS is still starting"}
@@ -169,16 +170,18 @@ class Dashboard:
             return 202, {"ok": True}
         return 404, {"error": "not found"}
 
-    def quit(self) -> None:
-        """Turn JARVIS off: finish cleanly, stop the helper servers it runs, then end the program."""
+    def quit(self, keep_servers: bool = False) -> None:
+        """Turn JARVIS off: finish cleanly, stop the helper servers it runs, then end the program.
+        With keep_servers the servers stay up, so the next start is quick (used to restart after an update)."""
         self.hub.publish({"type": "quit"})
         time.sleep(0.3)  # let the page hear it before the connection goes
         if self.core is not None:
             self.core.close()
-        try:
-            self.power.sleep()
-        except Exception:
-            pass
+        if not keep_servers:
+            try:
+                self.power.sleep()
+            except Exception:
+                pass
         self.quitting = True
         self.stop()
 
