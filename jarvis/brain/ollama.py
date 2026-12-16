@@ -8,7 +8,7 @@ from typing import Any
 
 import httpx
 
-from .base import BrainError, BrainReply, ToolCall, ToolSpec
+from .base import NO_SIGHT, BrainError, BrainReply, ToolCall, ToolSpec
 
 
 def to_ollama_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -27,7 +27,8 @@ def to_ollama_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 }
             )
         elif role == "tool":
-            out.append({"role": "tool", "content": m["content"], "tool_name": m.get("name", "")})
+            content = m["content"] + ("\n" + NO_SIGHT if m.get("image") else "")
+            out.append({"role": "tool", "content": content, "tool_name": m.get("name", "")})
         else:
             out.append({"role": role, "content": m.get("content") or ""})
     return out
@@ -60,6 +61,7 @@ def parse_ollama_reply(data: dict[str, Any]) -> BrainReply:
 
 class OllamaBrain:
     name = "ollama"
+    vision = False
 
     def __init__(self, model: str, host: str = "http://localhost:11434", options: dict | None = None,
                  think: bool = False, timeout: float = 300.0):

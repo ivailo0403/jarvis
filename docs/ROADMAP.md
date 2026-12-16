@@ -25,7 +25,9 @@ Built in layers. Each layer should work on its own before the next starts.
 - Kokoro voice (`bm_daniel`), spoken piece by piece; Piper stays as fallback
 
 ## Next: a sharper core
-1. **Sees the screen when stuck**: a screenshot goes to a vision model
+1. **Sees the screen** (built): `screenshot` and `browser_look` hand Claude a
+   picture, and after two fruitless rounds JARVIS looks by itself. The local
+   brain sees too once llama-server runs with `--mmproj` (`brain.local.vision`)
 2. **Test drive**: about 20 real tasks, fixing whatever fails
 3. **Learned skills**: when a multi-step task works, save the procedure to
    OpenViking `skills/` and reuse it next time

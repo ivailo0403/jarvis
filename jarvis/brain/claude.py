@@ -61,7 +61,12 @@ def to_claude(messages: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]
             for tc in m.get("tool_calls") or []:
                 push("assistant", {"type": "tool_use", "id": tc.id, "name": tc.name, "input": tc.arguments})
         elif role == "tool":
-            push("user", {"type": "tool_result", "tool_use_id": m["tool_call_id"], "content": m["content"]})
+            content: Any = m["content"]
+            if m.get("image"):
+                img = m["image"]
+                content = [{"type": "text", "text": m["content"]},
+                           {"type": "image", "source": {"type": "base64", "media_type": img["media_type"], "data": img["data"]}}]
+            push("user", {"type": "tool_result", "tool_use_id": m["tool_call_id"], "content": content})
     return "\n\n".join(system_parts), out
 
 
@@ -81,6 +86,7 @@ def _signed_in() -> bool:
 
 class ClaudeBrain:
     name = "claude"
+    vision = True
 
     def __init__(self, model: str = DEFAULT_MODEL, max_tokens: int = 16000, effort: str = "medium",
                  key_file: Path | None = None):

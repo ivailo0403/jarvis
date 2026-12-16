@@ -42,6 +42,7 @@ def build_brains(cfg: dict) -> tuple[Brain, Brain | None]:
             api_key=_api_key(local, cfg),
             options=local.get("options") or {},
             think=bool(local.get("think", False)),
+            vision=bool(local.get("vision", False)),
         )
     else:
         from .ollama import OllamaBrain

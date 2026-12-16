@@ -574,6 +574,18 @@ def browser_scroll(ctx: ToolContext, direction: str = "down") -> str:
     return out
 
 
+def browser_look(ctx: ToolContext) -> str:
+    from .pictures import from_bytes
+
+    page = BROWSER.get(ctx)
+    if page.url == "about:blank":
+        return "No page is open in the browser yet. Open one with browser_open first."
+    ctx.image = from_bytes(page.screenshot(type="png", timeout=8000))
+    _web_seen(ctx)
+    return (f"Picture of the browser page as it looks now: {BROWSER.where()}. To act on it, use the numbered "
+            "controls (browser_read lists them), not mouse_click.")
+
+
 def browser_back(ctx: ToolContext) -> str:
     BROWSER.get(ctx).go_back(wait_until="domcontentloaded")
     return BROWSER.view(ctx, nav=True)
@@ -608,5 +620,8 @@ def register(reg: Registry) -> None:
     reg.add(Tool("browser_scroll", "Scroll the current browser page one screen up or down.",
                  params([], direction={"type": "string", "enum": ["down", "up"]}), browser_scroll,
                  describe=lambda a: f"Scroll {a.get('direction', 'down')}"))
+    reg.add(Tool("browser_look", "See the current browser page as a picture: layout, images, games, charts, anything "
+                 "the text view misses. Only useful if your brain can see pictures.", params([]), browser_look,
+                 describe=lambda a: "Look at the page"))
     reg.add(Tool("browser_back", "Go back to the previous browser page.", params([]), browser_back,
                  describe=lambda a: "Go back a page"))

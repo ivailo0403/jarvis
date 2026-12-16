@@ -7,7 +7,7 @@ backend is one new file, not a rewrite.
 Messages use one neutral shape, close to the OpenAI/Ollama format:
     {"role": "system" | "user" | "assistant" | "tool", "content": str,
      "tool_calls": [ToolCall, ...]  (assistant only, optional),
-     "tool_call_id": str, "name": str  (tool only)}
+     "tool_call_id": str, "name": str, "image": {media_type, data, ...}  (tool only)}
 Each backend converts to and from its own wire format.
 """
 
@@ -42,12 +42,16 @@ class BrainReply:
     raw: list[dict[str, Any]] | None = None
 
 
+NO_SIGHT = "(A picture was taken, but this brain can't see pictures.)"
+
+
 class BrainError(RuntimeError):
     """The backend could not answer (not running, model missing, network, ...)."""
 
 
 class Brain(Protocol):
     name: str
+    vision: bool  # True if it can be shown pictures (a tool message's "image")
 
     def chat(self, messages: list[dict[str, Any]], tools: list[ToolSpec]) -> BrainReply:
         """Answer the conversation, optionally asking for tool calls."""

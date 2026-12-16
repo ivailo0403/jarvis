@@ -96,6 +96,17 @@ and tells you honestly what it tried, instead of repeating itself until the
 step limit. Its steps stay on record, also after you press Stop, so it can
 always say what it did.
 
+### How it sees the screen
+
+Web pages are read as text: the page's words plus a numbered list of its
+buttons, links and fields, which is quick and exact. When that isn't enough,
+it looks: `screenshot` (the whole screen) and `browser_look` (the browser
+page) hand the brain a picture, scaled to 1280 px wide. After two steps in a
+row that get nowhere, JARVIS takes a look by itself before trying again.
+Claude always sees these pictures; the local brain does once llama-server
+runs with the model's vision part (`--mmproj`, then `brain.local.vision:
+true`).
+
 ## "Evolves on its own": what that means here
 
 JARVIS grows through **memory, not by rewriting its own code.** Every

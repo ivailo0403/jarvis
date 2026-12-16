@@ -20,6 +20,8 @@ brain:
     model: qwen3.5:9b
     host: http://localhost:11434
     think: false          # true = slower but more careful reasoning (if the model supports it)
+    vision: false         # true once llama-server runs with the model's vision part (--mmproj ...):
+                          # then the local brain sees screenshots too. Claude always can.
     options:
       num_ctx: 16384      # context window; lower it if you run out of VRAM
       temperature: 0.4

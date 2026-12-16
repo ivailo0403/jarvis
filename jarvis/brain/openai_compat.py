@@ -15,13 +15,25 @@ from typing import Any
 
 import httpx
 
-from .base import BrainError, BrainReply, ToolCall, ToolSpec
+from .base import NO_SIGHT, BrainError, BrainReply, ToolCall, ToolSpec
 
 
-def to_openai_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def to_openai_messages(messages: list[dict[str, Any]], vision: bool = False) -> list[dict[str, Any]]:
+    """Neutral messages to the OpenAI wire format. Tool results can't hold pictures there, so a
+    picture goes in a user message right after the run of tool results it belongs to (llama-server
+    with --mmproj reads image_url data URLs); without vision the tool result says it wasn't shown."""
     out: list[dict[str, Any]] = []
+    pics: list[dict[str, Any]] = []
+
+    def flush() -> None:
+        if pics:
+            out.append({"role": "user", "content": [{"type": "text", "text": "Picture(s) from the step above:"}, *pics]})
+            pics.clear()
+
     for m in messages:
         role = m["role"]
+        if role != "tool":
+            flush()
         if role == "assistant" and m.get("tool_calls"):
             out.append({
                 "role": "assistant",
@@ -33,9 +45,16 @@ def to_openai_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 ],
             })
         elif role == "tool":
-            out.append({"role": "tool", "tool_call_id": m.get("tool_call_id", ""), "content": m["content"]})
+            content = m["content"]
+            img = m.get("image")
+            if img and vision:
+                pics.append({"type": "image_url", "image_url": {"url": f"data:{img['media_type']};base64,{img['data']}"}})
+            elif img:
+                content += "\n" + NO_SIGHT
+            out.append({"role": "tool", "tool_call_id": m.get("tool_call_id", ""), "content": content})
         else:
             out.append({"role": role, "content": m.get("content") or ""})
+    flush()
     return out
 
 
@@ -61,11 +80,13 @@ class OpenAICompatBrain:
     name = "llama.cpp"
 
     def __init__(self, base_url: str = "http://127.0.0.1:8080/v1", model: str = "jarvis",
-                 api_key: str = "none", options: dict | None = None, think: bool = False, timeout: float = 300.0):
+                 api_key: str = "none", options: dict | None = None, think: bool = False, timeout: float = 300.0,
+                 vision: bool = False):
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.options = options or {}
         self.think = think
+        self.vision = vision  # the server was started with the model's vision part (--mmproj)
         self._http = httpx.Client(timeout=timeout, headers={"Authorization": f"Bearer {api_key}"})
 
     def available(self) -> bool:
@@ -78,7 +99,7 @@ class OpenAICompatBrain:
     def chat(self, messages: list[dict[str, Any]], tools: list[ToolSpec]) -> BrainReply:
         payload: dict[str, Any] = {
             "model": self.model,
-            "messages": to_openai_messages(messages),
+            "messages": to_openai_messages(messages, self.vision),
             "temperature": self.options.get("temperature", 0.4),
             "stream": False,
             # Qwen-style templates: switch long "thinking" on/off. Ignored by servers that don't know it.

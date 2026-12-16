@@ -263,3 +263,17 @@ def test_invented_guesses_fit_every_clue():
     clues = [("slate", "-g--g"), ("crone", "--y-g")]
     made = wordle.invent(clues, many=5)
     assert made and all(wordle.colours(g, w) == c for w in made for g, c in clues)
+
+
+def test_browser_look_hands_a_picture_of_the_page(web):
+    import base64
+
+    run, base, ctx = web
+    BROWSER.new_request()
+    run("browser_open", url=f"{base}/test.html")
+    ctx.image = None
+    note = run("browser_look")
+    assert note.startswith("Picture of the browser page") and "numbered" in note
+    pic, ctx.image = ctx.image, None
+    assert pic and pic["media_type"] == "image/jpeg" and 0 < pic["width"] <= 1280
+    assert base64.b64decode(pic["data"])[:2] == b"\xff\xd8"

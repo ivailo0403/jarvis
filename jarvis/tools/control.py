@@ -1,7 +1,7 @@
 """Keyboard, mouse and screen control (pyautogui).
 
-Safety: these ask first by default. pyautogui's fail-safe is on: slam the
-mouse into any screen corner to abort a running sequence.
+Safety: pyautogui's fail-safe is on: slam the mouse into any screen corner to
+abort a running sequence.
 """
 
 from __future__ import annotations
@@ -35,12 +35,16 @@ def mouse_click(ctx: ToolContext, x: int, y: int, button: str = "left", clicks: 
 
 
 def screenshot(ctx: ToolContext) -> str:
+    from .pictures import picture, scale_note
+
     folder = ctx.workspace / "screenshots"
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"screen-{time.strftime('%Y%m%d-%H%M%S')}.png"
-    _gui().screenshot(str(path))
-    w, h = _gui().size()
-    return f"Saved screenshot ({w}x{h}) to {path}"
+    shot = _gui().screenshot()
+    shot.save(str(path))
+    ctx.image = picture(shot)
+    w, h = shot.size
+    return f"Screenshot of the whole screen ({w}x{h}), saved to {path}. {scale_note(ctx.image)}"
 
 
 def register(reg: Registry) -> None:
@@ -54,4 +58,6 @@ def register(reg: Registry) -> None:
                  params(["x", "y"], x={"type": "integer"}, y={"type": "integer"},
                         button={"type": "string", "enum": ["left", "right", "middle"]}, clicks={"type": "integer"}),
                  mouse_click, Risk.CONFIRM, describe=lambda a: f"{a.get('button', 'left')}-click at ({a['x']}, {a['y']})"))
-    reg.add(Tool("screenshot", "Take a screenshot and save it in the workspace.", params([]), screenshot))
+    reg.add(Tool("screenshot", "Look at the whole screen: takes a screenshot, saves it in the workspace and shows it "
+                 "to you as a picture (if your brain can see). Use it to check what is on screen or where to click.",
+                 params([]), screenshot, describe=lambda a: "Look at the screen"))

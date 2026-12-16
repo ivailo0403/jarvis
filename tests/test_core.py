@@ -774,3 +774,111 @@ def test_missing_kokoro_files_fall_back_to_piper(tmp_path, monkeypatch):
     speaker, note = tts.build_speaker(DEFAULTS["voice"]["tts"], tmp_path)
     assert isinstance(speaker, Piper) and speaker.voice == "en_GB-alan-medium"
     assert "Kokoro voice unavailable" in note and speaker.note == note
+
+
+# ---------------- screen look ----------------
+def _pic(w=1920, h=1080):
+    from PIL import Image
+
+    from jarvis.tools.pictures import picture
+
+    return picture(Image.new("RGB", (w, h), (20, 40, 60)))
+
+
+def test_pictures_are_scaled_for_the_brain():
+    import base64
+
+    pic = _pic()
+    assert (pic["width"], pic["height"], pic["scale"], pic["media_type"]) == (1280, 720, 1.5, "image/jpeg")
+    assert base64.b64decode(pic["data"])[:2] == b"\xff\xd8"  # a JPEG
+    small = _pic(800, 600)
+    assert (small["width"], small["scale"]) == (800, 1.0)
+    from jarvis.tools.pictures import scale_note
+
+    assert "multiply" in scale_note(pic) and "1.5" in scale_note(pic) and "full size" in scale_note(small)
+
+
+def test_a_tool_picture_reaches_claude_and_a_seeing_local_brain_only():
+    from jarvis.brain.base import NO_SIGHT
+    from jarvis.brain.openai_compat import to_openai_messages
+
+    pic = {"media_type": "image/jpeg", "data": "QUJD", "width": 2, "height": 2, "scale": 1.0}
+    msgs = [
+        {"role": "user", "content": "what's on screen?"},
+        {"role": "assistant", "content": "", "tool_calls": [ToolCall("a", "screenshot", {}), ToolCall("b", "list_dir", {})]},
+        {"role": "tool", "name": "screenshot", "tool_call_id": "a", "content": "Screenshot taken.", "image": pic},
+        {"role": "tool", "name": "list_dir", "tool_call_id": "b", "content": "a.txt"},
+        {"role": "assistant", "content": "A blue window."},
+    ]
+    _, claude = to_claude(msgs)
+    result = claude[2]["content"][0]
+    assert result["type"] == "tool_result" and result["content"][0] == {"type": "text", "text": "Screenshot taken."}
+    assert result["content"][1]["source"] == {"type": "base64", "media_type": "image/jpeg", "data": "QUJD"}
+
+    seeing = to_openai_messages(msgs, vision=True)
+    assert [m["role"] for m in seeing] == ["user", "assistant", "tool", "tool", "user", "assistant"]
+    assert seeing[4]["content"][1] == {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,QUJD"}}
+    assert seeing[2]["content"] == "Screenshot taken."
+    blind = to_openai_messages(msgs)
+    assert [m["role"] for m in blind] == ["user", "assistant", "tool", "tool", "assistant"]
+    assert blind[2]["content"].endswith(NO_SIGHT)
+    assert to_ollama_messages(msgs)[2]["content"].endswith(NO_SIGHT)
+
+
+def test_agent_attaches_the_picture_a_tool_took(env):
+    from jarvis.agent import history_json
+    from jarvis.tools.registry import Tool, params
+
+    def look(ctx):
+        ctx.image = _pic()
+        return "Screenshot taken."
+
+    env["reg"].add(Tool("screenshot", "fake", params([]), look))
+    agent, brain = make_agent(env, [BrainReply("", [ToolCall("1", "screenshot", {})]), BrainReply("A blue screen, sir.")])
+    assert agent.ask("what's on my screen?") == "A blue screen, sir."
+    tool_msg = brain.seen[1][-1]
+    assert tool_msg["image"]["width"] == 1280 and env["ctx"].image is None
+    assert '"image": "[picture]"' in history_json(agent) and _pic()["data"] not in history_json(agent)
+
+
+def test_stuck_agent_looks_at_the_screen_when_its_brain_can_see(env):
+    from jarvis.tools.registry import Tool, params
+
+    looks = []
+
+    def look(ctx):
+        looks.append(1)
+        ctx.image = _pic()
+        return "Picture of the browser page."
+
+    class Seeing(FakeBrain):
+        vision = True
+
+    env["reg"].add(Tool("browser_click", "fake click", params([]), lambda ctx, number: "Nothing on the page changed."))
+    env["reg"].add(Tool("screenshot", "fake", params([]), look))
+    brain = Seeing([BrainReply("", [ToolCall(str(i), "browser_click", {"number": i})]) for i in range(2)]
+                   + [BrainReply("A cookie wall covers it. Closed it; done.")])
+    agent = Agent(brain, env["mem"], env["reg"], env["guard"], env["ctx"], DEFAULTS)
+    assert agent.ask("click it").endswith("done.")
+    assert looks == [1]  # once, after the second fruitless round
+    third = brain.seen[2][-1]
+    assert third["role"] == "tool" and third["image"]["width"] == 1280 and "[JARVIS took a look" in third["content"]
+
+    blind_looks = []
+    env["reg"].add(Tool("screenshot", "fake", params([]), lambda ctx: blind_looks.append(1) or "x"))
+    agent, _ = make_agent(env, [BrainReply("", [ToolCall(str(i), "browser_click", {"number": i})]) for i in range(2)]
+                          + [BrainReply("Done.")])
+    agent.ask("click it")
+    assert blind_looks == []  # a brain that can't see isn't shown anything
+
+
+def test_old_pictures_are_dropped_when_history_is_trimmed(env):
+    agent, _ = make_agent(env, [])
+    agent.max_history, agent.max_chars = 10, 10_000
+    for i in range(6):
+        agent.history += [{"role": "user", "content": f"q{i}"},
+                          {"role": "assistant", "content": "", "tool_calls": [ToolCall(str(i), "screenshot", {})]},
+                          {"role": "tool", "name": "screenshot", "tool_call_id": str(i), "content": "shot", "image": _pic(40, 30)},
+                          {"role": "assistant", "content": "ok"}]
+    agent._trim()
+    assert sum(1 for m in agent.history if m.get("image")) == 1 and agent.history[-2].get("image")
