@@ -89,7 +89,7 @@ class OpenAICompatBrain:
         try:
             r = self._http.post(f"{self.base_url}/chat/completions", json=payload)
         except httpx.HTTPError as e:
-            raise BrainError(f"Can't reach the model server at {self.base_url}. Is start-brain running? ({e})") from e
+            raise BrainError(f"Can't reach the model server at {self.base_url}. Restart JARVIS, or see data/logs/brain.log ({e})") from e
         if r.status_code >= 400:
             raise BrainError(f"Model server error {r.status_code}: {r.text[:300]}")
         return parse_openai_reply(r.json())

@@ -178,6 +178,7 @@ if (-not $SkipMemory -and (Have uv)) {
   "storage": { "workspace": "$ovData" },
   "embedding": {
     "max_concurrent": 2,
+    "max_input_tokens": 2048,
     "dense": {
       "provider": "openai",
       "api_base": "http://127.0.0.1:8081/v1",
@@ -235,12 +236,12 @@ services:
     startup_timeout: 300
     command: ["{root}/tools/llama.cpp/llama-server.exe", "-m", "{root}/$chatRel", "--host", "127.0.0.1",
               "--port", "8080", "-ngl", "99", "-c", "16384", "-np", "2", "--kv-unified", "--cache-ram", "1024",
-              "--no-mmap", "--jinja", "--alias", "jarvis", "--api-key-file", "{data}/llm.key"]
+              "--load-mode", "none", "--jinja", "--alias", "jarvis", "--api-key-file", "{data}/llm.key"]
   - name: embed
     health: http://127.0.0.1:8081/health
     command: ["{root}/tools/llama.cpp/llama-server.exe", "-m", "{root}/$embedRel", "--embedding",
-              "--pooling", "last", "--host", "127.0.0.1", "--port", "8081", "-ngl", "0", "-c", "8192",
-              "-ub", "8192", "--alias", "embed", "--api-key-file", "{data}/llm.key"]
+              "--pooling", "last", "--host", "127.0.0.1", "--port", "8081", "-ngl", "0", "-c", "2048",
+              "-ub", "2048", "--alias", "embed", "--api-key-file", "{data}/llm.key"]
   - name: memory
     health: http://127.0.0.1:1933/health
     startup_timeout: 120

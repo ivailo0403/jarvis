@@ -13,17 +13,28 @@ import time
 from typing import Any
 
 
+KIND_ORDER = {"memories": 0, "skills": 1, "resources": 2}
+
+
+def _is_summary(uri: str) -> bool:
+    """OpenViking's own folder summaries (.abstract.md / .overview.md) and bare folders aren't memories."""
+    name = uri.rstrip("/").rsplit("/", 1)[-1]
+    return uri.endswith("/") or name.startswith(".")
+
+
 def _snippets(result: Any, limit: int) -> list[str]:
     """Pull readable text out of a find() result without assuming its exact shape."""
-    items: list[dict] = []
+    items: list[tuple[int, dict]] = []
     if isinstance(result, dict):
         for key in ("memories", "skills", "resources", "results", "items"):
             val = result.get(key)
             if isinstance(val, list):
-                items.extend(v for v in val if isinstance(v, dict))
+                items.extend((KIND_ORDER.get(key, 3), v) for v in val if isinstance(v, dict))
     elif isinstance(result, list):
-        items = [v for v in result if isinstance(v, dict)]
-    items.sort(key=lambda d: -float(d.get("score") or 0))
+        items = [(3, v) for v in result if isinstance(v, dict)]
+    items = [(k, d) for k, d in items if not _is_summary(str(d.get("uri", "")))]
+    items.sort(key=lambda kd: (kd[0], -float(kd[1].get("score") or 0)))
+    items = [d for _, d in items]
     out: list[str] = []
     for it in items:
         text = it.get("abstract") or it.get("overview") or it.get("content") or it.get("text") or ""

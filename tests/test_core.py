@@ -235,10 +235,13 @@ def test_local_memory_facts_rank_first(env):
 
 def test_openviking_snippet_parsing():
     res = {"memories": [{"uri": "viking://user/i/memories/a", "abstract": "Likes black coffee", "score": 0.4},
-                        {"uri": "viking://user/i/memories/b", "abstract": "Trains at 19:00", "score": 0.9}],
-           "resources": []}
+                        {"uri": "viking://user/i/memories/b", "abstract": "Trains at 19:00", "score": 0.9},
+                        {"uri": "viking://user/i/memories/.overview.md", "abstract": "Folder of memories", "score": 0.95},
+                        {"uri": "viking://user/i/memories/", "abstract": "Memories folder", "score": 0.99}],
+           "resources": [{"uri": "viking://resources/doc.md", "abstract": "A document", "score": 0.97}]}
     out = _snippets(res, 5)
-    assert out[0].startswith("Trains at 19:00") and len(out) == 2
+    assert out[0].startswith("Trains at 19:00")  # memories before resources, best score first
+    assert len(out) == 3 and not any("Folder" in o or "folder" in o for o in out)
 
 
 # ---------------- brain wire formats ----------------

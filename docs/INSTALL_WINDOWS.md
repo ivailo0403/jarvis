@@ -77,7 +77,8 @@ is what lets it learn you over time.
    ```powershell
    openviking-server
    ```
-   (Or run `scripts\start-memory.bat`.) It listens on `http://127.0.0.1:1933`.
+   It listens on `http://127.0.0.1:1933`. (Once `config.yaml` lists it under
+   `services:`, JARVIS starts it by itself.)
 4. If the wizard gave you a **user** API key, store it for JARVIS:
    ```powershell
    setx OPENVIKING_API_KEY "paste-the-key-here"
@@ -112,4 +113,4 @@ The first voice start downloads the Whisper speech model (~1.6 GB) once.
 ## Start with Windows (optional)
 
 Press Win+R, type `shell:startup`, Enter. Put a shortcut to
-`run_jarvis_voice.bat` (and `scripts\start-memory.bat`) in that folder.
+`run_jarvis_voice.bat` in that folder. JARVIS starts its servers by itself.

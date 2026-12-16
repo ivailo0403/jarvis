@@ -10,7 +10,7 @@ brain:
   local:
     # backend: ollama  -> Ollama (best on NVIDIA cards)
     # backend: openai  -> llama.cpp llama-server with Vulkan (best on AMD RX 5000/6000), or LM Studio.
-    #                     Start it with scripts\start-brain.bat; set base_url and model: jarvis.
+    #                     JARVIS starts it for you (see services: at the bottom); model: jarvis.
     backend: ollama
     base_url: http://127.0.0.1:8080/v1
     # Pick by your graphics card's memory (VRAM). See docs/HARDWARE.md.

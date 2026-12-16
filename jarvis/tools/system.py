@@ -8,6 +8,9 @@ import platform
 from .registry import Registry, Tool, ToolContext, params
 
 
+GIB = 1024 ** 3
+
+
 def get_time(ctx: ToolContext) -> str:
     now = dt.datetime.now()
     return now.strftime("%A %d %B %Y, %H:%M")
@@ -21,8 +24,9 @@ def system_status(ctx: ToolContext) -> str:
     lines = [
         f"OS: {platform.system()} {platform.release()}",
         f"CPU: {psutil.cpu_percent(interval=0.5):.0f}% used, {psutil.cpu_count()} threads",
-        f"RAM: {vm.used / 1e9:.1f} of {vm.total / 1e9:.1f} GB used",
-        f"Disk {ctx.workspace.anchor or '/'}: {disk.free / 1e9:.0f} GB free of {disk.total / 1e9:.0f} GB",
+        # Windows counts in GiB but calls it GB; match it so numbers agree with Task Manager.
+        f"RAM: {vm.used / GIB:.1f} of {vm.total / GIB:.1f} GB used ({vm.available / GIB:.1f} GB free)",
+        f"Disk {ctx.workspace.anchor or '/'}: {disk.free / GIB:.0f} GB free of {disk.total / GIB:.0f} GB",
     ]
     bat = psutil.sensors_battery() if hasattr(psutil, "sensors_battery") else None
     if bat:

@@ -227,7 +227,7 @@ def check(cfg: dict) -> int:
         if brain.name == "ollama":
             console.print(f"[red]✗[/red] Ollama not running or model missing. Start Ollama, then: ollama pull {brain.model}")
         else:
-            console.print(f"[red]✗[/red] Model server not reachable at {brain.base_url}. Run scripts\\start-brain.bat first.")
+            console.print(f"[red]✗[/red] Model server not reachable at {brain.base_url}. See data/logs/brain.log")
     mem = build_memory(cfg, resolve_dir(cfg["paths"]["data"]))
     mark = "[green]✓[/green]" if mem.name == "openviking" else "[yellow]![/yellow]"
     console.print(f"{mark} Memory backend: {mem.name}" + ("" if mem.name == "openviking" else
