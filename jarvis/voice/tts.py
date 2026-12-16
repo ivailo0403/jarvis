@@ -35,18 +35,39 @@ class PiperTTS:
             )
         self.voice = PiperVoice.load(str(model), use_cuda=use_cuda)
 
-    def speak(self, text: str) -> None:
-        import sounddevice as sd
-
+    def synth(self, text: str) -> tuple[np.ndarray, int]:
+        """The spoken audio for `text` (empty when there is nothing to say)."""
         text = _clean(text)
         if not text:
-            return
+            return np.zeros(0, dtype=np.int16), 22050
         buf = io.BytesIO()
         with wave.open(buf, "wb") as wf:
             self.voice.synthesize_wav(text, wf)
         buf.seek(0)
         with wave.open(buf, "rb") as wf:
-            rate = wf.getframerate()
-            audio = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16)
-        sd.play(audio, rate, device=self.device)
+            return np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16), wf.getframerate()
+
+    def play(self, audio: np.ndarray, rate: int) -> None:
+        """Start playing (returns at once). Stop it early with hush()."""
+        import sounddevice as sd
+
+        if len(audio):
+            sd.play(audio, rate, device=self.device)
+
+    @staticmethod
+    def wait() -> None:
+        import sounddevice as sd
+
         sd.wait()
+
+    @staticmethod
+    def hush() -> None:
+        """Stop talking now."""
+        import sounddevice as sd
+
+        sd.stop()
+
+    def speak(self, text: str) -> None:
+        audio, rate = self.synth(text)
+        self.play(audio, rate)
+        self.wait()

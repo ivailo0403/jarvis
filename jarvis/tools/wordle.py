@@ -26,7 +26,7 @@ EVERYDAY, OTHER, PLAIN_S = 1.0, 0.15, 0.02  # how likely a word of each kind is 
 BOARD_JS = """() => ({
   rows: [...document.querySelectorAll('[class*="Row-module_row"]')].filter(r => r.getClientRects().length).map(r =>
     [...r.querySelectorAll('[data-testid=tile]')].map(t => [t.innerText.trim().toLowerCase(), t.dataset.state])).filter(r => r.length === 5).slice(0, 6),
-  popup: !!document.querySelector('dialog[open]'),
+  popup: [...document.querySelectorAll('dialog[open],[aria-modal=true],[role=dialog]')].some(d => d.getClientRects().length && d.querySelector('button')),
   said: [...document.querySelectorAll('[class*="Toast"],[role=alert],[aria-live]')].map(e => e.innerText.trim()).filter(Boolean).join(' ').slice(0, 200)
 })"""
 
@@ -123,9 +123,9 @@ NOT_A_WORD = re.compile(r"not in word list|not a word", re.I)
 HARD_MODE = re.compile(r"must (be|contain|use)|letter .* must", re.I)
 
 
-def _clear_the_way(page) -> dict | None:
-    """Cookie question, Play button, ad, instructions: get past them to the board."""
-    end = time.monotonic() + 45
+def _clear_the_way(page, longest: float = 45) -> dict | None:
+    """Cookie question, Play button, ad, instructions, account pop-ups: get past them to the board."""
+    end = time.monotonic() + longest
     while time.monotonic() < end:
         reject = page.get_by_role("button", name="Reject all", exact=True).first  # optional cookies: no
         try:
@@ -201,6 +201,10 @@ def _report(clues: list[tuple[str, str]], end: str) -> str:
                       *(f"{i}. {g.upper()} {c}" for i, (g, c) in enumerate(clues, 1))])
 
 
+BLOCKED = ("Something on the page stopped the game taking my keys. Close what is in the way with browser_click, "
+           "then call play_wordle again. Never type Wordle guesses yourself. The page shows:")
+
+
 def play_wordle(ctx: ToolContext) -> str:
     ctx.web_seen = True
     page = BROWSER.get(ctx)
@@ -210,13 +214,19 @@ def play_wordle(ctx: ToolContext) -> str:
     BROWSER.forget()  # the next look at the page should be a full one
     board = _clear_the_way(page)
     if board is None:
-        return BROWSER.view(ctx, "Couldn't reach the Wordle board: something is in the way. The page shows:", full=True)
+        return BROWSER.view(ctx, "Couldn't reach the Wordle board. Close what is in the way with browser_click, then call "
+                            "play_wordle again. Never type Wordle guesses yourself. The page shows:", full=True)
     clues = _clues(board["rows"])
     if clues and clues[-1][1] == "ggggg":
         return _report(clues, "Today's Wordle is already solved.")
     banned: set[str] = set()
     hard = made_up = False
+    cleared = 0
     while len(clues) < 6:
+        if page.evaluate(BOARD_JS)["popup"]:  # pop-ups can turn up in the middle of a game too
+            if cleared >= 3 or _clear_the_way(page, 15) is None:
+                return BROWSER.view(ctx, _report(clues, BLOCKED), full=True)
+            cleared += 1
         guess = choose(clues, banned, only_fitting=hard)
         if guess is None:
             options = invent(clues, banned)
@@ -225,7 +235,10 @@ def play_wordle(ctx: ToolContext) -> str:
             guess, made_up = options[0], True
         outcome, board = _enter(page, guess, len(clues))
         if outcome == "stuck":
-            return BROWSER.view(ctx, _report(clues, "The game stopped taking my keys. The page shows:"), full=True)
+            if cleared < 3 and _clear_the_way(page, 15) is not None:  # something got in the way: clear it, try again
+                cleared += 1
+                continue
+            return BROWSER.view(ctx, _report(clues, BLOCKED), full=True)
         if outcome == "refused":
             banned.add(guess)
             hard = hard or bool(HARD_MODE.search(board["said"]))

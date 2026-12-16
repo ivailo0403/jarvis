@@ -4,15 +4,23 @@ from __future__ import annotations
 
 import json
 import queue
+import re
 import threading
 import time
 import uuid
 from collections import deque
 from typing import Any, Callable
 
+from ..agent import steps_summary
+
 
 class Stopped(Exception):
     """Raised inside a request when the user presses Stop."""
+
+
+def _first_sentence(text: str) -> tuple[str, str]:
+    parts = re.split(r"(?<=[.!?])\s+", text.strip(), maxsplit=1)
+    return parts[0], parts[1] if len(parts) > 1 else ""
 
 
 class Hub:
@@ -57,6 +65,7 @@ class Core:
         self.confirm_timeout = confirm_timeout
         self._chat_lock = threading.Lock()  # held from the moment a request is accepted until it is answered
         self._say_lock = threading.Lock()
+        self._speech_turn = 0  # goes up each time the user interrupts, so older speech is dropped
         self._stop = threading.Event()
         self._closed = False
         self._pending: dict[str, dict[str, Any]] = {}
@@ -152,12 +161,15 @@ class Core:
     def say(self, text: str, wait: bool = False) -> None:
         if not (self.speak_enabled and self.speaker and text):
             return
+        turn = self._speech_turn
 
         def run() -> None:
             with self._say_lock:
+                if turn != self._speech_turn:
+                    return  # the user started talking before this was said
                 self.set_state("speaking")
                 try:
-                    self.speaker.speak(text)
+                    self._speak(text, turn)
                 except Exception as e:  # a sound problem must never break the conversation
                     self.voice_note = f"speech failed: {e}"
                 finally:
@@ -168,13 +180,47 @@ class Core:
         else:
             threading.Thread(target=run, daemon=True).start()
 
-    def chat(self, text: str, source: str = "text", wait: bool = True) -> dict[str, Any]:
-        """Hand a request to JARVIS. One at a time: a second request while he is working gets "busy"."""
+    def _speak(self, text: str, turn: int) -> None:
+        """Say the first sentence as soon as it is ready and prepare the rest meanwhile.
+        Stops between and during sentences when hush() is called."""
+        sp = self.speaker
+        if not all(hasattr(sp, f) for f in ("synth", "play", "wait")):
+            sp.speak(text)
+            return
+        first, rest = _first_sentence(text)
+        for part in (first, rest):
+            if not part or turn != self._speech_turn:
+                return
+            audio, rate = sp.synth(part)
+            if turn != self._speech_turn:
+                return
+            sp.wait()  # the first sentence may still be playing
+            if turn != self._speech_turn:
+                return
+            sp.play(audio, rate)
+        sp.wait()
+
+    def hush(self) -> None:
+        """The user started talking: stop speaking at once, and drop anything not said yet."""
+        self._speech_turn += 1
+        if self.speaker and hasattr(self.speaker, "hush"):
+            try:
+                self.speaker.hush()
+            except Exception:
+                pass
+
+    def chat(self, text: str, source: str = "text", wait: bool = True, interrupt: bool = False) -> dict[str, Any]:
+        """Hand a request to JARVIS. One at a time: a second request while he is working gets "busy",
+        unless `interrupt` is set (the user spoke again): then the running one is stopped first."""
         text = (text or "").strip()
         if not text:
             return {"error": "empty"}
         if not self._chat_lock.acquire(blocking=False):
-            return {"error": "busy"}
+            if not interrupt:
+                return {"error": "busy"}
+            self.stop()  # takes effect before its next action, or as soon as the model answers
+            if not self._chat_lock.acquire(timeout=90):
+                return {"error": "busy"}
         self._stop.clear()
         result = self.on_worker(lambda: self._answer(text, source), wait=wait)
         return result if wait else {"ok": True}
@@ -208,7 +254,7 @@ class Core:
                 answer = f"Something went wrong: {type(e).__name__}: {e}"
             self.last_seconds = round(time.time() - started, 1)
             self.add("jarvis", answer, seconds=self.last_seconds)
-            if not stopped:
+            if not stopped and not self._stop.is_set():  # a newer question is waiting: don't read this one out
                 self.say(answer, wait=False)
             return {"answer": answer, "seconds": self.last_seconds, "stopped": stopped}
         finally:
@@ -233,6 +279,8 @@ class Core:
         history = self.agent.history
         for i in range(len(history) - 1, -1, -1):
             if history[i].get("role") == "user":
+                # Keep a short record of the steps, so JARVIS can still say what it did.
+                self.agent.last_steps = steps_summary(history[i + 1:], stopped=True)
                 del history[i + 1:]
                 break
         answer = "Stopped."

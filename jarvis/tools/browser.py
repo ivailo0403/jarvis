@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import re
 import time
+from collections import Counter
 
 from .registry import Registry, Risk, Tool, ToolContext, params
 
@@ -65,9 +66,9 @@ SNAPSHOT_JS = r"""
   let size = 0, last = null, lastLabel = false;
   const menu = (el, r) => !!el.closest('nav,header,footer,aside,[role=navigation],[role=banner]') || r.right < W * 0.18;
   // Text in reading order. Pieces side by side stay on one line, so "Star" and "43.7k" belong together.
-  const put = (t, r, label) => {
+  const put = (t, r, label, head) => {
     const joined = last && Math.abs((r.top + r.bottom) / 2 - (last.top + last.bottom) / 2) < 8 && r.left - last.right < 14 && r.left >= last.left;
-    if (joined) texts[texts.length - 1] += (label || lastLabel ? ' | ' : ' ') + t; else texts.push(t);
+    if (joined) texts[texts.length - 1] += (label || lastLabel ? ' | ' : ' ') + t; else texts.push(head ? head + ': ' + t : t);
     size += t.length; last = r; lastLabel = label;
   };
   const walk = root => {
@@ -98,7 +99,9 @@ SNAPSHOT_JS = r"""
       if (n.nodeType === 1) {
         if (n.getAttribute('role') !== 'img' || !n.getAttribute('aria-label') || n.closest(sel)) continue;
         const r = n.getBoundingClientRect(), t = clean(n.getAttribute('aria-label')).slice(0, 80);
-        if (inView(r) && shown(n) && onTop(n, r)) put(t, r, true);
+        // A row of tiles starts with its own label ("Row 2"), so two rows that look alike still differ.
+        const g = n.parentElement && n.parentElement.closest('[role=group][aria-label],[role=row][aria-label]');
+        if (inView(r) && shown(n) && onTop(n, r)) put(t, r, true, g ? clean(g.getAttribute('aria-label')).slice(0, 30) : '');
         continue;
       }
       const t = clean(n.data), p = n.parentElement;
@@ -229,11 +232,11 @@ class Browser:
         """The model may no longer see the last page view (history was cut): show the next one in full."""
         self.shown = None
 
-    def stuck(self, step: str, limit: int = 3) -> bool:
+    def stuck(self, step, limit: int = 3) -> bool:
         """True when this step already changed nothing `limit` times on this page."""
         return self.tries.get((_page_url(self.page.url), step), 0) >= limit
 
-    def result(self, step: str, worked: bool | None = None) -> None:
+    def result(self, step, worked: bool | None = None) -> None:
         key = (_page_url(self.page.url), step)
         if (self.changed if worked is None else worked):
             self.tries.pop(key, None)
@@ -368,9 +371,15 @@ class Browser:
             new = [r for n, r in self.shown["items"].items() if n not in prev["items"]]
             changed = [r for n, r in self.shown["items"].items() if n in prev["items"] and prev["items"][n] != r]
             gone = [r.split("]")[0] + "]" for n, r in prev["items"].items() if n not in self.shown["items"]]
-            old = set(prev["lines"])
-            new_text = [ln for ln in lines if ln not in old]
-            lost = len(set(prev["lines"]) - set(lines))
+            # Counted, not just compared: a line that now appears twice (two equal rows) is news.
+            left = Counter(prev["lines"])
+            new_text = []
+            for ln in lines:
+                if left[ln] > 0:
+                    left[ln] -= 1
+                else:
+                    new_text.append(ln)
+            lost = sum(left.values())
             self.changed = bool(new or changed or gone or new_text or lost)
             small = len(new) + len(changed) <= max(10, len(snap["items"]) * 0.6) and \
                 sum(map(len, new_text)) <= max(400, len(snap["text"]) * 0.6)
@@ -436,7 +445,8 @@ def browser_open(ctx: ToolContext, url: str) -> str:
     page = BROWSER.get(ctx)
     page.goto(url, wait_until="domcontentloaded", timeout=30000)
     page.bring_to_front()
-    return BROWSER.view(ctx, nav=True)
+    view = BROWSER.view(ctx, nav=True)
+    return ("This is Wordle: to play it, call play_wordle.\n" + view) if WORDLE.search(page.url) else view
 
 
 def browser_read(ctx: ToolContext) -> str:
@@ -484,9 +494,20 @@ def browser_type(ctx: ToolContext, number: int, text: str, enter: bool = False) 
 KEYS = ["Enter", "Escape", "Tab", "Space", "Backspace", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PageDown", "PageUp", "Home", "End"]
 
 
+WORDLE = re.compile(r"nytimes\.com/games/wordle", re.I)
+REPEAT = "You already typed exactly this twice on this page. Don't type it again: look at what changed (browser_read) and try something different, or tell the user what is happening."
+
+
 def browser_keys(ctx: ToolContext, text: str = "", enter: bool = False, backspaces: int = 0, key: str = "", times: int = 1) -> str:
     """Real key presses, for games and pages without a text field."""
     page = BROWSER.get(ctx)
+    if text and WORDLE.search(page.url):
+        return "Don't type Wordle guesses yourself: call play_wordle. It reads the coloured tiles and picks real words."
+    if text:  # the same word over and over is a loop, even if the page changes each time
+        typed = ("typed", text.lower(), bool(enter))
+        if BROWSER.stuck(typed, 2):
+            return REPEAT
+        BROWSER.result(typed, worked=False)
     focus = page.evaluate(FOCUS_JS)
     if focus and (focus["type"] == "password" or focus["auto"].startswith("cc-")):
         return "The cursor is in a password or card field. Ask the user to type it themselves in the browser window."

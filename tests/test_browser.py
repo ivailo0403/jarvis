@@ -54,6 +54,7 @@ window.pressed = 0; noop.addEventListener('click', () => pressed++);
 <div id="welcome"><h1>Wordle</h1><button onclick="welcome.remove(); help.show(); board.hidden=false">Play</button></div>
 <dialog id="help"><p>How To Play</p><button aria-label="Close" onclick="help.close()">X</button></dialog>
 <div id="board" hidden></div><div id="toasts"></div>
+<div id="acct" role="dialog" aria-modal="true" hidden><p>Create a free account</p><button onclick="acct.hidden=true">Close</button></div>
 <script>
 const q = new URLSearchParams(location.search), ANSWER = q.get('a'), REFUSE = (q.get('refuse') || '').split(',');
 let words = null; window.tried = [];
@@ -84,11 +85,12 @@ async function submit() {
     tiles[i].dataset.state = {g: 'correct', y: 'present', '-': 'absent'}[c[i]];
   }
   at++; cur = '';
+  if (at === 1 && q.get('popup')) acct.hidden = false;  // the real site asks you to sign up mid-game
   if (c === 'ggggg' || at === 6) { over = true; toast(c === 'ggggg' ? 'Splendid' : ANSWER.toUpperCase()); }
   setTimeout(() => { busy = false; }, 150);
 }
 document.addEventListener('keydown', e => {
-  if (busy || over || board.hidden || help.open || !words) return;
+  if (busy || over || board.hidden || help.open || !acct.hidden || !words) return;
   if (e.key === 'Enter') return submit();
   if (e.key === 'Backspace') cur = cur.slice(0, -1); else if (/^[a-z]$/i.test(e.key) && cur.length < 5) cur += e.key.toLowerCase();
   draw();
@@ -157,6 +159,31 @@ def test_after_a_step_only_changes_are_shown(web):
     assert run("browser_click", number=noop) == CIRCLES
 
 
+def test_two_equal_rows_of_tiles_are_both_news(web):
+    run, base, ctx = web
+    BROWSER.new_request()
+    page = BROWSER.get(ctx)
+    page.goto(f"{base}/popup.html")
+    page.evaluate('''() => { document.body.innerHTML = '<div id=b></div><button onclick="add()">Guess</button>';
+      window.add = () => { const n = b.children.length + 1, g = document.createElement('div');
+        g.setAttribute('role', 'group'); g.setAttribute('aria-label', 'Row ' + n);
+        g.innerHTML = '<span role=img aria-label="1st letter, S, absent" style="display:inline-block;width:30px">S</span>';
+        b.appendChild(g); }; add(); }''')
+    view = run("browser_read")
+    assert "Row 1: 1st letter, S, absent" in view
+    step = run("browser_click", number=number(view, "Guess"))
+    assert "Row 2: 1st letter, S, absent" in step and "Nothing" not in step
+
+
+def test_the_same_word_is_not_typed_over_and_over(web):
+    run, base, _ = web
+    BROWSER.new_request()
+    run("browser_open", url=f"{base}/test.html")
+    assert "Pressed" in run("browser_keys", text="slate", enter=True)
+    assert "Pressed" in run("browser_keys", text="slate", enter=True)
+    assert "already typed exactly this twice" in run("browser_keys", text="slate", enter=True)
+
+
 def test_keys_go_to_the_page_not_to_a_focused_button(web):
     run, base, _ = web
     BROWSER.new_request()
@@ -186,11 +213,11 @@ def test_pop_up_is_pointed_out(web):
     assert "A POP-UP COVERS THE PAGE. Click [" in view and "] Close to close it" in view
 
 
-@pytest.mark.parametrize("answer,refuse", [("crane", ""), ("vivid", "slate")])
-def test_play_wordle_solves_it(web, answer, refuse):
+@pytest.mark.parametrize("answer,refuse,popup", [("crane", "", ""), ("vivid", "slate", "1")])
+def test_play_wordle_solves_it(web, answer, refuse, popup):
     run, base, ctx = web
     BROWSER.new_request()
-    BROWSER.get(ctx).goto(f"{base}/games/wordle/index.html?a={answer}&refuse={refuse}")
+    BROWSER.get(ctx).goto(f"{base}/games/wordle/index.html?a={answer}&refuse={refuse}&popup={popup}")
     out = run("play_wordle")
     assert out.startswith(f"SOLVED in ") and answer.upper() in out, out
     page = BROWSER.page

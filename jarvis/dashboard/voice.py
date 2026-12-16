@@ -75,13 +75,14 @@ class Voice:
     def listen_start(self) -> bool:
         if not self.core.voice_ready:
             return False
+        self.core.hush()  # the user is talking: stop talking over them
         self.recorder.start()
         self.core.set_state("listening")
         return True
 
     def listen_stop(self) -> None:
         audio = self.recorder.stop()
-        self.core.set_state("idle")
+        self.core.set_state("thinking" if self.core._chat_lock.locked() else "idle")
         threading.Thread(target=self._hear, args=(audio,), daemon=True).start()
 
     def _hear(self, audio) -> None:
@@ -91,7 +92,7 @@ class Voice:
             self.core.add("tool", f"Couldn't understand the audio: {e}")
             return
         if text:
-            self.core.chat(text, source="voice")
+            self.core.chat(text, source="voice", interrupt=True)  # a new question replaces one still running
         else:
             self.core.hub.publish({"type": "heard_nothing"})
 
@@ -110,10 +111,12 @@ class Voice:
                 keyboard.wait(key)
                 if self.recorder.recording:
                     continue
+                self.core.hush()
                 self.core.set_state("listening")
                 audio = record_while_held(key)
-                self.core.set_state("idle")
-                self._hear(audio)
+                self.core.set_state("thinking" if self.core._chat_lock.locked() else "idle")
+                # Off this thread, so the key keeps working while JARVIS answers (to interrupt it).
+                threading.Thread(target=self._hear, args=(audio,), daemon=True).start()
             except Exception as e:
                 self.core.voice_note = f"push-to-talk stopped: {e}"
                 self.core.hub.publish({"type": "voice", "ready": True, "note": self.core.voice_note})

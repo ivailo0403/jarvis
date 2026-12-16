@@ -516,3 +516,73 @@ def test_a_memory_server_that_never_comes_is_said_plainly(tmp_path, monkeypatch)
     finally:
         d.core.close()
         d.httpd.server_close()
+
+
+def test_jarvis_remembers_what_it_did_even_after_stop(dash):
+    started, gate = threading.Event(), threading.Event()
+
+    def slow(ctx):
+        started.set()
+        gate.wait(5)
+        return "ok"
+
+    dash.core.agent.registry.add(Tool("slow", "test", params([]), slow))
+    dash.brain.replies += [BrainReply("", [ToolCall("1", "slow", {})]), BrainReply("", [ToolCall("2", "slow", {})])]
+    dash.client.post("/api/chat", json={"text": "type slate"})
+    assert started.wait(5)
+    dash.client.post("/api/stop", json={})
+    gate.set()
+    wait_for(lambda: roles(dash)[-1:] == ["jarvis"])
+    seen = []
+    dash.brain.chat = lambda messages, tools: seen.append(messages) or BrainReply("I ran slow, then you stopped me.")
+    dash.core.chat("why did you do that?")
+    question = seen[0][-1]["content"]
+    assert "Your steps for the previous question (the user stopped you): slow()" in question
+
+
+class FakeSpeaker:
+    def __init__(self):
+        self.said, self.playing = [], threading.Event()
+
+    def synth(self, text):
+        return text, 1
+
+    def play(self, audio, rate):
+        self.said.append(audio)
+        self.playing.set()
+
+    def wait(self):
+        end = time.time() + 2  # "plays" for up to 2 s, or until hushed
+        while self.playing.is_set() and time.time() < end:
+            time.sleep(0.01)
+        self.playing.clear()
+
+    def hush(self):
+        self.playing.clear()
+
+
+def test_talking_stops_the_voice_and_a_spoken_question_replaces_the_running_one(dash):
+    core = dash.core
+    core.speaker, core.speak_enabled = FakeSpeaker(), True
+    core.say("First sentence. Second sentence that must not be said.")
+    assert core.speaker.playing.wait(2)
+    core.hush()  # the user pressed the talk key
+    time.sleep(0.3)
+    assert core.speaker.said == ["First sentence."]
+
+    started, gate = threading.Event(), threading.Event()
+
+    def slow(ctx):
+        started.set()
+        gate.wait(5)
+        return "ok"
+
+    core.agent.registry.add(Tool("slow", "test", params([]), slow))
+    dash.brain.replies += [BrainReply("", [ToolCall("1", "slow", {})]), BrainReply("old answer"), BrainReply("new answer")]
+    core.chat("a long job", wait=False)
+    assert started.wait(5)
+    threading.Timer(0.3, gate.set).start()
+    out = core.chat("never mind, what time is it?", source="voice", interrupt=True)
+    assert out["answer"] == "new answer"
+    texts = [m["text"] for m in core.transcript if m["role"] == "jarvis"]
+    assert texts[-1] == "new answer" and texts[-2] in ("Stopped.", "old answer")  # the old one ends, unspoken

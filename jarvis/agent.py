@@ -29,7 +29,7 @@ How you work:
 - Relative file paths are inside the workspace folder: {workspace}
 - When the user tells you a lasting preference or fact about themselves, save it with the remember tool.
 - Keep spoken replies short (1-3 sentences) unless asked for detail. The user sees only your final answer, not text you write next to a tool call, so put everything they asked for in the final answer.
-- Each user message may start with a [context] block (current time, relevant memories). Use it; never mention it."""
+- Each user message may start with a [context] block (current time, your steps for the previous question, the open web page, relevant memories). Use it, also to answer questions about what you did; never mention the block itself."""
 
 
 class Agent:
@@ -48,6 +48,7 @@ class Agent:
         # ~4 characters per token: 24k chars keeps history near 6k tokens, leaving room in a 12k context.
         self.max_chars = int(cfg.get("history_chars", 24000))
         self.on_tool = on_tool or (lambda name, summary: None)
+        self.last_steps = ""  # what it did for the previous question, told to the model once
 
     def _system(self) -> str:
         # Static on purpose: model servers cache this prefix (system + tools), so turns stay fast.
@@ -64,6 +65,9 @@ class Agent:
             log.warning("recall failed: %s", e)
             mems = []
         lines = [f"Now: {dt.datetime.now().strftime('%A %d %B %Y, %H:%M')}"]
+        if self.last_steps:
+            lines.append(self.last_steps)
+            self.last_steps = ""
         page = BROWSER.where()
         if page:
             lines.append(f"Browser window shows: {page}")
@@ -117,6 +121,7 @@ class Agent:
         tail = self.history[last + 1:]
         if any(m["role"] == "tool" or m.get("tool_calls") for m in tail):
             final = [m for m in tail if m["role"] == "assistant" and not m.get("tool_calls")]
+            self.last_steps = steps_summary(tail)  # so it can still say what it did and why
             self.history = self.history[:last + 1] + final[-1:]
 
     def ask(self, text: str, use_cloud: bool = False) -> str:
@@ -174,6 +179,7 @@ class Agent:
         except Exception:  # memory server down: the store keeps the lines, and a fresh start must still work
             pass
         self.history.clear()
+        self.last_steps = ""
         self.ctx.web_seen = False
 
 
@@ -190,6 +196,29 @@ def _with_asides(aside: list[str], answer: str) -> str:
             if sentence and not PLAN.match(sentence) and sentence not in answer and sentence not in found:
                 found.append(sentence)
     return " ".join([*found, answer]).strip() if found else answer
+
+
+def steps_summary(messages: list[dict[str, Any]], stopped: bool = False) -> str:
+    """One line listing the tool calls in `messages`, repeats counted: the record of what JARVIS did
+    for a question, kept after the steps themselves are dropped from the history."""
+    calls: list[str] = []
+    for m in messages:
+        for tc in m.get("tool_calls") or []:
+            args = ", ".join(f"{k}={v!r}" for k, v in (tc.arguments or {}).items())
+            calls.append(f"{tc.name}({args})"[:140])
+    if not calls:
+        return "(You were stopped by the user before taking any step.)" if stopped else ""
+    grouped: list[list] = []
+    for c in calls:
+        if grouped and grouped[-1][0] == c:
+            grouped[-1][1] += 1
+        else:
+            grouped.append([c, 1])
+    parts = [c + (f" x{n}" if n > 1 else "") for c, n in grouped]
+    if len(parts) > 15:
+        parts = parts[:6] + [f"... {len(parts) - 12} more ..."] + parts[-6:]
+    head = "Your steps for the previous question" + (" (the user stopped you)" if stopped else "")
+    return f"{head}: " + "; ".join(parts)
 
 
 def history_json(agent: Agent) -> str:

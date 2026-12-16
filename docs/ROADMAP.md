@@ -9,14 +9,35 @@ Built in layers. Each layer should work on its own before the next starts.
 - Guarded PC control: files, apps, shell, keyboard/mouse, system info
 - Action log, dry-run mode, setup check
 
-## v2: always-on assistant
-- Runs in the system tray, starts with Windows, one hotkey from anywhere
+## v1.1: dashboard and browser (done)
+- Dashboard in the Agent OS style, Stop / Sleep / Wake / Quit
+- Browser control (Playwright, its own Chrome profile), cookie banners turned
+  down, pop-ups pointed out, change-only page updates, `play_wordle`
+- Talking interrupts JARVIS: holding the talk key stops its voice, and a new
+  spoken question replaces the one still running
+
+## v2: tool modules (next, in this order)
+Each module wraps proven open-source programs, so JARVIS drives them instead
+of reinventing them.
+1. **Video**: FFmpeg (cut, join, convert, shrink, add music), subtitles with
+   faster-whisper, yt-dlp for downloads you're entitled to
+2. **Pictures**: stable-diffusion.cpp with the Vulkan backend, which runs on
+   AMD cards like the RX 5700 XT. The brain pauses while a picture is made
+   (8 GB of video memory is not enough for both)
+3. **3D and CAD**: Blender and FreeCAD driven by Python scripts. AI image-to-3D
+   models (TRELLIS, Hunyuan3D-2, Wonder3D) need an NVIDIA card, so on an AMD
+   card they would go through a cloud service
+4. **Calls and email**: need your own accounts and logins
+
+## v3: always-on assistant
+- Runs in the system tray, starts with Windows
 - Spoken confirmations ("Shall I delete it?" "Yes") with an on-screen fallback
 - Sees the screen: screenshot → vision model → "click the blue Save button"
-- Browser control (Playwright) for web tasks
+- Learns rules from you ("ask before anything that takes over a minute") and
+  keeps them in memory
 - Auto-escalation: when the local model fails or is unsure, offer the cloud brain
 
-## v3: grows with you
+## v4: grows with you
 - Learned skills: when a multi-step task works, save the procedure to
   OpenViking `skills/` and reuse it next time
 - Your documents as resources (business files, notes) searchable by meaning
