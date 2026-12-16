@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import queue
 import secrets
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -35,6 +36,15 @@ PAGE_HEADERS = {
 }
 
 
+class _Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request, client_address) -> None:
+        if isinstance(sys.exc_info()[1], (ConnectionError, TimeoutError)):
+            return  # the page went away mid-answer (closed or reloaded): nothing worth a traceback
+        super().handle_error(request, client_address)
+
+
 class Dashboard:
     """The page can open before JARVIS is ready: start with core=None, then attach() the core.
     Until then the page shows the helper servers coming up and refuses requests politely."""
@@ -49,8 +59,7 @@ class Dashboard:
         self.boot_note = ""
         self.boot_error = ""
         self.token = token or secrets.token_urlsafe(24)
-        self.httpd = ThreadingHTTPServer((host, port), self._handler())
-        self.httpd.daemon_threads = True
+        self.httpd = _Server((host, port), self._handler())
         self.port = self.httpd.server_address[1]
         self.hosts = {f"127.0.0.1:{self.port}", f"localhost:{self.port}"}
         self.url = f"http://127.0.0.1:{self.port}/"
