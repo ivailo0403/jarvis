@@ -24,6 +24,8 @@ function Refresh-Path {
     $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [Environment]::GetEnvironmentVariable("Path", "User")
 }
 function Fwd($p) { return ($p -replace '\\', '/') }
+# Windows PowerShell 5.1's Set-Content -Encoding UTF8 adds a BOM, which breaks JSON readers.
+function Write-NoBom($path, $text) { [IO.File]::WriteAllText($path, $text, (New-Object Text.UTF8Encoding $false)) }
 function Download($url, $out) {
     if (Test-Path $out) { return }
     Write-Host "Downloading $(Split-Path $out -Leaf) ..."
@@ -161,7 +163,7 @@ if (-not $SkipMemory -and (Have uv)) {
     if ($Backend -eq "llamacpp" -and -not (Test-Path $OvConf)) {
         New-Item -ItemType Directory -Force (Split-Path $OvConf) | Out-Null
         $ovData = Fwd (Join-Path $HOME ".openviking\data")
-        @"
+        $ovJson = @"
 {
   "server": {
     "host": "127.0.0.1",
@@ -201,7 +203,8 @@ if (-not $SkipMemory -and (Have uv)) {
     "link_enabled": true
   }
 }
-"@ | Set-Content $OvConf -Encoding UTF8
+"@
+        Write-NoBom $OvConf $ovJson
     } elseif ($Backend -ne "llamacpp" -and -not (Test-Path $OvConf)) {
         Write-Host "Run 'openviking-server init' once and choose mode 2 (recommended local, Ollama)." -ForegroundColor Yellow
     }
@@ -258,7 +261,7 @@ services:
     command: ["$ov"]
 "@
     }
-    @"
+    $cfgText = @"
 # Your JARVIS settings (not in git). See config.example.yaml for every option.
 user:
   name: $UserName
@@ -273,7 +276,8 @@ voice:
   stt: { model: $stt, device: $sttDev, language: en }
   tts: { enabled: true, voice: en_GB-alan-medium, voices_dir: voices }
   push_to_talk_key: right ctrl
-"@ | Set-Content config.yaml -Encoding UTF8
+"@
+    Write-NoBom (Join-Path $Root "config.yaml") $cfgText
 }
 
 # ---- 8. Desktop shortcuts --------------------------------------------------------

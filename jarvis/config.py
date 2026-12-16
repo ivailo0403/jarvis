@@ -46,7 +46,7 @@ def _merge(base: dict, over: dict) -> dict:
 
 def load_config(path: str | os.PathLike | None = None) -> dict:
     p = Path(path or os.environ.get("JARVIS_CONFIG") or PROJECT_DIR / "config.yaml")
-    user_cfg = yaml.safe_load(p.read_text(encoding="utf-8")) if p.exists() else {}
+    user_cfg = yaml.safe_load(p.read_text(encoding="utf-8-sig")) if p.exists() else {}
     cfg = _merge(DEFAULTS, user_cfg or {})
     cfg["_config_path"] = str(p)
     return cfg
