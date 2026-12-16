@@ -141,9 +141,12 @@ class Agent:
 
         answer = ""
         aside: list[str] = []  # what the model wrote next to its tool calls
+        start = len(self.history) - 1
+        loops = Loops()
         for _ in range(self.max_rounds):
             try:
-                reply = brain.chat([system, *self.history], tools)
+                with _thinking(brain, loops.idle >= THINK_AFTER):
+                    reply = brain.chat([system, *self.history], tools)
             except BrainError as e:
                 answer = f"My brain is offline: {e}"
                 break
@@ -154,16 +157,31 @@ class Agent:
             if reply.text:
                 aside.append(reply.text)
             self.history.append({"role": "assistant", "content": reply.text, "tool_calls": reply.tool_calls})
+            results = []
             for call in reply.tool_calls:
                 tool = self.registry.get(call.name)
-                if tool is None:
+                result = loops.refuse(call)
+                if result:
+                    pass
+                elif tool is None:
                     result = f"ERROR: there is no tool called {call.name}."
                 else:
                     self.on_tool(call.name, tool.summary(call.arguments))
                     result = self.guard.run(tool, call.arguments)
+                    result = loops.check(call, result)
                 if len(result) > 4000:
                     result = result[:4000] + "\n...[truncated]"
+                results.append(result)
                 self.history.append({"role": "tool", "name": call.name, "tool_call_id": call.id, "content": result})
+            if loops.round_done(results):
+                # Stuck: stop and say so honestly, instead of repeating the same thing until the step limit.
+                steps = steps_summary(self.history[start:], head="What I tried")
+                answer = (f"I got stuck, so I stopped rather than keep repeating myself. {steps}. "
+                          "Tell me what you see on the screen, or how you'd like me to go about it.")
+                self.history.append({"role": "assistant", "content": answer})
+                break
+            if loops.idle == WARN_AFTER:
+                self.history[-1]["content"] += "\n" + STUCK
             self._trim(final=False)
         else:
             answer = "I stopped after too many steps. Tell me how you'd like to continue."
@@ -198,7 +216,7 @@ def _with_asides(aside: list[str], answer: str) -> str:
     return " ".join([*found, answer]).strip() if found else answer
 
 
-def steps_summary(messages: list[dict[str, Any]], stopped: bool = False) -> str:
+def steps_summary(messages: list[dict[str, Any]], stopped: bool = False, head: str = "") -> str:
     """One line listing the tool calls in `messages`, repeats counted: the record of what JARVIS did
     for a question, kept after the steps themselves are dropped from the history."""
     calls: list[str] = []
@@ -217,8 +235,71 @@ def steps_summary(messages: list[dict[str, Any]], stopped: bool = False) -> str:
     parts = [c + (f" x{n}" if n > 1 else "") for c, n in grouped]
     if len(parts) > 15:
         parts = parts[:6] + [f"... {len(parts) - 12} more ..."] + parts[-6:]
-    head = "Your steps for the previous question" + (" (the user stopped you)" if stopped else "")
+    head = head or "Your steps for the previous question" + (" (the user stopped you)" if stopped else "")
     return f"{head}: " + "; ".join(parts)
+
+
+# ---------------- loop guard ----------------
+# Small local models are poor at noticing that they repeat themselves, so this is checked in code,
+# for every tool: the same step with the same outcome is pointed out once and then refused, and a
+# run of steps that change nothing ends the request with an honest "I got stuck".
+NO_PROGRESS = ("ERROR", "REFUSED", "DENIED", "BLOCKED")
+NOTHING = ("Nothing on the page changed.", "That changed nothing several times", "There is no control with that number")
+AGAIN = ("NOTE: you already did exactly this step and got exactly the same result. Repeating it will not help: "
+         "do something different, or tell the user what is in the way.")
+REPEATED = ("REFUSED (not run): you already did exactly this step twice with the same result. Do something "
+            "different, or stop and tell the user honestly what you tried and what is in the way.")
+STUCK = ("STUCK: your last steps got nowhere. Do not repeat any of them. Try a clearly different way, "
+         "or stop and tell the user what you tried and what is in the way.")
+WARN_AFTER = 3  # steps in a row that achieve nothing before the model is told it is stuck
+THINK_AFTER = 2  # ...before it thinks before acting (slower, more careful), if the brain can
+STOP_AFTER = 5  # ...before the request ends with an honest "I got stuck"
+
+
+class Loops:
+    """Per-request record of steps and their outcomes."""
+
+    def __init__(self) -> None:
+        self.seen: dict[str, list] = {}  # step -> [times the same outcome came back again, last outcome]
+        self.idle = 0  # rounds in a row in which nothing moved
+
+    @staticmethod
+    def key(call) -> str:
+        return call.name + json.dumps(call.arguments or {}, sort_keys=True, default=str)
+
+    def refuse(self, call) -> str:
+        seen = self.seen.get(self.key(call))
+        return REPEATED if seen and seen[0] >= 1 else ""
+
+    def check(self, call, result: str) -> str:
+        k = self.key(call)
+        seen = self.seen.get(k)
+        if seen and seen[1].strip() == result.strip():
+            seen[0] += 1
+            return result + "\n" + AGAIN
+        self.seen[k] = [0, result]
+        return result
+
+    def round_done(self, results: list[str]) -> bool:
+        """Count the round; True when it is time to stop."""
+        idle = all(r.startswith(NO_PROGRESS) or r.endswith(AGAIN) or any(n in r for n in NOTHING) for r in results)
+        self.idle = self.idle + 1 if idle else 0
+        return self.idle >= STOP_AFTER
+
+
+class _thinking:
+    """Switch the brain's 'think before acting' on for one call, if it has that switch."""
+
+    def __init__(self, brain, on: bool):
+        self.brain, self.on, self.was = brain, on, None
+
+    def __enter__(self):
+        if self.on and hasattr(self.brain, "think"):
+            self.was, self.brain.think = self.brain.think, True
+
+    def __exit__(self, *exc):
+        if self.was is not None:
+            self.brain.think = self.was
 
 
 def history_json(agent: Agent) -> str:

@@ -74,6 +74,16 @@ the conversation only grows while it works on a request (any change to
 earlier messages makes the model server read everything after them again),
 and after a click or key press on a page it is told only what changed.
 
+### Why it doesn't go round in circles
+
+A small local model is poor at noticing that it repeats itself, so this is
+checked in code for every tool. The same step with the same result is pointed
+out once and refused the next time. After two steps in a row that change
+nothing, it thinks before acting (slower, more careful). After five, it stops
+and tells you honestly what it tried, instead of repeating itself until the
+step limit. Its steps stay on record, also after you press Stop, so it can
+always say what it did.
+
 ## "Evolves on its own": what that means here
 
 JARVIS grows through **memory, not by rewriting its own code.** Every

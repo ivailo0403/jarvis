@@ -9,6 +9,7 @@ RX 5700 XT). Also works with LM Studio, vLLM, or anything that speaks
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from typing import Any
 
@@ -51,7 +52,9 @@ def parse_openai_reply(data: dict[str, Any]) -> BrainReply:
             except json.JSONDecodeError:
                 args = {"_raw": args}
         calls.append(ToolCall(id=raw.get("id") or uuid.uuid4().hex[:8], name=fn.get("name", ""), arguments=args))
-    return BrainReply(text=(msg.get("content") or "").strip(), tool_calls=calls)
+    # With thinking on, servers normally return the reasoning separately; drop it if it came inline.
+    text = re.sub(r"^.*?</think>", "", msg.get("content") or "", flags=re.S) if "</think>" in (msg.get("content") or "") else msg.get("content") or ""
+    return BrainReply(text=text.strip(), tool_calls=calls)
 
 
 class OpenAICompatBrain:

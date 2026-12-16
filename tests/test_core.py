@@ -190,9 +190,66 @@ def test_agent_recalls_memory_into_system_prompt(env):
 
 
 def test_agent_stops_after_max_rounds(env):
-    loop = [BrainReply("", [ToolCall(str(i), "get_time", {})]) for i in range(DEFAULTS["tools"]["max_rounds"])]
+    loop = [BrainReply("", [ToolCall(str(i), "write_file", {"path": f"f{i}.txt", "content": "x"})])
+            for i in range(DEFAULTS["tools"]["max_rounds"])]
     agent, _ = make_agent(env, loop)
     assert "too many steps" in agent.ask("loop")
+
+
+def test_same_step_with_same_result_is_pointed_out_then_refused(env):
+    (env["ws"] / "a.txt").write_text("hello")
+    read = lambda i: BrainReply("", [ToolCall(str(i), "read_file", {"path": "a.txt"})])
+    agent, brain = make_agent(env, [read(1), read(2), read(3), BrainReply("It says hello.")])
+    assert agent.ask("what's in a.txt?") == "It says hello."
+    first, second, third = [m["content"] for m in agent.history if m["role"] == "tool"]
+    assert "hello" in first and "NOTE" not in first
+    assert "already did exactly this step" in second
+    assert third.startswith("REFUSED (not run)")
+
+
+def test_a_step_whose_result_changes_is_not_a_loop(env):
+    f = env["ws"] / "a.txt"
+    f.write_text("one")
+
+    class Brain(FakeBrain):
+        def chat(self, messages, tools):
+            f.write_text(f"version {len(self.seen)}")  # the world changes between steps
+            return super().chat(messages, tools)
+
+    brain = Brain([BrainReply("", [ToolCall(str(i), "read_file", {"path": "a.txt"})]) for i in range(4)]
+                  + [BrainReply("Done.")])
+    agent = Agent(brain, env["mem"], env["reg"], env["guard"], env["ctx"], DEFAULTS)
+    assert agent.ask("watch a.txt") == "Done."
+    assert not any("NOTE" in m["content"] or "REFUSED" in m["content"] for m in agent.history if m["role"] == "tool")
+
+
+def test_stuck_agent_thinks_then_stops_and_says_what_it_tried(env):
+    from jarvis.tools.registry import Tool, params
+
+    seen_think = []
+
+    class Brain(FakeBrain):
+        think = False
+
+        def chat(self, messages, tools):
+            seen_think.append(self.think)
+            return super().chat(messages, tools)
+
+    brain = Brain([BrainReply("", [ToolCall(str(i), "browser_click", {"number": 7})]) for i in range(10)])
+    env["reg"].add(Tool("browser_click", "fake click", params([]), lambda ctx, number: "Nothing on the page changed."))
+    agent = Agent(brain, env["mem"], env["reg"], env["guard"], env["ctx"], DEFAULTS)
+    answer = agent.ask("click it")
+    assert answer.startswith("I got stuck") and "What I tried: browser_click(number=7) x5" in answer
+    assert len(brain.seen) == 5  # stopped after 5 fruitless rounds, not at the step limit
+    assert seen_think == [False, False, True, True, True] and brain.think is False
+    assert any("STUCK:" in m["content"] for m in agent.history if m["role"] == "tool")
+    assert agent.history[-1] == {"role": "assistant", "content": answer}
+
+
+def test_inline_thinking_is_removed_from_the_answer():
+    from jarvis.brain.openai_compat import parse_openai_reply
+    reply = parse_openai_reply({"choices": [{"message": {"content": "<think>\nhmm, maybe\n</think>\n\nIt is 5 pm."}}]})
+    assert reply.text == "It is 5 pm."
 
 
 def test_history_trim_keeps_tool_pairs(env):
@@ -532,7 +589,8 @@ def test_history_only_grows_while_a_request_runs(env):
     most of the time a step took. Within a request every prompt must extend the previous one."""
     from jarvis.tools.registry import Tool, params
 
-    env["reg"].add(Tool("browser_fake", "test page", params([]), lambda ctx: "p" * 1000))
+    views = iter(range(100))
+    env["reg"].add(Tool("browser_fake", "test page", params([]), lambda ctx: f"{next(views):03}" + "p" * 997))
     steps = [BrainReply("", [ToolCall(str(i), "browser_fake", {})]) for i in range(6)]
     agent, brain = make_agent(env, [*steps, BrainReply("Done.")])
     agent.max_chars = 5000  # six page views pass the limit, but not by 1.4 times
@@ -541,4 +599,4 @@ def test_history_only_grows_while_a_request_runs(env):
         assert after[:len(before)] == before
     # Once the request is over, the history is cut well below the limit, keeping the newest page.
     pages = [m["content"] for m in agent.history if m["role"] == "tool"]
-    assert pages[-1] == "p" * 1000 and set(pages[:-1]) == {"(old page view removed)"}
+    assert pages[-1] == "005" + "p" * 997 and set(pages[:-1]) == {"(old page view removed)"}
