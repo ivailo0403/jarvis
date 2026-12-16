@@ -4,7 +4,7 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -NoVoice        skip speech
 #   powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -SkipPrereqs    Python etc. already there
 #   ... -Backend llamacpp|ollama   force the brain engine (default: llamacpp on AMD, ollama otherwise)
-#   ... -UserName "Ivaylo"         what JARVIS calls you
+#   ... -UserName "Alex"         what JARVIS calls you
 param(
     [switch]$NoVoice,
     [switch]$SkipPrereqs,
@@ -288,12 +288,16 @@ voice:
 Step "Desktop shortcuts"
 $shell = New-Object -ComObject WScript.Shell
 $desk = [Environment]::GetFolderPath("Desktop")
-foreach ($s in @(@("JARVIS", "run_jarvis_voice.bat"), @("JARVIS (type)", "run_jarvis.bat"))) {
-    $lnk = $shell.CreateShortcut((Join-Path $desk "$($s[0]).lnk"))
-    $lnk.TargetPath = Join-Path $Root $s[1]
-    $lnk.WorkingDirectory = $Root
-    $lnk.Save()
-}
+$lnk = $shell.CreateShortcut((Join-Path $desk "JARVIS.lnk"))   # the dashboard
+$lnk.TargetPath = Join-Path $Root ".venv\Scripts\pythonw.exe"
+$lnk.Arguments = "-m jarvis.dashboard"
+$lnk.WorkingDirectory = $Root
+$lnk.IconLocation = Join-Path $Root "jarvis\dashboard\static\jarvis.ico"
+$lnk.Save()
+$lnk = $shell.CreateShortcut((Join-Path $desk "JARVIS (type).lnk"))
+$lnk.TargetPath = Join-Path $Root "run_jarvis.bat"
+$lnk.WorkingDirectory = $Root
+$lnk.Save()
 
 # ---- 9. Check -------------------------------------------------------------------
 Step "Starting everything and checking"

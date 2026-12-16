@@ -96,7 +96,7 @@ class Browser:
     def __init__(self) -> None:
         self.pw = self.context = self.page = None
         self.items: dict[int, dict] = {}
-        self.scrolls = 0  # in a row, to stop endless scrolling
+        self.tries: dict[tuple, int] = {}  # same step on the same page, counted per request
 
     def _alive(self) -> bool:
         try:
@@ -123,8 +123,10 @@ class Browser:
                         raise
                     # Chrome isn't installed: use Playwright's own Chromium (playwright install chromium)
                     self.context = self.pw.chromium.launch_persistent_context(profile, **opts)
-            except Exception:
+            except Exception as e:
                 self.close()
+                if "existing browser session" in str(e) or "already in use" in str(e):
+                    raise RuntimeError("JARVIS's browser window is already open in another JARVIS program. Close that one first.") from None
                 raise
             self.context.set_default_timeout(8000)
             self.context.on("page", self._use)  # links that open a new tab: follow them there
@@ -132,6 +134,12 @@ class Browser:
         if self.page is None or self.page.is_closed():
             self.page = self.context.pages[-1]
         return self.page
+
+    def too_often(self, step: str, limit: int) -> bool:
+        """Stops the model from going round in circles. Agent.ask() clears the counts."""
+        key = (self.page.url.split("#")[0], step)
+        self.tries[key] = self.tries.get(key, 0) + 1
+        return self.tries[key] > limit
 
     def _use(self, page) -> None:
         self.page = page
@@ -184,6 +192,7 @@ class Browser:
 
 
 BROWSER = Browser()
+CIRCLES = "You already did this several times on this page. Stop repeating it: use browser_find, or tell the user you couldn't find it."
 STALE = "There is no control with that number on the page now. Call browser_read and use a number from its list."
 
 
@@ -202,7 +211,6 @@ def browser_open(ctx: ToolContext, url: str) -> str:
             return "Only http and https addresses can be opened."
         url = "https://" + url
     _web_seen(ctx)
-    BROWSER.scrolls = 0
     page = BROWSER.get(ctx)
     page.goto(url, wait_until="domcontentloaded", timeout=30000)
     page.bring_to_front()
@@ -219,7 +227,8 @@ def browser_click(ctx: ToolContext, number: int) -> str:
     if el is None:
         return STALE
     name = _name({"number": number})
-    BROWSER.scrolls = 0
+    if BROWSER.too_often(f"click {name}", 3):
+        return CIRCLES
     el.click()
     return BROWSER.view(ctx, f"Clicked {name!r}.")
 
@@ -239,6 +248,25 @@ def browser_type(ctx: ToolContext, number: int, text: str, enter: bool = False) 
     return BROWSER.view(ctx, f"Typed into {_name({'number': number})!r}.")
 
 
+def browser_find(ctx: ToolContext, words: str) -> str:
+    """Search the whole page, also the parts that aren't on screen."""
+    _web_seen(ctx)
+    page = BROWSER.get(ctx)
+    wanted = [w for w in re.findall(r"\w+", words.lower()) if len(w) > 2] or [words.lower()]
+    lines = [re.sub(r"\s+", " ", ln).strip() for ln in page.evaluate("document.body ? document.body.innerText : ''").splitlines()]
+    scored = []
+    for i, ln in enumerate(lines):
+        low = ln.lower()
+        hits = sum(w in low for w in wanted)
+        if hits:
+            scored.append((-hits, -min(len(ln), 200), i, low))
+    out = []
+    for _, _, i, low in sorted(scored)[:6]:
+        at = max(0, min(low.find(w) for w in wanted if w in low) - 120)
+        out.append("- " + lines[i][at:at + 400])
+    return "\n".join([f"Found on {page.url[:150]}:", *out]) if out else f"'{words}' is not on this page."
+
+
 def browser_video(ctx: ToolContext, action: str) -> str:
     page = BROWSER.get(ctx)
     state = page.evaluate("""async action => {
@@ -254,10 +282,9 @@ def browser_video(ctx: ToolContext, action: str) -> str:
 
 
 def browser_scroll(ctx: ToolContext, direction: str = "down") -> str:
-    BROWSER.scrolls += 1
-    if BROWSER.scrolls > 6:
-        return "You have scrolled 6 times without finding it. Stop scrolling: try something else, or tell the user you couldn't find it."
     page = BROWSER.get(ctx)
+    if BROWSER.too_often("scroll", 6):
+        return CIRCLES
     page.keyboard.press("PageUp" if direction == "up" else "PageDown")
     return BROWSER.view(ctx)
 
@@ -281,6 +308,9 @@ def register(reg: Registry) -> None:
     reg.add(Tool("browser_type", "Type into a field on the current browser page, or choose from a list. enter=true submits it.",
                  params(["number", "text"], number=num, text={"type": "string"}, enter={"type": "boolean"}), browser_type,
                  describe=lambda a: f"Type into '{_name(a)}': {a['text'][:80]!r}"))
+    reg.add(Tool("browser_find", "Find facts on the current browser page by a few keywords. Searches the whole page, "
+                 "so use this instead of scrolling to look something up.",
+                 params(["words"], words={"type": "string"}), browser_find, describe=lambda a: f"Look for '{a['words']}' on the page"))
     reg.add(Tool("browser_video", "Play or pause the video on the current browser page.",
                  params(["action"], action={"type": "string", "enum": ["play", "pause"]}), browser_video,
                  describe=lambda a: f"{a['action'].capitalize()} the video"))

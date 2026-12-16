@@ -372,3 +372,15 @@ def test_old_page_views_are_dropped_before_conversation(env):
     agent._trim()
     assert agent.history[0]["content"] == "find it"
     assert "removed" in agent.history[1]["content"] and len(agent.history[2]["content"]) == 1000
+
+
+def test_browser_stops_repeating_itself_on_one_page():
+    from types import SimpleNamespace
+
+    from jarvis.tools.browser import Browser
+
+    b = Browser()
+    b.page = SimpleNamespace(url="https://example.com/a#top")
+    assert [b.too_often("scroll", 2) for _ in range(3)] == [False, False, True]
+    b.page = SimpleNamespace(url="https://example.com/b")
+    assert b.too_often("scroll", 2) is False  # another page starts from zero
