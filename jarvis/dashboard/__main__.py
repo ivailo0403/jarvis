@@ -1,7 +1,7 @@
 """Start the JARVIS dashboard.
 
     python -m jarvis.dashboard              start everything and open the window
-    python -m jarvis.dashboard --no-window  don't open a window (just serve)
+    python -m jarvis.dashboard --no-window  don't open a window (it waits in the tray; used when starting with Windows)
     python -m jarvis.dashboard --no-voice   skip the microphone and the voice
 
 The window opens at once and shows the helper servers coming up; JARVIS connects
@@ -204,6 +204,9 @@ def _main(argv: list[str] | None = None) -> int:
         _tell(f"JARVIS can't use port {port}: {e}\n\nSet dashboard.port in config.yaml to another number.")
         return 1
     print(f"JARVIS dashboard: {dash.url}")
+    from . import tray
+
+    dash.tray = tray.start(dash, lambda: open_app_window(dash.url, window), cfg)
     threading.Thread(target=bring_up, args=(cfg, dash, power, not args.no_voice), daemon=True).start()
     if not args.no_window:
         threading.Timer(0.3, open_app_window, args=(dash.url, window)).start()
@@ -216,6 +219,8 @@ def _main(argv: list[str] | None = None) -> int:
         watchdog = threading.Timer(12.0, os._exit, args=(0,))
         watchdog.daemon = True
         watchdog.start()
+        if dash.tray is not None:
+            dash.tray.stop()
         if dash.core is not None:
             dash.core.close()  # closes JARVIS's browser window and lets the memory save
     return 0

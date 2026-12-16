@@ -67,6 +67,7 @@ class Dashboard:
         self.url = f"http://127.0.0.1:{self.port}/"
         self.closing = False  # Quit was pressed; /health says so until the program has ended
         self.quitting = False  # set once everything is shut down
+        self.tray = None  # the tray icon (tray.py), on Windows
 
     def serve_forever(self) -> None:
         self.httpd.serve_forever()
@@ -84,6 +85,8 @@ class Dashboard:
     def attach(self, core: Core, voice=None) -> None:
         """JARVIS is ready: connect him to the page that is already open."""
         self.core, self.voice = core, voice
+        if self.tray is not None:
+            core.notifier = self.tray.notify  # reminders show as the tray icon's notification
         self.boot_note = ""
         self.hub.publish({"type": "ready"})
 
@@ -104,6 +107,9 @@ class Dashboard:
             "state": "idle", "speak": False, "voice_ready": False, "voice_note": "", "last_seconds": None,
             "pending": [], "started": self.started, "memory": "", "memory_note": "", "memory_warn": False,
         }
+        from .. import autostart
+
+        out["autostart"] = autostart.enabled() if autostart.available() else None  # None: not offered here
         if core is not None:
             out.update({
                 "state": core.state, "speak": core.speak_enabled, "voice_ready": core.voice_ready,
@@ -166,6 +172,11 @@ class Dashboard:
             return 200, info
         if path == "/api/brain/key":  # {"key": "sk-ant-..."} saves it for JARVIS alone; {"key": ""} removes it
             return self._claude_key(str(body.get("key", "")).strip())
+        if path == "/api/autostart":  # {"on": true|false}
+            from .. import autostart
+
+            note = autostart.set_enabled(bool(body.get("on")))
+            return 200, {"autostart": autostart.enabled(), "note": note}
         if path == "/api/reminders/cancel":  # {"id": "..."}
             return 200, {"ok": self.core.cancel_reminder(str(body.get("id", "")))}
         if path == "/api/confirm":
@@ -221,6 +232,8 @@ class Dashboard:
         """Turn JARVIS off: finish cleanly, stop the helper servers it runs, then end the program.
         With keep_servers the servers stay up, so the next start is quick (used to restart after an update)."""
         self.closing = True
+        if self.tray is not None:
+            self.tray.stop()
         self.hub.publish({"type": "quit"})
         time.sleep(0.3)  # let the page hear it before the connection goes
         if self.core is not None:

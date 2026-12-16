@@ -46,6 +46,7 @@ Everything runs on your own machine. No subscription, no data leaves the PC
 | Control | Type text, press shortcuts, click, look at the screen (screenshots reach the brain as pictures) |
 | System | Time, CPU/RAM/disk/battery |
 | Pictures | `make_picture`: pictures from a description on your graphics card (stable-diffusion.cpp, Z-Image Turbo), once set up under `pictures:` |
+| Tray | A tray icon while JARVIS runs: Open, Voice replies, Sleep/Wake, Start with Windows (off until you turn it on; then it starts in the tray, without its window), Quit |
 | Reminders | `remind_me` ("at 18:30", "in 20 minutes", "friday 17:00", "20.12 10:00"; daily, weekdays or weekly), `set_timer`, `reminders` (list, cancel). While the dashboard runs, JARVIS says them, writes them in the chat and shows a Windows notification; one missed while it was off comes at the next start |
 | Video | `video`: cut, take a part out, join, convert (also to MP3 or GIF), shrink to fit a size, add music, subtitles from the speech, vertical/square for phones, speed up or slow down, save a frame. Always a new file; the original stays. `video_download` (yt-dlp) for videos you may download, with no logins or copy protection. FFmpeg goes in `tools/ffmpeg` |
 | 3D and CAD | `blender_run` (models, renders, STL/GLB export) and `freecad_run` (precise parts in mm, STL/STEP), once Blender or FreeCAD is installed |

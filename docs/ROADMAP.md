@@ -56,7 +56,8 @@ of reinventing them.
    config.yaml add their tools as `<server>__<tool>`; destructive ones ask first
 
 ## v3: always-on assistant
-- Runs in the system tray, starts with Windows
+- Runs in the system tray, starts with Windows (built): the tray icon has Open,
+  Voice replies, Sleep/Wake, Start with Windows (off until you turn it on) and Quit
 - Spoken confirmations ("Shall I delete it?" "Yes") with an on-screen fallback
 - Clicks what you describe on screen ("click the blue Save button"): with the
   Windows-MCP plug-in (MIT) JARVIS sees any app's buttons and fields and

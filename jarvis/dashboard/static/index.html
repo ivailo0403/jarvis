@@ -258,6 +258,7 @@ main{display:grid;grid-template-columns:300px minmax(0,1fr) 370px;gap:16px;paddi
         <div class="ctl">
           <button class="ib wide" id="speak" aria-pressed="false">Voice replies: off</button>
           <button class="ib wide" id="fresh">New conversation</button>
+          <button class="ib wide" id="autostart" aria-pressed="false" hidden>Start with Windows: off</button>
           <button class="ib" id="power">Sleep</button>
           <button class="ib" id="quit">Quit</button>
           <p id="powernote">Sleep frees the graphics card for games. Quit turns JARVIS off completely.</p>
@@ -309,7 +310,7 @@ const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls)
 const S = { state: "idle", services: [], vitals: null, changing: false, speak: false, voice_ready: false, voice_note: "",
             last_seconds: null, pending: [], ptt_key: "", user: "", online: false, booted: false,
             booting: false, boot_note: "", boot_error: "", browser: false, quit: false,
-            memory: "", memory_note: "", memory_warn: false, brain_mode: null };
+            memory: "", memory_note: "", memory_warn: false, brain_mode: null, autostart: null };
 const NAMES = { brain: "Brain", embed: "Memory search", memory: "Memory" };
 const WORDS = { idle: "Ready", listening: "Listening", thinking: "Thinking", speaking: "Speaking", asleep: "Asleep",
                 starting: "Starting", fault: "Not started", asking: "Your call" };
@@ -409,6 +410,10 @@ function renderControls() {
   pw.hidden = S.services.length === 0;
   pw.disabled = S.changing || S.booting;
   $("fresh").disabled = S.booting; sp.disabled = S.booting;
+  const au = $("autostart");
+  au.hidden = S.autostart === null || S.autostart === undefined;
+  au.setAttribute("aria-pressed", S.autostart ? "true" : "false");
+  au.textContent = "Start with Windows: " + (S.autostart ? "on" : "off");
   pw.textContent = S.changing ? "Working…" : sleeping ? "Wake" : "Sleep";
   pw.dataset.wake = sleeping ? "1" : "";
   const mic = $("mic");
@@ -633,6 +638,9 @@ $("keyform").addEventListener("submit", async e => {
 $("form").addEventListener("submit", e => { e.preventDefault(); if (busy()) stopNow(); else send($("text").value); });
 $("text").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send($("text").value); } });
 $("text").addEventListener("input", grow);
+$("autostart").onclick = async () => {
+  try { const r = await api("/api/autostart", { on: !S.autostart }); S.autostart = r.autostart; renderControls(); setHint(r.note); } catch (e) {}
+};
 $("speak").onclick = async () => { try { S.speak = (await api("/api/speak", { on: !S.speak })).speak; renderControls(); } catch (e) {} };
 $("fresh").onclick = async () => { try { await api("/api/new", {}); setHint("Saved to memory. Fresh conversation."); } catch (e) { setHint("Couldn't start a new conversation: " + e.message, true); } };
 $("power").onclick = async () => {

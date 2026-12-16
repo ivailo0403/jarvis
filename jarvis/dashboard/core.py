@@ -105,6 +105,7 @@ class Core:
         self._worker = threading.Thread(target=self._work, name="jarvis-agent", daemon=True)
         self._worker.start()
         self.clock = None
+        self.notifier = None  # set to the tray icon's notify when there is one
         if agent.registry.get("remind_me") is not None:  # reminders and timers are given while the dashboard runs
             from .. import reminders
 
@@ -130,7 +131,7 @@ class Core:
         text = reminders.message(r, self.cfg.get("user", {}).get("name", ""))
         self.add("assistant", text, reminder=True)
         self.say(text)
-        reminders.notify(self.cfg.get("assistant", {}).get("name", "JARVIS"), text)
+        (self.notifier or reminders.notify)(self.cfg.get("assistant", {}).get("name", "JARVIS"), text)
 
     # ---- the agent's own thread -------------------------------------------------
     def _work(self) -> None:

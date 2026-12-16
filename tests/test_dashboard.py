@@ -655,3 +655,81 @@ def test_reminders_panel_lists_cancels_and_gives_them(dash):
     box.add(dt.datetime.now() - dt.timedelta(seconds=1), "stretch")
     said = wait_for(lambda: [m for m in dash.client.get("/api/state").json()["transcript"] if m.get("reminder")], 10)
     assert said[0]["role"] == "assistant" and said[0]["text"].endswith("a reminder: stretch.")
+
+
+# ---------------- tray and start with Windows ----------------
+class FakePystray:
+    """Stands in for pystray: records the menu so the tests can press its items."""
+
+    class MenuItem:
+        def __init__(self, text, action, checked=None, default=False, enabled=True, **_):
+            self.text, self.action, self.checked, self.default, self.enabled = text, action, checked, default, enabled
+
+        def label(self):
+            return self.text(self) if callable(self.text) else self.text
+
+    class Menu:
+        SEPARATOR = None
+
+        def __init__(self, *items):
+            self.items = [i for i in items if i is not None]
+
+    class Icon:
+        def __init__(self, name, image, title, menu):
+            self.menu, self.notes, self.stopped = menu, [], False
+
+        def run(self):
+            pass
+
+        def stop(self):
+            self.stopped = True
+
+        def notify(self, text, title):
+            self.notes.append((title, text))
+
+
+def test_tray_menu_switches_voice_quits_and_notifies(dash, monkeypatch):
+    from jarvis import autostart
+    from jarvis.dashboard.tray import Tray
+
+    opened = []
+    monkeypatch.setattr(autostart, "available", lambda: True)
+    state = {"on": False}
+    monkeypatch.setattr(autostart, "enabled", lambda: state["on"])
+    monkeypatch.setattr(autostart, "set_enabled", lambda on: state.update(on=on) or ("on" if on else "off"))
+    tray = Tray(dash, lambda: opened.append(1), pystray=FakePystray)
+    items = {i.label(): i for i in tray.icon.menu.items}
+    assert list(items) == ["Open JARVIS", "Voice replies", "Sleep (free the graphics card)", "Start with Windows", "Quit JARVIS"]
+    items["Open JARVIS"].action()
+    assert opened == [1] and items["Open JARVIS"].default
+    was = dash.core.speak_enabled
+    items["Voice replies"].action()
+    assert dash.core.speak_enabled is (not was) and items["Voice replies"].checked(None) is (not was)
+    items["Start with Windows"].action()
+    assert state["on"] and tray.icon.notes == [("JARVIS", "on")]
+    dash.tray = tray
+    dash.attach(dash.core)  # reminders now use the tray's notification
+    tray.icon.notes.clear()
+    dash.core.remind({"text": "stretch", "at": 0})
+    assert tray.icon.notes and tray.icon.notes[0][1].endswith("a reminder: stretch.")
+
+
+def test_autostart_is_off_the_table_away_from_windows(monkeypatch):
+    from jarvis import autostart
+
+    if autostart.available():
+        pytest.skip("on Windows the real Startup folder is used")
+    assert autostart.enabled() is False and "only works on Windows" in autostart.set_enabled(True)
+
+
+def test_dashboard_reports_and_switches_autostart(dash, monkeypatch):
+    from jarvis import autostart
+
+    assert dash.client.get("/api/status").json()["autostart"] in (None, False, True)
+    state = {"on": False}
+    monkeypatch.setattr(autostart, "available", lambda: True)
+    monkeypatch.setattr(autostart, "enabled", lambda: state["on"])
+    monkeypatch.setattr(autostart, "set_enabled", lambda on: state.update(on=on) or "noted")
+    assert dash.client.get("/api/status").json()["autostart"] is False
+    r = dash.client.post("/api/autostart", json={"on": True}).json()
+    assert r == {"autostart": True, "note": "noted"}
