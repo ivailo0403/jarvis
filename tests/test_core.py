@@ -335,6 +335,22 @@ def test_openviking_survives_a_lost_session_and_a_stopped_server(viking):
     viking.settle(1)  # the fake has no wait_processed: quiet on errors
 
 
+def test_new_chat_works_while_the_memory_server_is_down(viking):
+    from types import SimpleNamespace
+
+    from jarvis.agent import Agent
+
+    agent = Agent.__new__(Agent)
+    agent.memory, agent.history, agent.ctx = viking, [{"role": "user", "content": "hi"}], SimpleNamespace(web_seen=True)
+    viking.client.up = False
+    viking.record("user", "hi")
+    agent.reset()
+    assert agent.history == [] and agent.ctx.web_seen is False
+    viking.client.up = True
+    viking.commit()  # what was said is still handed over once the server is back
+    assert viking.client.sessions[viking.session_id] == [("user", "hi")] and viking.client.commits
+
+
 # ---------------- brain wire formats ----------------
 def test_ollama_round_trip():
     msgs = [{"role": "user", "content": "hi"},

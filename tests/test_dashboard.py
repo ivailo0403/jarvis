@@ -425,6 +425,7 @@ class FakeStore:
 def test_real_memory_takes_over_and_gets_what_was_said_meanwhile(dash):
     old = dash.core.agent.memory
     old.remember("something from an earlier day")  # before this start: must not be carried over
+    time.sleep(0.05)  # Windows' clock moves in steps of about 15 ms
     dash.core.started = time.time()
     dash.brain.replies.append(BrainReply("Good evening."))
     dash.core.chat("hello there")

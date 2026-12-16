@@ -139,7 +139,10 @@ class Agent:
         return answer
 
     def reset(self) -> None:
-        self.memory.commit()
+        try:
+            self.memory.commit()
+        except Exception:  # memory server down: the store keeps the lines, and a fresh start must still work
+            pass
         self.history.clear()
         self.ctx.web_seen = False
 
