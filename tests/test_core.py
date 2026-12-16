@@ -1035,3 +1035,13 @@ def test_cad_tools_appear_only_when_installed(env):
     cfg = {**DEFAULTS, "cad": {"blender": "/nope/blender", "freecad": "/nope/freecadcmd"}}
     reg = build_registry(cfg)
     assert "blender_run" not in reg.tools and "freecad_run" not in reg.tools
+
+
+def test_desktop_plugin_adds_a_see_then_click_hint(env):
+    from jarvis.tools.registry import Tool, params
+
+    agent, _ = make_agent(env, [])
+    assert "Snapshot" not in agent._system()
+    env["reg"].add(Tool("desktop__Snapshot", "see the window", params([]), lambda ctx: "[1] Button 'Save' (420, 310)"))
+    hint = agent._system()
+    assert "desktop__Snapshot" in hint and "desktop__Click" in hint

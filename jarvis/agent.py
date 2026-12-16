@@ -100,7 +100,17 @@ class Agent:
         return SYSTEM_PROMPT.format(
             assistant=self.cfg["assistant"]["name"], user=self.cfg["user"]["name"], os=platform.system(),
             workspace=self.ctx.workspace,
-        )
+        ) + self._desktop_hint()
+
+    def _desktop_hint(self) -> str:
+        """With the Windows-MCP plug-in, desktop apps get the same see-then-click way of working as web pages."""
+        snap = next((n for n in self.registry.tools if n.endswith("__Snapshot")), None)
+        if not snap:
+            return ""
+        s = snap[: -len("__Snapshot")]
+        return (f"\n- In desktop apps (not web pages), call {s}__Snapshot to see the window's buttons, fields and menus with their "
+                f"positions, then use {s}__Click / {s}__Type / {s}__Scroll on them. Use mouse_click at guessed positions only "
+                "if Snapshot doesn't list what you need.")
 
     def _context(self, query: str) -> str:
         limit = int(self.cfg.get("memory", {}).get("recall_limit", 5))

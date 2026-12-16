@@ -58,7 +58,9 @@ of reinventing them.
 ## v3: always-on assistant
 - Runs in the system tray, starts with Windows
 - Spoken confirmations ("Shall I delete it?" "Yes") with an on-screen fallback
-- Clicks what you describe on screen ("click the blue Save button")
+- Clicks what you describe on screen ("click the blue Save button"): with the
+  Windows-MCP plug-in (MIT) JARVIS sees any app's buttons and fields and
+  clicks them, the way it does on web pages (config ready, `desktop` server)
 - Learns rules from you ("ask before anything that takes over a minute") and
   keeps them in memory
 

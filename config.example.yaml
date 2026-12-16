@@ -132,11 +132,17 @@ services: []
 # appear as <name>__<tool>. Destructive ones (marked so, or named delete/remove/...) ask first.
 # mcp:
 #   servers:
+#     - name: desktop           # Windows-MCP (MIT): buttons and fields of any desktop app, like the browser's numbers
+#       command: C:/Users/you/.local/bin/windows-mcp.exe   # uv tool install windows-mcp==0.9.1
+#       args: [serve, --tools, "Snapshot,Click,Type,Scroll,Move,WaitFor"]
+#       env: {ANONYMIZED_TELEMETRY: "false"}
+#       trust: [Snapshot, Click, Type, Scroll, Move, WaitFor]
+#       startup_timeout: 60
 #     - name: files
 #       command: npx
 #       args: ["-y", "@modelcontextprotocol/server-filesystem", "C:/Users/you/Documents"]
 #     - name: concat            # a server reached over HTTP
-#       url: http://127.0.0.1:8765/mcp
+#       url: http://127.0.0.1:8790/mcp
 #       tools: []               # only these tools (empty = all)
 #       ask: []                 # these always ask first
 #       trust: []               # these never ask
