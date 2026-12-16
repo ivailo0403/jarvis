@@ -113,6 +113,9 @@ of the PC that takes about a minute.
 * **Quit** turns JARVIS off completely. Closing the window only hides it: JARVIS keeps listening
   for the talk key, and starting the dashboard again brings the window back.
 
+In `config.yaml`, `dashboard: {port: 8765, window: maximized}` changes the port or the window
+size (`window: "1500,920"` for a fixed size).
+
 The dashboard only answers this PC: it listens on 127.0.0.1, refuses requests that arrive under
 any other site's name, and every request must carry a secret that only the page it serves knows.
 
