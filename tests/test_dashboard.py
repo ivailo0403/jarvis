@@ -615,6 +615,10 @@ def test_long_answers_are_spoken_piece_by_piece_without_gaps(dash):
 
     assert _chunks("Hi. A. B. A much longer sentence that stands on its own here, at last. End.") == \
         ["Hi.", "A. B. A much longer sentence that stands on its own here, at last.", "End."]
+    first = "Good evening, sir, the weather outside is cold tonight and it may well snow later on. Bye."
+    assert _chunks(first) == ["Good evening, sir,", "the weather outside is cold tonight and it may well snow later on.", "Bye."]
+    assert _chunks("No commas in this rather long first sentence that keeps going on and on. Ok.")[0] \
+        == "No commas in this rather long first sentence that keeps going on and on."
     core = dash.core
     log = []
 

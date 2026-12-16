@@ -24,13 +24,23 @@ def _chunks(text: str, least: int = 60) -> list[str]:
     sentences = [s for s in re.split(r"(?<=[.!?])\s+", text.strip()) if s]
     if not sentences:
         return []
-    out = [sentences[0]]
+    out = _split_long(sentences[0])
     for s in sentences[1:]:
         if len(out) > 1 and len(out[-1]) < least:
             out[-1] += " " + s
         else:
             out.append(s)
     return out
+
+
+def _split_long(sentence: str, longer_than: int = 70, least: int = 15) -> list[str]:
+    """A long first sentence is cut at its first comma, so the voice can start sooner."""
+    if len(sentence) <= longer_than:
+        return [sentence]
+    cut = sentence.find(", ", least)
+    if cut < 0 or len(sentence) - cut < least:
+        return [sentence]
+    return [sentence[:cut + 1], sentence[cut + 2:]]
 
 
 class Hub:

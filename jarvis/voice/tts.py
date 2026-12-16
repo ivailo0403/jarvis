@@ -127,8 +127,11 @@ class KokoroTTS(Speaker):
             return np.zeros(0, dtype=np.float32), 24000
         audio, rate = self.engine.create(text, voice=self.voice, speed=self.speed, lang=self.lang)
         # Kokoro is quiet (peaks near 0.5): bring it to the loudness of the samples he picked from.
-        audio = np.clip(np.asarray(audio, dtype=np.float32) * self.gain, -1.0, 1.0)
-        return audio, int(rate)
+        audio = np.asarray(audio, dtype=np.float32) * self.gain
+        peak = float(np.abs(audio).max()) if audio.size else 0.0
+        if peak > 1.0:  # turn this piece down a little rather than clip it (clipping crackles)
+            audio = audio / peak
+        return audio.astype(np.float32), int(rate)
 
 
 def build_speaker(tts: dict, voices_dir: Path, device: str | int | None = None) -> tuple[Speaker, str]:

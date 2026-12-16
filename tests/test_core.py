@@ -741,7 +741,9 @@ def test_kokoro_voice_is_louder_and_float(tmp_path):
     k = KokoroTTS(engine=Engine())
     audio, rate = k.synth("**Good** evening, sir.")
     assert rate == 24000 and audio.dtype == np.float32
-    assert list(np.round(audio, 2)) == [0.4, -0.9, 1.0]  # gain 2, clipped at full scale
+    assert list(np.round(audio, 2)) == [0.29, -0.64, 1.0]  # gain 2, then turned down to full scale
+    k.engine.create = lambda *a, **kw: (np.array([0.1, -0.3], dtype=np.float32), 24000)
+    assert list(np.round(k.synth("Hi.")[0], 2)) == [0.2, -0.6]  # under full scale: only the gain
     assert calls[0][0] == "Ready." and calls[1] == ("Good evening, sir.", "bm_daniel", "en-gb")
     assert k.synth("  ")[0].size == 0
 
