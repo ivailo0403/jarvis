@@ -47,6 +47,7 @@ Everything runs on your own machine. No subscription, no data leaves the PC
 | System | Time, CPU/RAM/disk/battery |
 | Pictures | `make_picture`: pictures from a description on your graphics card (stable-diffusion.cpp, Z-Image Turbo), once set up under `pictures:` |
 | 3D and CAD | `blender_run` (models, renders, STL/GLB export) and `freecad_run` (precise parts in mm, STL/STEP), once Blender or FreeCAD is installed |
+| Plug-ins | Tools from any MCP server you list under `mcp:` (the same plug-ins Claude uses), as `<server>__<tool>` |
 | Its own record | A daily diary (`read_diary`), and skills: methods that worked, reused next time (`skills`) |
 
 ## Safety model

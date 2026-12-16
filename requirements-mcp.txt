@@ -1,0 +1,2 @@
+# Plug-in connector (MCP servers listed under mcp: in config.yaml)
+mcp>=2.3,<3

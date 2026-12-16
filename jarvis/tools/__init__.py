@@ -19,6 +19,10 @@ def build_registry(cfg: dict) -> Registry:
         from . import cad
 
         cad.register(reg, cfg)
+    if (cfg.get("mcp") or {}).get("servers"):  # plug-ins from MCP servers
+        from . import mcp_client
+
+        reg.mcp = mcp_client.register(reg, cfg)
     if "browser_open" in reg.tools:
         reg.tools.pop("open_url", None)  # one way to open a site, so the model can't pick the blind one
     return reg

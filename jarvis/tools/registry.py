@@ -79,6 +79,7 @@ def params(required: list[str] | None = None, **props: dict) -> dict:
 class Registry:
     def __init__(self) -> None:
         self.tools: dict[str, Tool] = {}
+        self.mcp = None  # the MCP connection hub, when plug-ins are configured
 
     def add(self, tool: Tool) -> None:
         self.tools[tool.name] = tool

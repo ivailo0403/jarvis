@@ -49,7 +49,8 @@ of reinventing them.
    STL/STEP with their sizes. AI image-to-3D
    models (TRELLIS, Hunyuan3D-2, Wonder3D) need an NVIDIA card, so on an AMD
    card they would go through a cloud service
-4. **Plug-in connector (MCP client)**: use ready-made MCP tool servers
+4. **Plug-in connector (MCP client)** (built): servers listed under `mcp:` in
+   config.yaml add their tools as `<server>__<tool>`; destructive ones ask first
 
 ## v3: always-on assistant
 - Runs in the system tray, starts with Windows
