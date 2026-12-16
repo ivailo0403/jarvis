@@ -114,3 +114,16 @@ history_chars: 24000      # rough size limit for the remembered conversation (~4
 #     health: http://127.0.0.1:1933/health
 #     command: ["openviking-server", "--config", "{home}/.openviking/ov.conf"]
 services: []
+
+# Making pictures on your graphics card with stable-diffusion.cpp (sd-cli, Vulkan build for AMD).
+# Leave it out and JARVIS has no picture tool. The local brain pauses while a picture is made,
+# because an 8 GB card can't hold both models.
+# pictures:
+#   command: ["{root}/tools/sd/sd-cli.exe",
+#             "--diffusion-model", "{root}/models/sd/z_image_turbo-Q4_0.gguf",
+#             "--llm", "{root}/models/sd/Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+#             "--vae", "{root}/models/sd/ae.safetensors",
+#             "--cfg-scale", "1.0", "--steps", "8", "--diffusion-fa", "--offload-to-cpu"]
+#   pause_brain: true
+#   pause: [brain]      # which helper servers to stop while drawing
+#   timeout: 900        # seconds

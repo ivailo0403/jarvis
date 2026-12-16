@@ -882,3 +882,75 @@ def test_old_pictures_are_dropped_when_history_is_trimmed(env):
                           {"role": "assistant", "content": "ok"}]
     agent._trim()
     assert sum(1 for m in agent.history if m.get("image")) == 1 and agent.history[-2].get("image")
+
+
+# ---------------- pictures ----------------
+FAKE_SD = r'''
+import sys
+from PIL import Image
+a = sys.argv[1:]
+if "--fail" in a:
+    print("ggml_vulkan: out of memory", file=sys.stderr); sys.exit(3)
+out = a[a.index("-o") + 1]
+w, h = int(a[a.index("-W") + 1]), int(a[a.index("-H") + 1])
+open(out + ".args", "w").write("\n".join(a))
+Image.new("RGB", (w, h), (200, 120, 40)).save(out)
+'''
+
+
+def _drawing_env(env, tmp_path, extra=()):
+    import sys
+
+    from jarvis.tools import build_registry
+
+    script = tmp_path / "fake_sd.py"
+    script.write_text(FAKE_SD)
+    cfg = {**DEFAULTS, "pictures": {"command": [sys.executable, str(script), "--steps", "8", *extra], "pause_brain": False}}
+    env["ctx"].cfg = cfg
+    return build_registry(cfg)
+
+
+def test_make_picture_runs_the_drawer_and_shows_the_result(env, tmp_path):
+    assert "make_picture" not in build_registry(DEFAULTS).tools  # not set up: no tool
+    reg = _drawing_env(env, tmp_path)
+    out = env["guard"].run(reg.get("make_picture"), {"prompt": "A lighthouse at dawn, oil painting", "width": 1000, "height": 700})
+    assert out.startswith("Made a 1024x704 picture") and env["asked"] == []
+    png = next((env["ws"] / "pictures").glob("*-a-lighthouse-at-dawn-oil-painting.png"))
+    args = (png.parent / (png.name + ".args")).read_text().splitlines()
+    assert args[:2] == ["--steps", "8"] and "A lighthouse at dawn, oil painting" in args and "-s" in args
+    pic, env["ctx"].image = env["ctx"].image, None
+    assert pic["width"] == 1024 and pic["height"] == 704
+
+
+def test_make_picture_reports_a_failure_and_refuses_abuse(env, tmp_path):
+    reg = _drawing_env(env, tmp_path, extra=("--fail",))
+    out = env["guard"].run(reg.get("make_picture"), {"prompt": "a cat"})
+    assert out.startswith("ERROR: the picture maker failed (exit 3)") and "out of memory" in out
+    assert env["guard"].run(reg.get("make_picture"), {"prompt": "nude teen"}).startswith("BLOCKED")
+
+
+def test_the_brain_pauses_while_a_picture_is_made(env, tmp_path, monkeypatch):
+    import jarvis.dashboard.power as power
+
+    calls = []
+
+    class FakePower:
+        def __init__(self, cfg, places, log_dir):
+            pass
+
+        def service_status(self, max_age=2.0):
+            return [{"name": "brain", "up": True}, {"name": "embed", "up": True}]
+
+        def sleep(self, only=None):
+            calls.append(("sleep", only))
+            return {n: True for n in only}
+
+        def wake(self, say=None, only=None):
+            calls.append(("wake", only))
+            return {n: True for n in only}
+
+    monkeypatch.setattr(power, "Power", FakePower)
+    reg = _drawing_env(env, tmp_path)
+    env["ctx"].cfg["pictures"]["pause_brain"] = True
+    assert env["guard"].run(reg.get("make_picture"), {"prompt": "a red bicycle"}).startswith("Made a")
+    assert calls == [("sleep", {"brain"}), ("wake", {"brain"})]  # only the brain, and it comes back

@@ -40,9 +40,10 @@ of reinventing them.
 1. **Video**: Concat (an editor an assistant can drive), FFmpeg (cut, join,
    convert, shrink, add music), subtitles with faster-whisper, yt-dlp for
    downloads you're entitled to
-2. **Pictures**: stable-diffusion.cpp with the Vulkan backend, which runs on
-   AMD cards like the RX 5700 XT. The brain pauses while a picture is made
-   (8 GB of video memory is not enough for both)
+2. **Pictures** (tool built: `make_picture`): stable-diffusion.cpp with the
+   Vulkan backend, which runs on AMD cards like the RX 5700 XT, with Z-Image
+   Turbo (Apache 2.0). The brain pauses while a picture is made (8 GB of video
+   memory is not enough for both)
 3. **3D and CAD**: Blender and FreeCAD driven by Python scripts. AI image-to-3D
    models (TRELLIS, Hunyuan3D-2, Wonder3D) need an NVIDIA card, so on an AMD
    card they would go through a cloud service

@@ -106,12 +106,14 @@ class Power:
                 continue
         return owned
 
-    def sleep(self) -> dict[str, bool]:
-        """Stop the helper servers. Returns {name: stopped}."""
+    def sleep(self, only: set[str] | None = None) -> dict[str, bool]:
+        """Stop the helper servers (or just the ones named in `only`). Returns {name: stopped}."""
         import psutil
 
         out: dict[str, bool] = {}
         for svc in self.services:
+            if only is not None and svc["name"] not in only:
+                continue
             procs = []
             for pid in self._owned_pids(svc):
                 try:
@@ -134,9 +136,10 @@ class Power:
         self._cache = (0.0, [])
         return out
 
-    def wake(self, say: Callable[[str], None] = lambda m: None) -> dict[str, bool]:
-        """Start whatever isn't running, in the configured order. Returns {name: ready}."""
-        waiting = [s for s in self.services if not ready(s["health"], timeout=0.6)]
+    def wake(self, say: Callable[[str], None] = lambda m: None, only: set[str] | None = None) -> dict[str, bool]:
+        """Start whatever isn't running (or just the ones named in `only`), in the configured order.
+        Returns {name: ready}."""
+        waiting = [s for s in self.services if (only is None or s["name"] in only) and not ready(s["health"], timeout=0.6)]
         self.starting = {s["name"] for s in waiting}
         self._cache = (0.0, [])
         out = {s["name"]: True for s in self.services}

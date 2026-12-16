@@ -11,6 +11,10 @@ def build_registry(cfg: dict) -> Registry:
                       ("browser", browser), ("browser", wordle)):
         if name in enabled:
             mod.register(reg)
+    if (cfg.get("pictures") or {}).get("command"):  # only once picture making is set up on this PC
+        from . import draw
+
+        draw.register(reg)
     if "browser_open" in reg.tools:
         reg.tools.pop("open_url", None)  # one way to open a site, so the model can't pick the blind one
     return reg
