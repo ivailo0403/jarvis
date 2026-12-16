@@ -17,7 +17,8 @@ MAX_OUT = 6000
 # Deleting or uninstalling something.
 DELETES = re.compile(
     r"\b(remove-\w+|ri|rm|rmdir|rd|del|erase|clear-(content|item|recyclebin)|uninstall\S*"
-    r"|reg(\.exe)?\s+delete|sc(\.exe)?\s+delete|diskpart)\b|\.delete\(", re.I)
+    r"|reg(\.exe)?\s+delete|sc(\.exe)?\s+delete|diskpart)\b|(\.|::)delete\("
+    r"|\brobocopy\b.*\s/(mir|purge)\b", re.I)
 # Running code that came from the internet, or that can't be read: download-and-run, text run as
 # code, encoded commands, and programs or scripts started from the Downloads folder.
 FETCHED = re.compile(
