@@ -247,7 +247,7 @@ services:
               "-ub", "2048", "--alias", "embed", "--api-key-file", "{data}/llm.key"]
   - name: memory
     health: http://127.0.0.1:1933/health
-    startup_timeout: 120
+    startup_timeout: 300
     command: ["$ov", "--config", "$ovc"]
 "@
     } else {
@@ -261,7 +261,7 @@ brain:
 services:
   - name: memory
     health: http://127.0.0.1:1933/health
-    startup_timeout: 120
+    startup_timeout: 300
     command: ["$ov"]
 "@
     }
