@@ -290,6 +290,9 @@ class Browser:
                 if not CMP_FRAME.search(frame.url or ""):
                     continue
                 try:
+                    box = frame.frame_element().bounding_box()  # tiny or hidden frames are ad trackers, not banners
+                    if not box or box["width"] < 150 or box["height"] < 60:
+                        continue
                     cand = frame.get_by_role("button", name=REJECT).first
                     if cand.count() and cand.is_visible():
                         button = cand
