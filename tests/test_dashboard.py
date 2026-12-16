@@ -352,8 +352,18 @@ def test_a_failed_start_is_reported(tmp_path):
 
 
 def test_quit_turns_everything_off(dash):
+    slept = []
+    dash.power.sleep = lambda: slept.append(True)
     assert dash.client.post("/api/quit", json={}).status_code == 202
     wait_for(lambda: dash.quitting)
-    assert dash.core._closed
+    assert dash.core._closed and slept == [True]
     with pytest.raises(httpx.HTTPError):
         httpx.get(dash.url + "health", timeout=1)
+
+
+def test_quit_can_leave_the_helper_servers_running(dash):
+    slept = []
+    dash.power.sleep = lambda: slept.append(True)
+    assert dash.client.post("/api/quit", json={"servers": "keep"}).status_code == 202
+    wait_for(lambda: dash.quitting)
+    assert dash.core._closed and slept == []
