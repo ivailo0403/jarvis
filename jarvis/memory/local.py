@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import threading
 import time
 from pathlib import Path
 
@@ -19,7 +20,10 @@ class LocalMemory:
     def __init__(self, path: str | Path):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(str(self.path))
+        # The dashboard talks to memory from several threads (page, mic, hotkey), so share one
+        # connection and guard it with a lock.
+        self._lock = threading.Lock()
+        self.db = sqlite3.connect(str(self.path), check_same_thread=False)
         self.db.executescript(
             """
             CREATE VIRTUAL TABLE IF NOT EXISTS notes USING fts5(kind, role, text, ts UNINDEXED);
@@ -27,8 +31,9 @@ class LocalMemory:
         )
 
     def _add(self, kind: str, role: str, text: str) -> None:
-        self.db.execute("INSERT INTO notes(kind, role, text, ts) VALUES (?,?,?,?)", (kind, role, text, time.time()))
-        self.db.commit()
+        with self._lock:
+            self.db.execute("INSERT INTO notes(kind, role, text, ts) VALUES (?,?,?,?)", (kind, role, text, time.time()))
+            self.db.commit()
 
     def record(self, role: str, text: str) -> None:
         if text.strip():
@@ -42,18 +47,21 @@ class LocalMemory:
         if not words:
             return []
         match = " OR ".join(f'"{w}"' for w in words[:12])
-        rows = self.db.execute(
-            # facts first, then best keyword match
-            "SELECT kind, text FROM notes WHERE notes MATCH ? ORDER BY (kind='fact') DESC, rank LIMIT ?",
-            (match, limit),
-        ).fetchall()
+        with self._lock:
+            rows = self.db.execute(
+                # facts first, then best keyword match
+                "SELECT kind, text FROM notes WHERE notes MATCH ? ORDER BY (kind='fact') DESC, rank LIMIT ?",
+                (match, limit),
+            ).fetchall()
         return [("Fact: " if k == "fact" else "Earlier: ") + t[:400] for k, t in rows]
 
     def facts(self) -> list[str]:
-        return [r[0] for r in self.db.execute("SELECT text FROM notes WHERE kind='fact' ORDER BY ts")]
+        with self._lock:
+            return [r[0] for r in self.db.execute("SELECT text FROM notes WHERE kind='fact' ORDER BY ts").fetchall()]
 
     def commit(self) -> None:
         pass
 
     def close(self) -> None:
-        self.db.close()
+        with self._lock:
+            self.db.close()

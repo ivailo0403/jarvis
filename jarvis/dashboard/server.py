@@ -1,0 +1,313 @@
+"""The dashboard's local web server (standard library only).
+
+Safety: it binds to 127.0.0.1, accepts only requests addressed to this PC by name
+(so a website can't reach it by pointing its own domain at 127.0.0.1), and every
+/api call must carry the secret token that the page receives when it loads.
+"""
+
+from __future__ import annotations
+
+import json
+import queue
+import secrets
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, urlparse
+
+from .core import Core, Hub
+from .power import Power
+
+STATIC = Path(__file__).parent / "static"
+MAX_BODY = 1_000_000
+STATIC_TYPES = {".woff2": "font/woff2", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+                ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".txt": "text/plain; charset=utf-8"}
+PAGE_HEADERS = {
+    "Cache-Control": "no-store",
+    "X-Frame-Options": "DENY",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; "
+                               "script-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; "
+                               "font-src 'self'",
+}
+
+
+class Dashboard:
+    """The page can open before JARVIS is ready: start with core=None, then attach() the core.
+    Until then the page shows the helper servers coming up and refuses requests politely."""
+
+    def __init__(self, core: Core | None, power: Power, voice=None, host: str = "127.0.0.1", port: int = 8765,
+                 token: str | None = None) -> None:
+        self.core = core
+        self.hub = core.hub if core else Hub()
+        self.power = power
+        self.voice = voice
+        self.started = time.time()
+        self.boot_note = ""
+        self.boot_error = ""
+        self.token = token or secrets.token_urlsafe(24)
+        self.httpd = ThreadingHTTPServer((host, port), self._handler())
+        self.httpd.daemon_threads = True
+        self.port = self.httpd.server_address[1]
+        self.hosts = {f"127.0.0.1:{self.port}", f"localhost:{self.port}"}
+        self.url = f"http://127.0.0.1:{self.port}/"
+        self.quitting = False  # set once Quit was pressed and everything is shut down
+
+    def serve_forever(self) -> None:
+        self.httpd.serve_forever()
+
+    def start_in_thread(self) -> threading.Thread:
+        t = threading.Thread(target=self.serve_forever, daemon=True)
+        t.start()
+        return t
+
+    def stop(self) -> None:
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+    # ---- starting up -----------------------------------------------------------------
+    def attach(self, core: Core, voice=None) -> None:
+        """JARVIS is ready: connect him to the page that is already open."""
+        self.core, self.voice = core, voice
+        self.boot_note = ""
+        self.hub.publish({"type": "ready"})
+
+    def note(self, text: str) -> None:
+        self.boot_note = text
+        self.hub.publish({"type": "boot", "note": text, "error": ""})
+
+    def fail(self, error: str) -> None:
+        self.boot_error = error
+        self.hub.publish({"type": "boot", "note": "", "error": error})
+
+    # ---- API -----------------------------------------------------------------------
+    def status(self) -> dict[str, Any]:
+        core = self.core
+        out = {
+            "services": self.power.service_status(), "vitals": self.power.vitals(), "changing": self.power.changing,
+            "booting": core is None, "boot_note": self.boot_note, "boot_error": self.boot_error,
+            "state": "idle", "speak": False, "voice_ready": False, "voice_note": "", "last_seconds": None,
+            "pending": [], "started": self.started,
+        }
+        if core is not None:
+            out.update({
+                "state": core.state, "speak": core.speak_enabled, "voice_ready": core.voice_ready,
+                "voice_note": core.voice_note, "last_seconds": core.last_seconds, "pending": core.pending(),
+                "started": core.started,
+            })
+        return out
+
+    def get(self, path: str, query: dict[str, list[str]]) -> tuple[int, Any]:
+        if path == "/api/status":
+            return 200, self.status()
+        if self.core is None:  # still starting: the page gets an empty but well-formed view
+            cfg = self.power.cfg
+            if path == "/api/state":
+                return 200, {"user": cfg.get("user", {}).get("name", ""),
+                             "assistant": cfg.get("assistant", {}).get("name", "JARVIS"), "brain": {}, "memory": "",
+                             "transcript": [], "ptt_key": "", "browser": False, **self.status()}
+            if path == "/api/log":
+                return 200, {"actions": []}
+            if path == "/api/memory":
+                return 200, {"memories": []}
+            return 404, {"error": "not found"}
+        if path == "/api/state":
+            return 200, {**self.core.snapshot(), **self.status()}
+        if path == "/api/log":
+            return 200, {"actions": self.core.actions(int((query.get("n") or ["60"])[0]))}
+        if path == "/api/memory":
+            return 200, {"memories": self.core.memories((query.get("q") or [""])[0])}
+        return 404, {"error": "not found"}
+
+    def post(self, path: str, body: dict[str, Any]) -> tuple[int, Any]:
+        core = self.core
+        if path == "/api/quit":
+            threading.Thread(target=self.quit, daemon=True).start()
+            return 202, {"ok": True}
+        if core is None:
+            return 503, {"error": "JARVIS is still starting"}
+        if path == "/api/chat":
+            text = str(body.get("text", "")).strip()
+            if not text:
+                return 400, {"error": "empty"}
+            if "error" in core.chat_async(text, "text"):
+                return 409, {"error": "busy"}
+            return 202, {"ok": True}
+        if path == "/api/stop":
+            return 200, {"stopping": core.stop()}
+        if path == "/api/confirm":
+            ok = core.answer_confirm(str(body.get("id", "")), bool(body.get("allow")))
+            return (200 if ok else 404), {"ok": ok}
+        if path == "/api/speak":
+            core.speak_enabled = bool(body.get("on"))
+            return 200, {"speak": core.speak_enabled}
+        if path == "/api/remember":
+            fact = str(body.get("fact", "")).strip()
+            if not fact:
+                return 400, {"error": "empty"}
+            core.agent.memory.remember(fact)
+            return 200, {"ok": True}
+        if path == "/api/new":
+            if "error" in core.new_conversation():
+                return 409, {"error": "busy"}
+            return 200, {"ok": True}
+        if path == "/api/listen/start":
+            if not self.voice or not self.voice.listen_start():
+                return 409, {"error": core.voice_note or "voice is still loading"}
+            return 200, {"ok": True}
+        if path == "/api/listen/stop":
+            if self.voice:
+                self.voice.listen_stop()
+            return 200, {"ok": True}
+        if path in ("/api/sleep", "/api/wake"):
+            if self.power.changing:
+                return 409, {"error": "busy"}
+            threading.Thread(target=self._power, args=(path == "/api/wake",), daemon=True).start()
+            return 202, {"ok": True}
+        return 404, {"error": "not found"}
+
+    def quit(self) -> None:
+        """Turn JARVIS off: finish cleanly, stop the helper servers it runs, then end the program."""
+        self.hub.publish({"type": "quit"})
+        time.sleep(0.3)  # let the page hear it before the connection goes
+        if self.core is not None:
+            self.core.close()
+        try:
+            self.power.sleep()
+        except Exception:
+            pass
+        self.quitting = True
+        self.stop()
+
+    def _power(self, wake: bool) -> None:
+        self.power.changing = True
+        self.hub.publish({"type": "power", "changing": True, "wake": wake})
+        try:
+            if wake:
+                self.power.wake()
+            else:
+                self.power.sleep()
+        finally:
+            self.power.changing = False
+            self.hub.publish({"type": "power", "changing": False, "wake": wake})
+
+    # ---- HTTP ----------------------------------------------------------------------
+    def _handler(self):
+        dash = self
+
+        class Handler(BaseHTTPRequestHandler):
+            server_version = "JARVIS"
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *args) -> None:  # keep the console quiet
+                pass
+
+            def _local(self) -> bool:
+                if self.headers.get("Host", "") not in dash.hosts:
+                    return False
+                origin = self.headers.get("Origin")
+                return not origin or origin in {f"http://{h}" for h in dash.hosts}
+
+            def _authed(self, query: dict) -> bool:
+                given = self.headers.get("X-JARVIS-Token") or (query.get("token") or [""])[0]
+                return secrets.compare_digest(given.encode(), dash.token.encode())
+
+            def _send(self, code: int, body: bytes, ctype: str, extra: dict | None = None) -> None:
+                self.send_response(code)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(body)))
+                for k, v in {**PAGE_HEADERS, **(extra or {})}.items():
+                    self.send_header(k, v)
+                self.end_headers()
+                self.wfile.write(body)
+
+            def _json(self, code: int, obj: Any) -> None:
+                self._send(code, json.dumps(obj, ensure_ascii=False, default=str).encode(), "application/json")
+
+            def do_GET(self) -> None:
+                url = urlparse(self.path)
+                query = parse_qs(url.query)
+                if not self._local():
+                    return self._json(403, {"error": "forbidden"})
+                if url.path == "/health":
+                    return self._json(200, {"status": "ok", "app": "jarvis-dashboard"})
+                if url.path in ("/", "/index.html"):
+                    page = (STATIC / "index.html").read_text(encoding="utf-8").replace("__TOKEN__", dash.token)
+                    return self._send(200, page.encode(), "text/html; charset=utf-8")
+                if url.path.startswith("/static/"):
+                    return self._static(url.path[len("/static/"):])
+                if not url.path.startswith("/api/"):
+                    return self._json(404, {"error": "not found"})
+                if not self._authed(query):
+                    return self._json(401, {"error": "unauthorized"})
+                if url.path == "/api/events":
+                    return self._events()
+                try:
+                    code, obj = dash.get(url.path, query)
+                except Exception as e:
+                    code, obj = 500, {"error": f"{type(e).__name__}: {e}"}
+                self._json(code, obj)
+
+            def _static(self, rel: str) -> None:
+                """Fonts and other page assets. Only files that really live inside the static folder."""
+                target = (STATIC / rel).resolve()
+                ctype = STATIC_TYPES.get(target.suffix.lower())
+                try:
+                    target.relative_to(STATIC.resolve())
+                except ValueError:
+                    return self._json(404, {"error": "not found"})
+                if not ctype or not target.is_file():
+                    return self._json(404, {"error": "not found"})
+                self._send(200, target.read_bytes(), ctype, {"Cache-Control": "max-age=86400"})
+
+            def do_POST(self) -> None:
+                url = urlparse(self.path)
+                if not self._local():
+                    return self._json(403, {"error": "forbidden"})
+                if not self._authed(parse_qs(url.query)):
+                    return self._json(401, {"error": "unauthorized"})
+                length = int(self.headers.get("Content-Length") or 0)
+                if length > MAX_BODY:
+                    return self._json(413, {"error": "too large"})
+                try:
+                    body = json.loads(self.rfile.read(length) or b"{}")
+                    if not isinstance(body, dict):
+                        raise ValueError
+                except ValueError:
+                    return self._json(400, {"error": "bad json"})
+                try:
+                    code, obj = dash.post(url.path, body)
+                except Exception as e:
+                    code, obj = 500, {"error": f"{type(e).__name__}: {e}"}
+                self._json(code, obj)
+
+            def _events(self) -> None:
+                """Server-sent events: one long response that carries live updates to the page."""
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Connection", "close")
+                self.send_header("X-Accel-Buffering", "no")
+                self.end_headers()
+                self.close_connection = True
+                q = dash.hub.subscribe()
+                try:
+                    self.wfile.write(b": connected\n\n")
+                    self.wfile.flush()
+                    while True:
+                        try:
+                            event = q.get(timeout=15)
+                            data = json.dumps(event, ensure_ascii=False, default=str)
+                            self.wfile.write(f"data: {data}\n\n".encode())
+                        except queue.Empty:
+                            self.wfile.write(b": ping\n\n")
+                        self.wfile.flush()
+                except (BrokenPipeError, ConnectionError, OSError):
+                    pass
+                finally:
+                    dash.hub.unsubscribe(q)
+
+        return Handler

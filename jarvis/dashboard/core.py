@@ -1,0 +1,330 @@
+"""What the dashboard does, independent of HTTP, so it can be tested without a browser."""
+
+from __future__ import annotations
+
+import json
+import queue
+import threading
+import time
+import uuid
+from collections import deque
+from typing import Any, Callable
+
+
+class Stopped(Exception):
+    """Raised inside a request when the user presses Stop."""
+
+
+class Hub:
+    """Fan-out of live events to every open dashboard page."""
+
+    def __init__(self) -> None:
+        self._subs: set[queue.Queue] = set()
+        self._lock = threading.Lock()
+
+    def subscribe(self) -> queue.Queue:
+        q: queue.Queue = queue.Queue(maxsize=500)
+        with self._lock:
+            self._subs.add(q)
+        return q
+
+    def unsubscribe(self, q: queue.Queue) -> None:
+        with self._lock:
+            self._subs.discard(q)
+
+    def publish(self, event: dict[str, Any]) -> None:
+        event.setdefault("ts", time.time())
+        with self._lock:
+            subs = list(self._subs)
+        for q in subs:
+            try:
+                q.put_nowait(event)
+            except queue.Full:  # a page that stopped reading; it will resync on reload
+                pass
+
+
+class Core:
+    """One JARVIS conversation shared by the page, the mic button and the push-to-talk key."""
+
+    def __init__(self, agent, cfg: dict, confirm_timeout: float = 120.0, hub: Hub | None = None) -> None:
+        self.agent = agent
+        self.cfg = cfg
+        self.hub = hub or Hub()
+        self.transcript: deque[dict[str, Any]] = deque(maxlen=400)
+        self.state = "idle"  # idle | listening | thinking | speaking
+        self.started = time.time()
+        self.last_seconds: float | None = None
+        self.confirm_timeout = confirm_timeout
+        self._chat_lock = threading.Lock()  # held from the moment a request is accepted until it is answered
+        self._say_lock = threading.Lock()
+        self._stop = threading.Event()
+        self._closed = False
+        self._pending: dict[str, dict[str, Any]] = {}
+        self.speaker = None  # set by voice.py once the voice is loaded
+        self.speak_enabled = bool(cfg.get("voice", {}).get("tts", {}).get("enabled", True))
+        self.voice_ready = False
+        self.voice_note = ""
+        # The dashboard answers "may I?" questions and shows tool activity itself.
+        agent.guard.confirm = self.confirm
+        agent.on_tool = self.on_tool
+        # Everything the agent does runs on this one thread. Browser automation insists on it:
+        # the thread that opens the browser must make every later call.
+        self._jobs: queue.Queue = queue.Queue()
+        self._worker = threading.Thread(target=self._work, name="jarvis-agent", daemon=True)
+        self._worker.start()
+
+    # ---- the agent's own thread -------------------------------------------------
+    def _work(self) -> None:
+        while True:
+            job = self._jobs.get()
+            if job is None:
+                return
+            fn, done = job
+            try:
+                done["result"] = fn()
+            except BaseException as e:  # whatever a job does, the worker must survive it
+                done["error"] = e
+            finally:
+                done["event"].set()
+
+    def on_worker(self, fn: Callable[[], Any], wait: bool = True, timeout: float | None = None) -> Any:
+        """Run fn on the agent's thread. With wait, returns what fn returns (or raises what it raised)."""
+        if threading.current_thread() is self._worker:
+            return fn()
+        done: dict[str, Any] = {"event": threading.Event()}
+        self._jobs.put((fn, done))
+        if not wait:
+            return None
+        if not done["event"].wait(timeout):
+            raise TimeoutError("JARVIS is still busy")
+        if "error" in done:
+            raise done["error"]
+        return done.get("result")
+
+    # ---- live events ---------------------------------------------------------
+    def set_state(self, state: str) -> None:
+        self.state = state
+        self.hub.publish({"type": "state", "state": state})
+
+    def add(self, role: str, text: str, **extra: Any) -> dict[str, Any]:
+        item = {"role": role, "text": text, "ts": time.time(), **extra}
+        self.transcript.append(item)
+        self.hub.publish({"type": "message", **item})
+        return item
+
+    def on_tool(self, name: str, summary: str) -> None:
+        if self._stop.is_set():  # Stop was pressed: don't start another action
+            raise Stopped()
+        self.add("tool", summary, tool=name)
+
+    # ---- "may I?" ---------------------------------------------------------------
+    def confirm(self, summary: str) -> bool:
+        """Called by the safety guard. Shows the question on the page and waits for a click.
+        No answer within the timeout counts as no."""
+        if self._stop.is_set():
+            return False
+        cid = uuid.uuid4().hex[:10]
+        entry = {"event": threading.Event(), "allow": False, "summary": summary}
+        self._pending[cid] = entry
+        self.hub.publish({"type": "confirm", "id": cid, "summary": summary})
+        if self.speak_enabled and self.speaker:
+            self.say("I need your go-ahead.", wait=False)
+        entry["event"].wait(self.confirm_timeout)
+        self._pending.pop(cid, None)
+        allow = bool(entry["allow"])
+        self.hub.publish({"type": "confirm_done", "id": cid, "allow": allow})
+        return allow
+
+    def answer_confirm(self, cid: str, allow: bool) -> bool:
+        entry = self._pending.get(cid)
+        if not entry:
+            return False
+        entry["allow"] = bool(allow)
+        entry["event"].set()
+        return True
+
+    def pending(self) -> list[dict[str, str]]:
+        return [{"id": k, "summary": v["summary"]} for k, v in list(self._pending.items())]
+
+    # ---- talking -----------------------------------------------------------------
+    def say(self, text: str, wait: bool = False) -> None:
+        if not (self.speak_enabled and self.speaker and text):
+            return
+
+        def run() -> None:
+            with self._say_lock:
+                self.set_state("speaking")
+                try:
+                    self.speaker.speak(text)
+                except Exception as e:  # a sound problem must never break the conversation
+                    self.voice_note = f"speech failed: {e}"
+                finally:
+                    self.set_state("thinking" if self._chat_lock.locked() else "idle")
+
+        if wait:
+            run()
+        else:
+            threading.Thread(target=run, daemon=True).start()
+
+    def chat(self, text: str, source: str = "text", wait: bool = True) -> dict[str, Any]:
+        """Hand a request to JARVIS. One at a time: a second request while he is working gets "busy"."""
+        text = (text or "").strip()
+        if not text:
+            return {"error": "empty"}
+        if not self._chat_lock.acquire(blocking=False):
+            return {"error": "busy"}
+        self._stop.clear()
+        result = self.on_worker(lambda: self._answer(text, source), wait=wait)
+        return result if wait else {"ok": True}
+
+    def chat_async(self, text: str, source: str = "text") -> dict[str, Any]:
+        return self.chat(text, source, wait=False)
+
+    def _answer(self, text: str, source: str) -> dict[str, Any]:
+        """Runs on the agent's thread, with the chat lock held; releases it when done."""
+        try:
+            self.add("user", text, source=source)
+            cmd, _, rest = text.partition(" ")
+            if cmd == "/remember" and rest.strip():
+                self.agent.memory.remember(rest.strip())
+                self.add("jarvis", "Saved to memory.")
+                return {"answer": "Saved to memory."}
+            if cmd == "/new":
+                self.agent.reset()
+                self.add("jarvis", "Conversation saved to memory. Fresh start.")
+                return {"answer": "Fresh start."}
+            use_cloud = cmd == "/cloud" and bool(rest.strip())
+            self.set_state("thinking")
+            started = time.time()
+            stopped = False
+            try:
+                answer = self.agent.ask(rest.strip() if use_cloud else text, use_cloud=use_cloud)
+            except Stopped:
+                stopped = True
+                answer = self._after_stop(text)
+            except Exception as e:
+                answer = f"Something went wrong: {type(e).__name__}: {e}"
+            self.last_seconds = round(time.time() - started, 1)
+            self.add("jarvis", answer, seconds=self.last_seconds)
+            if not stopped:
+                self.say(answer, wait=False)
+            return {"answer": answer, "seconds": self.last_seconds, "stopped": stopped}
+        finally:
+            self._stop.clear()
+            self._chat_lock.release()
+            if self.state == "thinking":
+                self.set_state("idle")
+
+    def stop(self) -> bool:
+        """Stop the current request before its next action. Returns False when nothing is running."""
+        if not self._chat_lock.locked():
+            return False
+        self._stop.set()
+        for cid in list(self._pending):  # a waiting "may I?" counts as refused
+            self.answer_confirm(cid, False)
+        self.hub.publish({"type": "stopping"})
+        return True
+
+    def _after_stop(self, text: str) -> str:
+        """The turn was cut off between a tool call and its result. Replace it in the model's
+        history with a short, well-formed record so the next request starts clean."""
+        history = self.agent.history
+        for i in range(len(history) - 1, -1, -1):
+            if history[i].get("role") == "user":
+                del history[i + 1:]
+                break
+        answer = "Stopped."
+        history.append({"role": "assistant", "content": "(I stopped there because the user pressed Stop.)"})
+        try:
+            self.agent.memory.record("assistant", answer)
+        except Exception:
+            pass
+        return answer
+
+    def new_conversation(self) -> dict[str, Any]:
+        """Save the conversation to memory and start a fresh one."""
+        if not self._chat_lock.acquire(blocking=False):
+            return {"error": "busy"}
+
+        def run() -> dict[str, Any]:
+            try:
+                self.agent.reset()
+                self.transcript.clear()
+                self.hub.publish({"type": "cleared"})
+                return {"ok": True}
+            finally:
+                self._chat_lock.release()
+
+        return self.on_worker(run)
+
+    def close(self, timeout: float = 15.0) -> None:
+        """Shut down cleanly: stop the current request, close JARVIS's browser window from the
+        thread that opened it, and let the memory save."""
+        if self._closed:
+            return
+        self._closed = True
+        self.stop()
+
+        def run() -> None:
+            try:
+                from ..tools.browser import BROWSER  # only present when the browser tools are installed
+            except Exception:
+                BROWSER = None
+            if BROWSER is not None:
+                try:
+                    BROWSER.close()
+                except Exception:
+                    pass
+            try:
+                self.agent.memory.close()
+            except Exception:
+                pass
+
+        try:
+            self.on_worker(run, timeout=timeout)
+        except Exception:
+            pass
+        self._jobs.put(None)
+
+    # ---- read-only views -------------------------------------------------------
+    def actions(self, n: int = 60) -> list[dict[str, Any]]:
+        path = self.agent.guard.log_path
+        if not path.exists():
+            return []
+        rows = []
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines()[-n:]:
+            try:
+                e = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            rows.append({
+                "ts": e.get("ts", ""), "tool": e.get("tool", ""), "decision": e.get("decision", ""),
+                "summary": str(e.get("summary", "")).splitlines()[0][:200] if e.get("summary") else "",
+                "error": bool(e.get("error")),
+            })
+        return rows[::-1]
+
+    def memories(self, query: str, limit: int = 12) -> list[str]:
+        try:
+            return self.agent.memory.recall(query or "the user's preferences, habits, plans and facts", limit=limit)
+        except Exception as e:
+            return [f"(memory search failed: {e})"]
+
+    def snapshot(self) -> dict[str, Any]:
+        brain = self.agent.brain
+        return {
+            "user": self.cfg.get("user", {}).get("name", ""),
+            "assistant": self.cfg.get("assistant", {}).get("name", "JARVIS"),
+            "brain": {"engine": getattr(brain, "name", ""), "model": getattr(brain, "model", "")},
+            "memory": getattr(self.agent.memory, "name", ""),
+            "state": self.state,
+            "transcript": list(self.transcript),
+            "pending": self.pending(),
+            "speak": self.speak_enabled,
+            "voice_ready": self.voice_ready,
+            "voice_note": self.voice_note,
+            "ptt_key": self.cfg.get("voice", {}).get("push_to_talk_key", ""),
+            "started": self.started,
+            "browser": self.agent.registry.get("browser_open") is not None,
+        }
+

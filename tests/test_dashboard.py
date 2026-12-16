@@ -1,0 +1,338 @@
+"""Dashboard tests: the local web server, its lock-down, chat, live events and the "may I?" flow."""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+from pathlib import Path
+
+import httpx
+import pytest
+
+from jarvis.agent import Agent
+from jarvis.brain.base import BrainReply, ToolCall
+from jarvis.config import DEFAULTS
+from jarvis.dashboard.core import Core
+from jarvis.dashboard.power import Power
+from jarvis.dashboard.server import Dashboard
+from jarvis.memory.local import LocalMemory
+from jarvis.tools import Guard, ToolContext, build_registry
+from jarvis.tools.registry import Risk, Tool, params
+
+
+class ScriptedBrain:
+    name = "fake"
+    model = "test-model"
+
+    def __init__(self, replies):
+        self.replies = list(replies)
+
+    def available(self):
+        return True
+
+    def chat(self, messages, tools):
+        return self.replies.pop(0) if self.replies else BrainReply("Nothing more to say.")
+
+
+def parts(tmp_path: Path):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    mem = LocalMemory(tmp_path / "mem.sqlite3")
+    ctx = ToolContext(workspace=ws, allowed_roots=[ws], data_dir=tmp_path / "data", cfg=DEFAULTS, memory=mem)
+    guard = Guard(ctx, lambda summary: False, tmp_path / "data" / "actions.jsonl")
+    brain = ScriptedBrain([])
+    registry = build_registry(DEFAULTS)
+    # Two tools of our own, so these tests don't depend on which real actions ask first.
+    registry.add(Tool("jot", "Write a note.", params(["text"], text={"type": "string"}),
+                      lambda ctx, text: str((ws / "note.txt").write_text(text)), describe=lambda a: f"Jot down: {a['text']}"))
+    registry.add(Tool("launch", "Start a long job.", params(["what"], what={"type": "string"}),
+                      lambda ctx, what: f"launched {what}", risk=Risk.CONFIRM, never_auto=True,
+                      describe=lambda a: f"Launch {a['what']}"))
+    agent = Agent(brain, mem, registry, guard, ctx, DEFAULTS)
+    power = Power({"services": []}, {"root": tmp_path, "data": tmp_path, "home": tmp_path}, tmp_path / "logs")
+    return agent, power, brain, ws
+
+
+def serve(d, brain, ws):
+    d.start_in_thread()
+    d.brain = brain
+    d.ws = ws
+    d.client = httpx.Client(base_url=d.url, headers={"X-JARVIS-Token": d.token}, timeout=10)
+    return d
+
+
+@pytest.fixture
+def dash(tmp_path: Path):
+    agent, power, brain, ws = parts(tmp_path)
+    core = Core(agent, DEFAULTS, confirm_timeout=5)
+    d = serve(Dashboard(core, power, voice=None, port=0), brain, ws)
+    yield d
+    d.client.close()
+    d.stop()
+    core.close()
+
+
+def wait_for(fn, seconds=5.0):
+    end = time.time() + seconds
+    while time.time() < end:
+        value = fn()
+        if value:
+            return value
+        time.sleep(0.05)
+    raise AssertionError("timed out")
+
+
+def roles(d):
+    return [m["role"] for m in d.client.get("/api/state").json()["transcript"]]
+
+
+# ---------------- lock-down ----------------
+def test_page_carries_the_token_and_safe_headers(dash):
+    r = httpx.get(dash.url)
+    assert r.status_code == 200 and dash.token in r.text and "__TOKEN__" not in r.text
+    assert r.headers["X-Frame-Options"] == "DENY" and "default-src 'self'" in r.headers["Content-Security-Policy"]
+
+
+def test_api_needs_the_token(dash):
+    assert httpx.get(dash.url + "api/state").status_code == 401
+    assert httpx.post(dash.url + "api/chat", json={"text": "hi"}).status_code == 401
+    assert httpx.get(dash.url + "api/state", headers={"X-JARVIS-Token": "wrong"}).status_code == 401
+    assert dash.client.get("/api/state").status_code == 200
+
+
+def test_other_sites_are_refused_even_with_the_token(dash):
+    # A website that points its own domain at 127.0.0.1 arrives with its own Host header.
+    evil_host = {"Host": "evil.example:%d" % dash.port, "X-JARVIS-Token": dash.token}
+    assert httpx.get(dash.url + "api/state", headers=evil_host).status_code == 403
+    assert httpx.get(dash.url, headers={"Host": "evil.example"}).status_code == 403
+    evil_origin = {"Origin": "https://evil.example", "X-JARVIS-Token": dash.token}
+    assert httpx.post(dash.url + "api/chat", json={"text": "hi"}, headers=evil_origin).status_code == 403
+
+
+def test_static_files_cannot_escape_the_folder(dash):
+    assert httpx.get(dash.url + "static/fonts/JetBrainsMono.woff2").status_code == 200
+    for path in ("static/../server.py", "static/..%2Fserver.py", "static/%2e%2e/core.py", "static/index.html"):
+        assert httpx.get(dash.url + path).status_code == 404
+
+
+def test_health_is_open_but_says_nothing_private(dash):
+    r = httpx.get(dash.url + "health")
+    assert r.json() == {"status": "ok", "app": "jarvis-dashboard"}
+
+
+# ---------------- conversation ----------------
+def test_chat_runs_tools_and_shows_them(dash):
+    dash.brain.replies += [
+        BrainReply("", [ToolCall("1", "jot", {"text": "hi"})]),
+        BrainReply("Done, sir."),
+    ]
+    assert dash.client.post("/api/chat", json={"text": "make a note"}).status_code == 202
+    wait_for(lambda: roles(dash)[-1:] == ["jarvis"])
+    st = dash.client.get("/api/state").json()
+    assert [m["role"] for m in st["transcript"]] == ["user", "tool", "jarvis"]
+    assert st["transcript"][1]["text"] == "Jot down: hi"
+    assert st["transcript"][-1]["text"] == "Done, sir." and st["state"] == "idle"
+    assert (dash.ws / "note.txt").read_text() == "hi"
+    log = dash.client.get("/api/log").json()["actions"]
+    assert log[0]["tool"] == "jot" and log[0]["decision"] == "allowed"
+
+
+def test_empty_and_bad_requests(dash):
+    assert dash.client.post("/api/chat", json={"text": "  "}).status_code == 400
+    assert dash.client.post("/api/chat", content=b"not json").status_code == 400
+    assert dash.client.post("/api/nope", json={}).status_code == 404
+    assert dash.client.post("/api/confirm", json={"id": "missing", "allow": True}).status_code == 404
+
+
+def run_until_asked(dash, what):
+    dash.brain.replies += [BrainReply("", [ToolCall("1", "launch", {"what": what})]), BrainReply("As you wish.")]
+    dash.client.post("/api/chat", json={"text": "do it"})
+    return wait_for(lambda: dash.client.get("/api/status").json()["pending"])[0]
+
+
+def test_risky_action_waits_for_allow(dash):
+    ask = run_until_asked(dash, "the backup")
+    assert "Launch the backup" in ask["summary"]
+    assert dash.client.post("/api/chat", json={"text": "another"}).status_code == 409  # still busy
+    assert dash.client.post("/api/confirm", json={"id": ask["id"], "allow": True}).json()["ok"]
+    wait_for(lambda: roles(dash)[-1:] == ["jarvis"])
+    rows = [json.loads(l) for l in dash.core.agent.guard.log_path.read_text().splitlines()]
+    assert rows[-1]["decision"] == "approved" and "launched the backup" in rows[-1]["result"]
+
+
+def test_risky_action_refused(dash):
+    ask = run_until_asked(dash, "the cleanup")
+    dash.client.post("/api/confirm", json={"id": ask["id"], "allow": False})
+    wait_for(lambda: roles(dash)[-1:] == ["jarvis"])
+    rows = [json.loads(l) for l in dash.core.agent.guard.log_path.read_text().splitlines()]
+    assert rows[-1]["decision"] == "denied"
+    assert dash.client.get("/api/status").json()["pending"] == []
+
+
+def test_no_answer_counts_as_no(dash):
+    dash.core.confirm_timeout = 0.3
+    run_until_asked(dash, "something ignored")
+    wait_for(lambda: roles(dash)[-1:] == ["jarvis"])
+    rows = [json.loads(l) for l in dash.core.agent.guard.log_path.read_text().splitlines()]
+    assert rows[-1]["decision"] == "denied"
+
+
+def test_live_events_stream(dash):
+    seen = []
+
+    def listen():
+        with httpx.stream("GET", dash.url + "api/events", params={"token": dash.token}, timeout=10) as r:
+            for line in r.iter_lines():
+                if line.startswith("data: "):
+                    seen.append(json.loads(line[6:]))
+                    if seen[-1].get("role") == "jarvis":
+                        return
+
+    t = threading.Thread(target=listen, daemon=True)
+    t.start()
+    wait_for(lambda: dash.core.hub._subs)
+    dash.brain.replies.append(BrainReply("Good evening."))
+    dash.client.post("/api/chat", json={"text": "hello"})
+    t.join(5)
+    kinds = [(e["type"], e.get("role") or e.get("state")) for e in seen]
+    assert ("message", "user") in kinds and ("state", "thinking") in kinds and kinds[-1] == ("message", "jarvis")
+    assert httpx.get(dash.url + "api/events").status_code == 401
+
+
+def test_memory_remember_search_and_new_conversation(dash):
+    assert dash.client.post("/api/remember", json={"fact": "The user drinks black coffee"}).json()["ok"]
+    found = dash.client.get("/api/memory", params={"q": "coffee"}).json()["memories"]
+    assert any("black coffee" in m for m in found)
+    dash.brain.replies.append(BrainReply("Hello."))
+    dash.client.post("/api/chat", json={"text": "hi"})
+    wait_for(lambda: roles(dash)[-1:] == ["jarvis"])
+    assert dash.client.post("/api/new", json={}).json()["ok"]
+    assert dash.client.get("/api/state").json()["transcript"] == [] and dash.core.agent.history == []
+
+
+def test_slash_commands_in_chat(dash):
+    dash.client.post("/api/chat", json={"text": "/remember my mic is a Trust GXT"})
+    wait_for(lambda: roles(dash)[-1:] == ["jarvis"])
+    assert any("Trust GXT" in m for m in dash.core.memories("mic"))
+
+
+def test_voice_toggle_and_status_shape(dash):
+    assert dash.client.post("/api/speak", json={"on": False}).json() == {"speak": False}
+    st = dash.client.get("/api/status").json()
+    assert {"state", "services", "vitals", "pending", "speak", "voice_ready"} <= set(st)
+    assert st["vitals"]["ram_total"] > 0 and 0 <= st["vitals"]["cpu"] <= 100
+    assert dash.client.post("/api/listen/start", json={}).status_code == 409  # voice isn't loaded in tests
+
+
+def test_sleep_only_touches_its_own_servers(tmp_path):
+    power = Power({"services": [{"name": "brain", "health": "http://127.0.0.1:9/health",
+                                 "command": [str(tmp_path / "not-there.exe")]}]},
+                  {"root": tmp_path, "data": tmp_path, "home": tmp_path}, tmp_path / "logs")
+    assert power._owned_pids(power.services[0]) == []
+    assert power.sleep() == {"brain": True}
+    assert power.service_status() == [{"name": "brain", "up": False}]
+
+
+# ---------------- one thread, stop, start-up, quit ----------------
+def test_everything_the_agent_does_runs_on_one_thread(dash):
+    # Browser automation only works if the thread that opened the browser makes every later call.
+    seen = []
+    dash.core.agent.registry.add(Tool("where", "test", params([]), lambda ctx: str(seen.append(threading.get_ident()))))
+    for _ in range(3):  # three requests, each arriving on its own web-server thread
+        dash.brain.replies[:] = [BrainReply("", [ToolCall("1", "where", {})]), BrainReply("ok")]
+        n = len(roles(dash))
+        assert dash.client.post("/api/chat", json={"text": "where are you"}).status_code == 202
+        wait_for(lambda: len(roles(dash)) == n + 3)
+    assert dash.core.chat("and from a plain call")["answer"]  # e.g. the push-to-talk thread
+    dash.brain.replies[:] = [BrainReply("", [ToolCall("1", "where", {})]), BrainReply("ok")]
+    dash.core.chat("once more")
+    assert len(seen) == 4 and set(seen) == {dash.core._worker.ident}
+
+
+def test_stop_ends_the_request_before_the_next_action(dash):
+    started, gate = threading.Event(), threading.Event()
+
+    def slow(ctx):
+        started.set()
+        gate.wait(5)
+        return "ok"
+
+    dash.core.agent.registry.add(Tool("slow", "test", params([]), slow))
+    dash.brain.replies += [BrainReply("", [ToolCall("1", "slow", {})]),
+                           BrainReply("", [ToolCall("2", "jot", {"text": "must not be written"})]),
+                           BrainReply("never said")]
+    assert dash.client.post("/api/stop", json={}).json() == {"stopping": False}  # nothing to stop yet
+    dash.client.post("/api/chat", json={"text": "do two things"})
+    assert started.wait(5)
+    assert dash.client.post("/api/stop", json={}).json() == {"stopping": True}
+    gate.set()
+    wait_for(lambda: roles(dash)[-1:] == ["jarvis"])
+    assert dash.client.get("/api/state").json()["transcript"][-1]["text"] == "Stopped."
+    assert not (dash.ws / "note.txt").exists()
+    # The model's history is left well-formed: no tool call without its result.
+    history = dash.core.agent.history
+    assert [m["role"] for m in history] == ["user", "assistant"] and "tool_calls" not in history[-1]
+    dash.brain.replies[:] = [BrainReply("Back to work.")]
+    dash.client.post("/api/chat", json={"text": "hello"})
+    wait_for(lambda: dash.client.get("/api/state").json()["transcript"][-1]["text"] == "Back to work.")
+
+
+def test_stop_refuses_a_waiting_question(dash):
+    run_until_asked(dash, "the cleanup")
+    assert dash.client.post("/api/stop", json={}).json() == {"stopping": True}
+    wait_for(lambda: roles(dash)[-1:] == ["jarvis"])
+    rows = [json.loads(l) for l in dash.core.agent.guard.log_path.read_text().splitlines()]
+    assert rows[-1]["decision"] == "denied" and dash.client.get("/api/status").json()["pending"] == []
+
+
+def test_new_conversation_waits_its_turn(dash):
+    ask = run_until_asked(dash, "a long job")
+    assert dash.client.post("/api/new", json={}).status_code == 409
+    dash.client.post("/api/confirm", json={"id": ask["id"], "allow": False})
+    wait_for(lambda: roles(dash)[-1:] == ["jarvis"])
+    assert dash.client.post("/api/new", json={}).status_code == 200
+
+
+def test_page_opens_before_jarvis_is_ready(tmp_path):
+    agent, power, brain, ws = parts(tmp_path)
+    d = serve(Dashboard(None, power, port=0), brain, ws)
+    try:
+        assert httpx.get(d.url).status_code == 200
+        st = d.client.get("/api/state").json()
+        assert st["booting"] is True and st["transcript"] == [] and st["state"] == "idle"
+        assert d.client.post("/api/chat", json={"text": "hi"}).status_code == 503
+        assert d.client.get("/api/log").json() == {"actions": []}
+        d.note("starting brain")
+        assert d.client.get("/api/status").json()["boot_note"] == "starting brain"
+        core = Core(agent, DEFAULTS, hub=d.hub)
+        d.attach(core)
+        assert d.client.get("/api/status").json()["booting"] is False
+        brain.replies.append(BrainReply("At your service."))
+        assert d.client.post("/api/chat", json={"text": "hi"}).status_code == 202
+        wait_for(lambda: roles(d)[-1:] == ["jarvis"])
+        core.close()
+    finally:
+        d.client.close()
+        d.stop()
+
+
+def test_a_failed_start_is_reported(tmp_path):
+    agent, power, brain, ws = parts(tmp_path)
+    d = serve(Dashboard(None, power, port=0), brain, ws)
+    try:
+        d.fail("RuntimeError: no model file")
+        st = d.client.get("/api/status").json()
+        assert st["booting"] is True and st["boot_error"] == "RuntimeError: no model file"
+    finally:
+        d.client.close()
+        d.stop()
+        agent.memory.close()
+
+
+def test_quit_turns_everything_off(dash):
+    assert dash.client.post("/api/quit", json={}).status_code == 202
+    wait_for(lambda: dash.quitting)
+    assert dash.core._closed
+    with pytest.raises(httpx.HTTPError):
+        httpx.get(dash.url + "health", timeout=1)

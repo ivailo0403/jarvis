@@ -45,9 +45,13 @@ def recall(ctx: ToolContext, query: str) -> str:
 
 
 def register(reg: Registry) -> None:
-    reg.add(Tool("get_time", "Current local date and time.", params([]), get_time))
-    reg.add(Tool("system_status", "CPU, RAM, disk and battery status of this PC.", params([]), system_status))
+    reg.add(Tool("get_time", "Current local date and time.", params([]), get_time,
+                 describe=lambda a: "Check the time"))
+    reg.add(Tool("system_status", "CPU, RAM, disk and battery status of this PC.", params([]), system_status,
+                 describe=lambda a: "Check this PC's processor, memory and disk"))
     reg.add(Tool("remember", "Save a lasting fact about the user or their preferences to long-term memory.",
-                 params(["fact"], fact={"type": "string"}), remember))
+                 params(["fact"], fact={"type": "string"}), remember,
+                 describe=lambda a: f"Remember: {a['fact']}"))
     reg.add(Tool("recall", "Search long-term memory for anything relevant to a query.",
-                 params(["query"], query={"type": "string"}), recall))
+                 params(["query"], query={"type": "string"}), recall,
+                 describe=lambda a: f"Search memory for: {a['query']}"))

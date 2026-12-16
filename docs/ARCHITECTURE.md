@@ -39,10 +39,26 @@ arguments, e.g. `write_file` is SAFE for a new file inside your folders and
 CONFIRM for overwriting or anything outside. `never_auto=True` (shell,
 delete) means config can't switch the question off.
 
+## The dashboard
+
+`python -m jarvis.dashboard` is the same agent behind a local web page instead of a console.
+
+* `server.py` binds 127.0.0.1 first and opens the window; `bring_up()` then starts the helper
+  servers, builds the agent and `attach()`es it, so the page can show the start-up.
+* `core.py` owns the conversation. Every request runs on one worker thread (`jarvis-agent`):
+  browser automation requires that the thread that opened the browser makes every later call.
+  The guard's "may I?" becomes a question on the page; Stop makes the next tool call raise
+  `Stopped`, and the cut-off turn is replaced in the history by a short well-formed record.
+* Live updates go to the page as server-sent events (`/api/events`); everything else is plain
+  JSON under `/api/`. Requests need the page's token and a local Host and Origin.
+* `power.py` only ever stops processes that listen on a configured service port **and** run the
+  configured program, so Sleep and Quit cannot take down something else using that port.
+
 ## Files on disk
 
 ```
 data/actions.jsonl      every tool call, decision and result
+data/logs/              one log per helper server, and dashboard.log
 data/memory.sqlite3     only when OpenViking is unavailable
 voices/                 Piper voice files
 ~/Documents/JARVIS/     JARVIS's workspace (relative paths land here)
