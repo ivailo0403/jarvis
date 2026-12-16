@@ -52,11 +52,13 @@ Everything runs on your own machine. No subscription, no data leaves the PC
   folders (Documents, Desktop, Downloads, the JARVIS workspace; an overwritten
   file is backed up to `data/backups` first), opening apps, browsing, typing
   and clicking, ordinary shell commands, system info, memory.
-* **Asks you first:** deleting a folder, or anything outside your folders;
-  shell commands that delete, uninstall or shut down; a buy/pay click in the
-  browser; and, once JARVIS has read a web page in a conversation, every shell
-  command and any program or script opened by path (a page could have
-  suggested it). Passwords and card numbers are left for you to type.
+* **Asks you first, and nothing else does:** deleting a folder, or anything
+  outside your folders; commands that delete or uninstall; a buy/pay click in
+  the browser; and running a program or code that came from the internet
+  (download-and-run, encoded commands, programs in Downloads or marked by
+  Windows as downloaded), since a web page could try to plant one. Your
+  request is the yes for everything else. Passwords and card numbers are left
+  for you to type.
 * **Refused outright, even if you say yes:** formatting disks, deleting system
   folders (`C:\Windows`, `Program Files`), wiping a whole drive or your whole
   user folder, deleting boot config or restore points, turning off the

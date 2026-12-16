@@ -113,16 +113,28 @@ def focus_window(ctx: ToolContext, title: str) -> str:
 RUNNABLE = re.compile(r"\.(exe|bat|cmd|com|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|hta|msi|msp|scr|pif|lnk|reg|cpl|jar|pyw?)\s*$", re.I)
 
 
+def _zone(path: str) -> int | None:
+    """Windows marks files that came from the internet (ZoneId 3) in a hidden Zone.Identifier stream."""
+    try:
+        with open(path + ":Zone.Identifier", encoding="utf-8", errors="ignore") as f:
+            m = re.search(r"ZoneId=(\d)", f.read())
+        return int(m.group(1)) if m else None
+    except OSError:
+        return None
+
+
 def _open_risk(a: dict, ctx: ToolContext) -> Risk:
-    """Apps open without asking. After JARVIS has read a web page in this conversation, a program or
-    script by path, a network path or an unusual link type asks first, like shell commands do."""
-    name = str(a.get("name", "")).strip()
+    """Apps open without asking. A program or script that came from the internet (in Downloads,
+    marked as downloaded by Windows, or on a network path) asks first."""
+    name = str(a.get("name", "")).strip().strip('"')
     aliases = _aliases(ctx)
-    if name.lower() in aliases or name in aliases.values() or not ctx.web_seen:
+    if name.lower() in aliases or name in aliases.values() or not RUNNABLE.search(name):
         return Risk.SAFE
-    scheme = re.match(r"([a-z][a-z0-9+.-]+):", name, re.I)
-    odd_link = bool(scheme) and len(scheme.group(1)) > 1 and scheme.group(1).lower() not in ("http", "https")
-    return Risk.CONFIRM if RUNNABLE.search(name) or name.startswith(("\\\\", "//")) or odd_link else Risk.SAFE
+    if name.startswith(("\\\\", "//")) or re.search(r"[\\/]downloads[\\/]", name, re.I):
+        return Risk.CONFIRM
+    if ctx.is_windows and (_zone(str(ctx.resolve(name))) or 0) >= 3:
+        return Risk.CONFIRM
+    return Risk.SAFE
 
 
 def register(reg: Registry) -> None:

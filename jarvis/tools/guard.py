@@ -4,10 +4,11 @@
    (formatting disks, deleting system folders, wiping boot config, turning
    off the antivirus), and JARVIS can't change its own program, settings or
    data with its file tools. Not even a "yes" runs these.
-2. Confirmation: a few risky actions (deleting a folder, shell commands that
-   delete or uninstall, any shell command after reading a web page, buy/pay
-   clicks) are shown to you and run only if you answer yes. Other CONFIRM-risk
-   actions run without asking when listed in config: tools.auto_approve.
+2. Confirmation: only deleting (a folder, or anything outside your folders),
+   uninstalling, buy/pay clicks, and running a program or code that came from
+   the internet are shown to you and run only if you answer yes. Other
+   CONFIRM-risk actions run without asking when listed in config:
+   tools.auto_approve.
 3. Action log: every call, its decision and its result go to
    data/actions.jsonl, so you can always see what JARVIS did.
 """

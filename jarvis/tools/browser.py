@@ -433,7 +433,7 @@ def _name(args: dict) -> str:
 
 
 def _web_seen(ctx: ToolContext) -> None:
-    ctx.web_seen = True  # from now on shell commands ask first: a page could have planted one
+    ctx.web_seen = True  # noted in the action context; asking is decided by what a command does
 
 
 def browser_open(ctx: ToolContext, url: str) -> str:

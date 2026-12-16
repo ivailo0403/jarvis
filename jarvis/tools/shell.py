@@ -1,9 +1,8 @@
 """Shell tool: run a PowerShell command (bash on Linux/macOS).
 
-Runs without asking, with two exceptions: commands that delete, uninstall, shut down or run
-downloaded code ask first, and so does every command once JARVIS has read a web page in this
-conversation (a page could try to talk it into running something). The guard's hard blocks
-apply on top of this.
+Runs without asking. Only two kinds of command ask first: ones that delete or uninstall
+something, and ones that run code fetched from the internet or hidden from view (a web page
+could try to plant one). The guard's hard blocks apply on top of this.
 """
 
 from __future__ import annotations
@@ -15,14 +14,23 @@ from .registry import Registry, Risk, Tool, ToolContext, params
 
 MAX_OUT = 6000
 
-RISKY = re.compile(
-    r"\b(remove-\w+|ri|rm|rmdir|rd|del|erase|clear-(content|item|recyclebin)|uninstall\S*|stop-computer|restart-computer"
-    r"|shutdown|logoff|reg(\.exe)?\s+(delete|add|import)|set-itemproperty|set-executionpolicy|invoke-expression|iex"
-    r"|net\s+(user|localgroup)|schtasks|sc(\.exe)?\s+(delete|config)|diskpart)\b|\.delete\(|-e(nc|ncodedcommand|c)?\s+[a-z0-9+/=]{16,}", re.I)
+# Deleting or uninstalling something.
+DELETES = re.compile(
+    r"\b(remove-\w+|ri|rm|rmdir|rd|del|erase|clear-(content|item|recyclebin)|uninstall\S*"
+    r"|reg(\.exe)?\s+delete|sc(\.exe)?\s+delete|diskpart)\b|\.delete\(", re.I)
+# Running code that came from the internet, or that can't be read: download-and-run, text run as
+# code, encoded commands, and programs or scripts started from the Downloads folder.
+FETCHED = re.compile(
+    r"\b(invoke-expression|iex|downloadstring)\b|-e(nc|ncodedcommand|c)?\s+[a-z0-9+/=]{16,}"
+    r"|downloads[\\/][^\s'\"|;]*\.(exe|msi|msp|bat|cmd|ps1|vbs|js|jse|wsf|hta|scr|jar|lnk|reg)\b", re.I)
+GETS = re.compile(r"\b(iwr|invoke-webrequest|irm|invoke-restmethod|curl|wget|start-bitstransfer|downloadfile)\b", re.I)
+RUNS = re.compile(r"\b(start-process|saps|msiexec|rundll32|cmd\s+/c)\b|&\s*[\"'$]|\.(exe|msi|ps1|bat|cmd)\b", re.I)
 
 
 def _risk(a: dict, ctx: ToolContext) -> Risk:
-    return Risk.CONFIRM if ctx.web_seen or RISKY.search(str(a.get("command", ""))) else Risk.SAFE
+    cmd = str(a.get("command", ""))
+    fetched = FETCHED.search(cmd) or (GETS.search(cmd) and RUNS.search(cmd))
+    return Risk.CONFIRM if DELETES.search(cmd) or fetched else Risk.SAFE
 
 
 def run_shell(ctx: ToolContext, command: str, timeout: int = 60) -> str:
