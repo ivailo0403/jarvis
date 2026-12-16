@@ -127,6 +127,8 @@ class Dashboard:
                 return 200, {"actions": []}
             if path == "/api/memory":
                 return 200, {"memories": []}
+            if path == "/api/reminders":
+                return 200, {"reminders": []}
             return 404, {"error": "not found"}
         if path == "/api/state":
             return 200, {**self.core.snapshot(), **self.status()}
@@ -134,6 +136,8 @@ class Dashboard:
             return 200, {"actions": self.core.actions(int((query.get("n") or ["60"])[0]))}
         if path == "/api/memory":
             return 200, {"memories": self.core.memories((query.get("q") or [""])[0])}
+        if path == "/api/reminders":
+            return 200, {"reminders": self.core.reminder_list()}
         return 404, {"error": "not found"}
 
     def post(self, path: str, body: dict[str, Any]) -> tuple[int, Any]:
@@ -162,6 +166,8 @@ class Dashboard:
             return 200, info
         if path == "/api/brain/key":  # {"key": "sk-ant-..."} saves it for JARVIS alone; {"key": ""} removes it
             return self._claude_key(str(body.get("key", "")).strip())
+        if path == "/api/reminders/cancel":  # {"id": "..."}
+            return 200, {"ok": self.core.cancel_reminder(str(body.get("id", "")))}
         if path == "/api/confirm":
             ok = core.answer_confirm(str(body.get("id", "")), bool(body.get("allow")))
             return (200 if ok else 404), {"ok": ok}

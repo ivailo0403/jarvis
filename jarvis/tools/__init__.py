@@ -6,11 +6,15 @@ def build_registry(cfg: dict) -> Registry:
     from . import apps, browser, control, files, shell, system, video, wordle
 
     reg = Registry()
-    enabled = set((cfg.get("tools") or {}).get("enabled") or ["files", "apps", "shell", "control", "system", "browser", "cad", "video"])
+    enabled = set((cfg.get("tools") or {}).get("enabled") or ["files", "apps", "shell", "control", "system", "browser", "cad", "video", "reminders"])
     for name, mod in (("system", system), ("files", files), ("apps", apps), ("shell", shell), ("control", control),
                       ("browser", browser), ("browser", wordle), ("video", video)):
         if name in enabled:
             mod.register(reg)
+    if "reminders" in enabled:
+        from .. import reminders
+
+        reminders.register(reg)
     if (cfg.get("pictures") or {}).get("command"):  # only once picture making is set up on this PC
         from . import draw
 

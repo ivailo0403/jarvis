@@ -639,3 +639,19 @@ def test_long_answers_are_spoken_piece_by_piece_without_gaps(dash):
     # each piece is prepared before the one before it has finished playing
     assert [k for k, _ in log] == ["synth", "play", "synth", "play", "synth", "play"]
     assert [t for k, t in log if k == "play"] == ["One.", "Two is a sentence that is long enough to stand alone in speech.", "Three."]
+
+
+# ---------------- reminders ----------------
+def test_reminders_panel_lists_cancels_and_gives_them(dash):
+    import datetime as dt
+
+    core = dash.core
+    box = core.clock.box
+    box.add(dt.datetime.now() + dt.timedelta(hours=2), "call the bank")
+    listed = wait_for(lambda: dash.client.get("/api/reminders").json()["reminders"])
+    assert listed[0]["text"] == "call the bank" and "(in 2 h" in listed[0]["when"]
+    assert dash.client.post("/api/reminders/cancel", json={"id": listed[0]["id"]}).json() == {"ok": True}
+    assert dash.client.get("/api/reminders").json()["reminders"] == []
+    box.add(dt.datetime.now() - dt.timedelta(seconds=1), "stretch")
+    said = wait_for(lambda: [m for m in dash.client.get("/api/state").json()["transcript"] if m.get("reminder")], 10)
+    assert said[0]["role"] == "assistant" and said[0]["text"].endswith("a reminder: stretch.")

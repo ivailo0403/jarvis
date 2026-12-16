@@ -66,7 +66,8 @@ of reinventing them.
 
 ## v4: grows with you
 - Your documents as resources (business files, notes) searchable by meaning
-- Daily briefing and reminders; links to Agent OS (your tracking platform)
+- Reminders and timers (built): spoken, in the chat and as a Windows notification
+- Daily briefing; links to Agent OS (your tracking platform)
 - Business helpers for the store and your projects (separate module)
 
 ## Apps that need your accounts

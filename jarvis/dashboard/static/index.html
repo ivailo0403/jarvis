@@ -51,6 +51,13 @@ button:disabled{cursor:not-allowed;opacity:.45}
 main{display:grid;grid-template-columns:300px minmax(0,1fr) 370px;gap:16px;padding:16px max(16px,2vw);min-height:0}
 .col{display:grid;gap:16px;min-height:0}
 .col.right{grid-template-rows:minmax(0,1.1fr) minmax(0,1fr)}
+.col.right.has-rem{grid-template-rows:auto minmax(0,1.1fr) minmax(0,1fr)}
+.rem .scroll{max-height:150px}
+.remi{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;align-items:start;padding:7px 8px 7px 14px;border-top:1px solid var(--faint);font-size:15px}
+.remi span{overflow-wrap:anywhere}
+.remi time{display:block;font:12px var(--mono);color:var(--dim);margin-top:2px}
+.remi button{background:none;border:0;color:var(--dim);font-size:18px;line-height:1;padding:2px 6px;cursor:pointer;border-radius:3px}
+.remi button:hover,.remi button:focus-visible{color:var(--red)}
 
 /* panel with HUD corners */
 .panel{position:relative;display:flex;flex-direction:column;min-height:0;background:var(--panel);border:1px solid var(--line);border-radius:4px;box-shadow:0 20px 60px rgba(0,0,0,.6)}
@@ -180,12 +187,13 @@ main{display:grid;grid-template-columns:300px minmax(0,1fr) 370px;gap:16px;paddi
 
 @media (max-width:1180px){
   main{grid-template-columns:270px minmax(0,1fr)}
-  .col.right{grid-column:1/-1;grid-template-rows:none;grid-template-columns:1fr 1fr;height:300px}
+  .col.right,.col.right.has-rem{grid-column:1/-1;grid-template-rows:none;grid-template-columns:1fr 1fr;height:auto}
+  .col.right .panel{height:300px}.col.right .rem{grid-column:1/-1;height:auto}
   body{overflow:auto}.app{height:auto;min-height:100%}.talk{height:70vh}
 }
 @media (max-width:760px){
   main{grid-template-columns:minmax(0,1fr)}
-  .col.right{grid-template-columns:minmax(0,1fr);height:auto}.col.right .panel{height:280px}
+  .col.right,.col.right.has-rem{grid-template-columns:minmax(0,1fr);height:auto}.col.right .panel{height:280px}.col.right .rem{height:auto}
   .greet{display:none}.ringbox{width:150px;height:150px}.mid b{font-size:19px}
 }
 @media (max-height:860px) and (min-width:761px){
@@ -269,7 +277,11 @@ main{display:grid;grid-template-columns:300px minmax(0,1fr) 370px;gap:16px;paddi
       <div class="hint" id="hint"></div>
     </section>
 
-    <div class="col right">
+    <div class="col right" id="rightcol">
+      <section class="panel rem" aria-label="Reminders" id="rempanel" hidden>
+        <div class="ph"><h2>Reminders</h2><small id="remcount"></small></div>
+        <div class="scroll" id="reminders"></div>
+      </section>
       <section class="panel" aria-label="Actions">
         <div class="ph"><h2>Actions</h2><small>on this PC</small></div>
         <div class="scroll" id="actions"></div>
@@ -519,6 +531,22 @@ async function loadActions() {
     box.appendChild(row);
   });
 }
+async function loadReminders() {
+  let data; try { data = await api("/api/reminders"); } catch (e) { return; }
+  const list = data.reminders || [], box = $("reminders");
+  $("rempanel").hidden = !list.length; $("rightcol").classList.toggle("has-rem", list.length > 0);
+  $("remcount").textContent = list.length === 1 ? "1 set" : `${list.length} set`;
+  box.textContent = "";
+  list.forEach(r => {
+    const row = el("div", "remi"), x = el("button", "", "\u00d7");
+    x.title = "Cancel"; x.setAttribute("aria-label", "Cancel " + r.text);
+    x.onclick = async () => { try { await api("/api/reminders/cancel", { id: r.id }); } catch (e) {} loadReminders(); };
+    const what = el("div");
+    what.append(el("span", "", r.text), el("time", "", r.when.replace(" (", ", ").replace(/\)$/, "") + (r.repeat ? `, repeats ${r.repeat}` : "")));
+    row.append(what, x);
+    box.appendChild(row);
+  });
+}
 async function loadMemories(q) {
   const box = $("memories");
   let data; try { data = await api("/api/memory?q=" + encodeURIComponent(q || "")); } catch (e) { return; }
@@ -541,7 +569,7 @@ function connect() {
   es.onerror = () => setOnline(false);
   es.onmessage = ev => {
     const e = JSON.parse(ev.data);
-    if (e.type === "message") addMessage(e);
+    if (e.type === "message") { addMessage(e); if (e.role === "tool" || e.reminder) setTimeout(loadReminders, 400); }
     else if (e.type === "state") { S.state = e.state; renderRing(); renderControls(); }
     else if (e.type === "ready") boot();
     else if (e.type === "memory") { S.memory = e.name || S.memory; S.memory_note = e.note || ""; S.memory_warn = !!e.warn; renderControls(); loadMemories($("memq").value.trim()); }
@@ -573,7 +601,7 @@ async function boot() {
     showStart();
     clearInterval(boot.t); if (st.booting) boot.t = setInterval(poll, 1000);
     $("model").textContent = st.brain && st.brain.model ? `Model ${st.brain.model} on ${st.brain.engine}` : "";
-    S.booted = true; tick(); renderAll(); loadActions(); loadMemories("");
+    S.booted = true; tick(); renderAll(); loadActions(); loadMemories(""); loadReminders();
     $("scroll").scrollTop = $("scroll").scrollHeight;
   } catch (e) { setOnline(false); }
 }
@@ -640,7 +668,7 @@ const micUp = async () => {
 };
 mic.addEventListener("pointerup", micUp); mic.addEventListener("pointercancel", micUp);
 
-setInterval(tick, 1000); setInterval(poll, 3000); setInterval(loadActions, 8000);
+setInterval(tick, 1000); setInterval(poll, 3000); setInterval(loadActions, 8000); setInterval(loadReminders, 30000);
 tick(); boot().then(connect);
 </script>
 </body>

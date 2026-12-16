@@ -104,6 +104,33 @@ class Core:
         self._jobs: queue.Queue = queue.Queue()
         self._worker = threading.Thread(target=self._work, name="jarvis-agent", daemon=True)
         self._worker.start()
+        self.clock = None
+        if agent.registry.get("remind_me") is not None:  # reminders and timers are given while the dashboard runs
+            from .. import reminders
+
+            self.clock = reminders.Clock(reminders.store(agent.ctx), self.remind).start()
+
+    def reminder_list(self) -> list[dict[str, Any]]:
+        if not self.clock:
+            return []
+        import datetime as dt
+
+        from .. import reminders
+
+        return [{"id": r["id"], "when": reminders.say_when(dt.datetime.fromtimestamp(r["at"]), seconds=False), "text": r["text"],
+                 "repeat": r.get("repeat", ""), "timer": bool(r.get("timer"))} for r in self.clock.box.items()]
+
+    def cancel_reminder(self, rid: str) -> bool:
+        return bool(self.clock and self.clock.box.cancel_id(str(rid)))
+
+    def remind(self, r: dict[str, Any]) -> None:
+        """A reminder or timer is due: say it, write it in the chat, and show a Windows notification."""
+        from .. import reminders
+
+        text = reminders.message(r, self.cfg.get("user", {}).get("name", ""))
+        self.add("assistant", text, reminder=True)
+        self.say(text)
+        reminders.notify(self.cfg.get("assistant", {}).get("name", "JARVIS"), text)
 
     # ---- the agent's own thread -------------------------------------------------
     def _work(self) -> None:
@@ -395,6 +422,8 @@ class Core:
         if self._closed:
             return
         self._closed = True
+        if self.clock:
+            self.clock.stop()
         self.stop()
 
         def run() -> None:
