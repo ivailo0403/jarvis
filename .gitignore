@@ -1,9 +1,10 @@
 __pycache__/
 *.pyc
-.venv/
-data/
-voices/
-config.yaml
 .pytest_cache/
-tools/
-models/
+/.venv/
+/data/
+/voices/
+/tools/
+/models/
+/config.yaml
+*.log
