@@ -87,6 +87,32 @@ class OpenVikingMemory:
         except Exception:
             return []
 
+    def recent(self, limit: int = 12) -> list[str]:
+        """The saved memories themselves, newest first."""
+        try:
+            files = []
+            for user in self.client.ls("viking://user"):
+                if not user.get("isDir"):
+                    continue
+                try:
+                    files += self.client.ls(user["uri"].rstrip("/") + "/memories", recursive=True)
+                except Exception:  # this user has no memories folder yet
+                    continue
+            files = [f for f in files if not f.get("isDir") and not _is_summary(f["uri"])
+                     and not f["uri"].endswith("/memories/soul.md")]  # OpenViking's own persona file
+            files.sort(key=lambda f: str(f.get("modTime") or ""), reverse=True)
+            out = []
+            for f in files[:limit]:
+                try:
+                    text = str(self.client.read(f["uri"])).strip()
+                except Exception:  # removed or merged while we were listing
+                    continue
+                if text:
+                    out.append(f"{text[:400]}  ({f['uri']})")
+            return out
+        except Exception:
+            return []
+
     def commit(self) -> None:
         if self._pending == 0:
             return

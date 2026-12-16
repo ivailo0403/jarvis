@@ -245,6 +245,38 @@ def test_openviking_snippet_parsing():
     assert len(out) == 3 and not any("Folder" in o or "folder" in o for o in out)
 
 
+def test_openviking_recent_lists_real_memories_newest_first():
+    from jarvis.memory.openviking_store import OpenVikingMemory
+
+    base = "viking://user/default/memories"
+
+    def entry(rel, when, is_dir=False):
+        return {"name": rel.split("/")[-1], "isDir": is_dir, "modTime": when, "rel_path": rel, "uri": f"{base}/{rel}"}
+
+    class Client:
+        def ls(self, uri, recursive=False):
+            if uri == "viking://user":
+                return [{"name": "default", "isDir": True, "uri": "viking://user/default"},
+                        {"name": "other", "isDir": True, "uri": "viking://user/other"}]
+            if uri != base:
+                raise RuntimeError("Directory not found")
+            return [entry("preferences", "2026-12-16T21:00:00Z", True), entry("preferences/old.md", "2026-12-14T10:00:00Z"),
+                    entry("events/new.md", "2026-12-16T19:16:29Z"), entry("preferences/.overview.md", "2026-12-16T22:00:00Z"),
+                    entry("soul.md", "2026-12-16T22:00:00Z"), entry("events/gone.md", "2026-12-15T10:00:00Z")]
+
+        def read(self, uri):
+            if uri.endswith("gone.md"):
+                raise RuntimeError("File not found")
+            return "x" * 900 if uri.endswith("old.md") else "Trains at 19:00"
+
+    mem = OpenVikingMemory.__new__(OpenVikingMemory)
+    mem.client = Client()
+    assert mem.recent() == [f"Trains at 19:00  ({base}/events/new.md)", f"{'x' * 400}  ({base}/preferences/old.md)"]
+    assert len(mem.recent(limit=1)) == 1
+    mem.client = None  # server down: an empty list, never an error
+    assert mem.recent() == []
+
+
 # ---------------- brain wire formats ----------------
 def test_ollama_round_trip():
     msgs = [{"role": "user", "content": "hi"},
