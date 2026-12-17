@@ -88,7 +88,7 @@ TASKS = [
     # Calculator, not Notepad: Windows 11 Notepad keeps all tabs in one program, so closing it
     # could close a note the user has open.
     Task("Open the Calculator.", used("open_app"), new=True),
-    Task("Close the Calculator.", used("close_app"), after=(9,)),
+    Task("Close the Calculator.", used("close_app", lambda a, d: any(r.startswith("Closed") for r in d.results)), after=(9,)),
     Task("Search the web: how tall is the Burj Khalifa?", has("828"), new=True),
     Task("On Wikipedia, in what year was the Eiffel Tower completed?", has("1889"), new=True),
     Task("Open the BBC weather page for Sofia and tell me tomorrow's highest temperature.",

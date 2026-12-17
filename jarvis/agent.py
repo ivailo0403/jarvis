@@ -238,9 +238,13 @@ class Agent:
             if mode == "auto" and brain is self.brain and cloud_ready and loops.idle >= THINK_AFTER:
                 brain, loops.idle = self.cloud, 0  # stuck: Claude takes over, with everything tried so far
                 self.on_tool("brain", f"Handing this over to {self.cloud.label}")
+            # Right after being sent back for answering without a tool, a brain that can be made to
+            # call one is (llama.cpp: tool_choice "required").
+            force = nudged and not _used_tools(self.history[start + 1:]) and getattr(brain, "can_require_tool", False)
             try:
                 with _thinking(brain, loops.idle >= THINK_AFTER):
-                    reply = brain.chat([system, *self.history], tools)
+                    reply = (brain.chat([system, *self.history], tools, require_tool=True) if force
+                             else brain.chat([system, *self.history], tools))
             except BrainError as e:
                 if mode == "auto" and brain is self.brain and cloud_ready:
                     brain = self.cloud
@@ -250,11 +254,14 @@ class Agent:
                 break
             self.answered_by = getattr(brain, "label", "") or "local"
             if not reply.tool_calls:
-                if nudged and not _used_tools(self.history[start + 1:]) and _claims(reply.text):
-                    # Sent back once and it still claims a deed with no step taken: say so plainly instead.
-                    answer = HONEST
-                    self.history.append({"role": "assistant", "content": answer})
-                    break
+                if nudged and not _used_tools(self.history[start + 1:]):
+                    # Sent back once and still no step taken. A claimed deed, or an answer to something that
+                    # had to be looked at, would be made up: say so plainly instead.
+                    looking = bool(FRESH.search(text) or (ACT.search(text) and LOOK_ASK.search(text)))
+                    if _claims(reply.text) or looking:
+                        answer = HONEST if _claims(reply.text) else HONEST_LOOK
+                        self.history.append({"role": "assistant", "content": answer})
+                        break
                 if not nudged and _needs_tool(text, reply.text, self.history[start + 1:]):
                     # It says it did something (or was asked to do something) without one tool call:
                     # small models do this a lot. Send it back once, before the user hears a false "done".
@@ -418,11 +425,17 @@ ACT = re.compile(r"^\W*(?:(?:hey\s+)?jarvis\W+)?(?:(?:please|can you|could you|w
 FRESH = re.compile(r"\b(?:weather|forecast|news|headlines?|price of|exchange rate|stock price|on my screen|"
                    r"on the screen|in my (?:folder|downloads|documents|desktop)|on my (?:desktop|pc|computer)|"
                    r"(?:the|this|that) (?:browser|web ?page|page|website|site|tab) (?:shows|says|has)|"
-                   r"on (?:the|this|that) (?:page|web ?page|website|site|tab))\b", re.I)
+                   r"on (?:the|this|that) (?:page|web ?page|website|site|tab)|right now|at the moment|currently|"
+                   r"how much (?:memory|ram|disk|space|storage|battery|cpu)|free space|(?:which|what) (?:programs?|apps?|"
+                   r"process(?:es)?|windows?) (?:is|are)|is \w+ (?:running|open|installed)|"
+                   r"(?:my|this) (?:pc|computer|laptop|system|disk|drive|gpu|graphics card)\b)", re.I)
+LOOK_ASK = re.compile(r"\b(?:look|describe|check|read|what(?:'s| is) on|show)\b", re.I)
 NEGATED = re.compile(r"\b(?:not|never|n't|haven't|hasn't|didn't|couldn't|can't|cannot|unable|wasn't|weren't|"
                      r"won't|without|yet to|failed)\b|n't\b", re.I)
 HONEST = ("I haven't actually done that, sir: I answered without taking a single step. Ask me again, "
           "or switch me to Claude for this one.")
+HONEST_LOOK = ("I didn't actually check that, sir, so I'd only be guessing. Ask me again, or switch me to Claude "
+               "for this one.")
 
 
 def _claims(answer: str) -> bool:

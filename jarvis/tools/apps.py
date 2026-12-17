@@ -74,25 +74,61 @@ def list_running(ctx: ToolContext, limit: int = 25) -> str:
     return "\n".join(f"{n} (pid {pid}) {rss / 1e6:,.0f} MB" for rss, n, pid in procs[:limit])
 
 
+# Store apps whose window lives in a process with another name than the one that starts them
+# (calc.exe starts CalculatorApp.exe and ends at once).
+PROCESS_NAMES = {"calc": ["calculatorapp", "calculator"], "calculator": ["calculatorapp", "calculator"],
+                 "photos": ["microsoft.photos", "photos"], "settings": ["systemsettings"], "camera": ["windowscamera"],
+                 "paint": ["mspaint"], "mspaint": ["mspaint"], "file explorer": ["explorer"], "vscode": ["code"],
+                 "vs code": ["code"], "word": ["winword"], "edge": ["msedge"], "terminal": ["windowsterminal", "wt"],
+                 "task manager": ["taskmgr"], "clock": ["time"], "alarms": ["time"]}
+
+
+def _stem(name: str) -> str:
+    return os.path.basename(str(name)).lower().removesuffix(".exe").strip()
+
+
+def _targets(ctx: ToolContext, name: str) -> list:
+    """The running processes that are this app."""
+    import psutil
+
+    key = name.lower().strip()
+    wanted = {_stem(key), *PROCESS_NAMES.get(key, [])}
+    alias = _aliases(ctx).get(key)
+    if alias and ":" not in alias:
+        wanted |= {_stem(alias), *PROCESS_NAMES.get(_stem(alias), [])}
+    procs = []
+    for p in psutil.process_iter(["pid", "name"]):
+        if _stem(p.info["name"] or "") in wanted:
+            procs.append(p)
+    if not procs and len(_stem(key)) >= 4:  # "calculator" -> CalculatorApp: one program whose name contains it
+        near = [p for p in psutil.process_iter(["pid", "name"]) if _stem(key) in _stem(p.info["name"] or "")]
+        if len({_stem(p.info["name"] or "") for p in near}) == 1:
+            procs = near
+    return procs
+
+
 def close_app(ctx: ToolContext, name: str) -> str:
     import psutil
 
-    name_l = name.lower().removesuffix(".exe")
-    if ctx.is_windows:
-        # Without /F, taskkill closes windows the polite way: apps can still offer to save your work.
-        r = subprocess.run(["taskkill", "/IM", name_l + ".exe"], capture_output=True,
-                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        return f"Asked '{name}' to close." if r.returncode == 0 else f"Couldn't close '{name}': not running, or it refused."
-    hit = 0
-    for p in psutil.process_iter(["name"]):
-        n = (p.info["name"] or "").lower().removesuffix(".exe")
-        if n == name_l:
-            try:
+    procs = _targets(ctx, name)
+    if not procs:
+        return f"'{name}' isn't running (no program by that name)."
+    exe = procs[0].info["name"]
+    for p in procs:
+        try:
+            if ctx.is_windows:
+                # Without /F, taskkill closes windows the polite way: apps can still offer to save your work.
+                subprocess.run(["taskkill", "/PID", str(p.pid)], capture_output=True,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            else:
                 p.terminate()
-                hit += 1
-            except Exception:
-                pass
-    return f"Asked {hit} '{name}' process(es) to close." if hit else f"No running app called '{name}'."
+        except Exception:
+            pass
+    gone, alive = psutil.wait_procs(procs, timeout=3)
+    if not alive:
+        return f"Closed {name} ({exe})."
+    return (f"Asked {name} ({exe}) to close, but {len(alive)} of its windows are still open: it may be asking "
+            "to save your work. Look at the screen before trying again.")
 
 
 def focus_window(ctx: ToolContext, title: str) -> str:

@@ -1226,3 +1226,56 @@ def test_coordinate_clicks_need_a_look_at_the_screen_first(env):
     assert agent.ask("close that dialog") == "Clicked OK, sir."
     assert brain.seen[1][-1]["content"].startswith("REFUSED (not run): you haven't looked")
     assert clicks == [(650, 720)]  # only the click after the screenshot happened
+
+
+def test_retry_forces_a_tool_call_where_the_brain_allows_it(env):
+    class Forcing(FakeBrain):
+        can_require_tool = True
+
+        def chat(self, messages, tools, require_tool=False):
+            self.forced = getattr(self, "forced", []) + [require_tool]
+            return super().chat(messages, tools)
+
+    env["reg"].add(__import__("jarvis.tools.registry", fromlist=["Tool"]).Tool(
+        "list_running", "fake", {"type": "object", "properties": {}}, lambda ctx: "chrome.exe 900 MB"))
+    brain = Forcing([BrainReply("Chrome, sir."), BrainReply("", [ToolCall("1", "list_running", {})]),
+                     BrainReply("Chrome, using 900 MB.")])
+    agent = Agent(brain, env["mem"], env["reg"], env["guard"], env["ctx"], DEFAULTS)
+    assert agent.ask("Which program is using the most memory right now?") == "Chrome, using 900 MB."
+    assert brain.forced == [False, True, False]  # only the round right after the nudge
+
+
+def test_an_unchecked_look_is_not_passed_off_as_fact(env):
+    from jarvis.agent import HONEST_LOOK
+
+    agent, _ = make_agent(env, [BrainReply("The page shows 12°C."), BrainReply("It has a header and shows 12°C.")])
+    assert agent.ask("Look at the browser page and describe its layout in one sentence.") == HONEST_LOOK
+
+
+def test_close_app_finds_the_real_process_and_checks_it_closed(env, tmp_path):
+    import shutil
+    import subprocess
+    import sys
+    import time
+
+    if sys.platform == "win32":
+        pytest.skip("uses a renamed copy of sleep")
+    from jarvis.tools.apps import close_app
+
+    fake = tmp_path / "CalculatorApp"
+    shutil.copy(shutil.which("sleep"), fake)
+    proc = subprocess.Popen([str(fake), "60"])
+    try:
+        time.sleep(0.3)
+        assert close_app(env["ctx"], "Calculator") == "Closed Calculator (CalculatorApp)."
+        assert proc.wait(timeout=5) is not None
+        assert "isn't running" in close_app(env["ctx"], "Calculator")
+    finally:
+        proc.kill()
+
+
+def test_timestamps_in_file_names_are_not_hidden():
+    from jarvis.redact import redact
+
+    assert redact("3d/20261217-034606-model.png") == "3d/20261217-034606-model.png"
+    assert redact("card 4111 1111 1111 1111") == "card [hidden]"
