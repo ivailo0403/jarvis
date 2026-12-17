@@ -85,11 +85,17 @@ of reinventing them.
 - WhatsApp messages through WhatsApp Desktop (by number, never a guessed chat; Enter is pressed only
   when WhatsApp is the window in front) and calls through Phone Link
 
+## v6: business apps (built)
+- Odoo (stock and orders), Twenty (customers), Akaunting (books), Chatwoot (one inbox), Mautic and
+  listmonk (marketing, newsletters), Postiz (social posts), n8n (automations), OpenHands (coding jobs)
+- Each runs on this PC in Docker from its official compose file (127.0.0.1 only, no start at boot)
+  or in its own cloud; Apps > Business starts, stops, connects and looks inside; JARVIS calls their
+  APIs with business_call. Deleting asks; sending to customers runs when you asked for it
+- Your steps: install Docker Desktop once, make your account in each app, paste its key
+
 ## Apps that need your accounts
-Added once you create the accounts (one list, when we get there): Odoo
-(stock and orders), Twenty (customers), Akaunting (books), Chatwoot (one
-inbox), Mautic and listmonk (marketing, newsletters), Postiz (social posts),
-n8n (automations) and OpenHands (larger coding jobs). Email, WhatsApp and calls are built (above).
+Email, WhatsApp and calls are built (above), and so are the business apps: each needs your account
+inside it and its key on the Business screen.
 Telegram is built: it only needs a bot made with @BotFather and its token pasted
 on the dashboard.
 

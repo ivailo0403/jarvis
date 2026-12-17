@@ -74,6 +74,7 @@ GROUPS = [
     ("Video", {"video", "video_download"}),
     ("Store", {"calculate", "materials", "make_offer"}),
     ("Mail and people", {"mail_list", "mail_read", "mail_send", "mail_manage", "contacts", "send_whatsapp", "phone_call"}),
+    ("Business apps", {"business_apps", "business_call", "business_server"}),
     ("Documents", {"search_documents", "documents_index"}),
     ("Day", {"weather", "briefing", "remind_me", "set_timer", "reminders", "get_time"}),
     ("PC and memory", {"system_status", "run_shell", "remember", "recall", "rules"}),

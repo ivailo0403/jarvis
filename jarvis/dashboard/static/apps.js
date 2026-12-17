@@ -13,6 +13,7 @@ const LIST = [
   ["People", [["mail", "MAI", "Mail", "Read, write and sort email"],
               ["messages", "MSG", "WhatsApp and calls", "Message or ring a number"],
               ["contacts", "CON", "Contacts", "Names, emails and numbers"]]],
+  ["Business", [["business", "BIZ", "Business apps", "ERP, CRM, accounts, inbox, marketing"]]],
   ["Day", [["weather", "WEA", "Weather", "Forecast and briefing"],
            ["reminders", "REM", "Reminders", "Reminders and timers"]]],
   ["This PC", [["programs", "PRG", "Programs", "Start programs, switch windows"],
@@ -826,6 +827,144 @@ SCREENS.messages = tools => {
   wrap.append(card("Message or call", form),
     card("Before the first message", h("p", { class: "anote" }, "WhatsApp Desktop (free in the Microsoft Store) must be open once and linked to your phone. Calls ring through Phone Link with your phone paired over Bluetooth. Both are one-time steps on your side. JARVIS writes to numbers you give him and contacts you name; any other number is shown to you first.")),
     jobsBox("messages"));
+  return wrap;
+};
+
+/* ---- Business apps (Odoo, Twenty, Akaunting, Chatwoot, listmonk, Mautic, Postiz, n8n, OpenHands) ---- */
+// Find the list of records in an app's answer: [..], {data: [..]}, {data: {people: [..]}}, Mautic's {contacts: {"12": {..}}}.
+function records(d, depth) {
+  depth = depth || 0;
+  if (Array.isArray(d)) return d.length && typeof d[0] === "object" && d[0] ? d : (depth ? null : d);
+  if (!d || typeof d !== "object" || depth > 3) return null;
+  const vals = Object.values(d);
+  if (vals.length && vals.every(v => v && typeof v === "object" && !Array.isArray(v) && "id" in v)) return vals;
+  for (const k of ["data", "payload", "results", "items", "records", "result"]) if (d[k] !== undefined) { const r = records(d[k], depth + 1); if (r) return r; }
+  for (const v of vals) if (Array.isArray(v) && v.length && v[0] && typeof v[0] === "object") return v;
+  for (const v of vals) if (v && typeof v === "object" && !Array.isArray(v)) { const r = records(v, depth + 1); if (r) return r; }
+  return null;
+}
+function cellText(v) {
+  if (v == null || v === false) return "";
+  if (Array.isArray(v)) return v.length === 2 && typeof v[0] === "number" && typeof v[1] === "string" ? v[1] : v.map(cellText).filter(Boolean).join(", ");
+  if (typeof v === "object") return Object.values(v).filter(x => x != null && typeof x !== "object" && x !== "").slice(0, 3).join(" ");
+  if (typeof v === "string" && /^\d{4}-\d\d-\d\d[T ]\d\d:\d\d/.test(v)) {  // 2026-12-17T06:26:58Z -> 17 Dec 2026, 08:26
+    const d = new Date(v.replace(" ", "T"));
+    if (!isNaN(d)) return d.toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  }
+  return String(v);
+}
+const BIZCOLS = ["name", "display_name", "title", "subject", "firstname", "lastname", "email", "emails", "primaryEmail", "phone", "phones",
+  "partner_id", "status", "state", "payment_state", "amount_total", "amount", "total", "list_price", "qty_available", "subscriber_count",
+  "document_number", "due_at", "createdAt", "created_at", "date_added", "active", "type"];
+function recordTable(rows) {
+  const keys = Object.keys(rows[0] || {});
+  let cols = BIZCOLS.filter(k => keys.includes(k)).slice(0, 6);
+  if (!cols.length) cols = keys.filter(k => !/^(id|_|__)/.test(k) && cellText(rows[0][k]).length < 80).slice(0, 6);
+  const t = h("table", { class: "btable" }, h("thead", {}, h("tr", {}, cols.map(c => h("th", { scope: "col" }, c.replace(/_/g, " "))))),
+    h("tbody", {}, rows.slice(0, 60).map(r => h("tr", {}, cols.map(c => h("td", {}, cellText(r[c]).slice(0, 120)))))));
+  return h("div", { class: "btwrap" }, t, rows.length > 60 ? note(`First 60 of ${rows.length}.`) : null);
+}
+SCREENS.business = tools => {
+  const wrap = h("div");
+  if (!has("business_call")) { wrap.append(note("Business apps are off (tools: disabled has business in config.yaml).", true)); return wrap; }
+  const B = A.biz = A.biz || { open: null, data: null };
+  const grid = h("div", { class: "bizgrid" }), top = h("div"), detail = h("div");
+  tools.append(btn("Check again", () => refresh(), "sm"));
+  async function refresh() {
+    try { B.data = await api("/api/business"); } catch (e) { top.textContent = ""; top.append(card(null, note(e.message, true))); return; }
+    paint();
+  }
+  const stateOf = a => !a.stack ? ["Runs elsewhere", ""] : a.running ? ["Running", "on"] : a.installed ? ["Stopped", ""] : ["Not installed", "off"];
+  function paint() {
+    const d = B.data;
+    top.textContent = "";
+    top.append(card("Where they run", note(!d.docker
+      ? "Docker Desktop isn't installed yet. It runs these apps on this PC (each one only reachable from here). Install it once: scripts\\business\\install_docker.ps1. Apps in their own cloud work without it: just connect them."
+      : d.engine ? "Docker Desktop is running. Start an app when you need it and stop it after; the PC has 16 GB, and Postiz, Twenty and Chatwoot are the heavy ones."
+      : "Docker Desktop is installed but not running: starting an app starts it.")));
+    grid.textContent = "";
+    d.apps.forEach(a => {
+      const [st, cls] = stateOf(a);
+      const tile = h("article", { class: "biz" + (B.open === a.id ? " sel" : ""), "data-app": a.id },
+        h("div", { class: "bh" }, h("i", { class: "tag" }, a.title.slice(0, 3).toUpperCase()),
+          h("div", {}, h("b", {}, a.title), h("small", {}, a.what))),
+        h("div", { class: "bchips" }, h("span", { class: "bst " + cls }, st), h("span", { class: "bst " + (a.connected ? "on" : "") }, a.connected ? "Connected" : "Not connected")),
+        h("div", { class: "acts" },
+          btn(B.open === a.id ? "Close" : "Open screen", () => { B.open = B.open === a.id ? null : a.id; paint(); if (B.open) detail.scrollIntoView({ block: "start" }); }, "sm go"),
+          a.running || !a.stack ? btn("Open in browser", () => run("open_web", { url: a.url }, { wait: 10, quiet: true }), "sm") : null,
+          a.stack && a.running ? btn("Stop", () => server(a, "stop"), "sm") : null,
+          a.stack && !a.running && (a.installed || a.id !== "akaunting") ? btn(a.installed ? "Start" : "Install and start", () => server(a, "start"), "sm") : null,
+          a.id === "akaunting" && !a.installed ? btn("Set up", () => { B.open = a.id; paint(); detail.scrollIntoView({ block: "start" }); }, "sm") : null));
+      grid.append(tile);
+    });
+    detail.textContent = "";
+    const a = d.apps.find(x => x.id === B.open);
+    if (a) detail.append(appScreen(a));
+  }
+  async function server(a, action) {
+    say(action === "stop" ? `Stopping ${a.title}…` : a.installed ? `Starting ${a.title}…` : `Downloading and starting ${a.title}: the first time takes a few minutes.`);
+    const job = await run("business_server", { app: a.id, action }, { wait: action === "stop" ? 60 : 900 });
+    if (job && job.state !== "queued" && job.state !== "running") refresh();
+  }
+  function appScreen(a) {
+    const box = h("div");
+    if (a.id === "akaunting" && !a.installed) {
+      const f = h("form", { class: "form", onsubmit: async e => {
+        e.preventDefault(); const v = values(f);
+        try { const job = await api("/api/business/first", { app: "akaunting", ...v }); keep(job); reveal(job); f.reset(); say("Akaunting is being set up: a few minutes."); }
+        catch (err) { say(err.message, true); }
+      } }, fld("Your login email", inp("admin_email", { type: "email", required: true })),
+        fld("Your password", inp("admin_password", { type: "password", minlength: 8, required: true, autocomplete: "new-password" }), "8 or more characters. Used for this one setup and not kept by JARVIS."),
+        fld("Company name", inp("company_name", { placeholder: "Hameleon" })), fld("Company email", inp("company_email", { type: "email" })),
+        h("div", { class: "acts" }, h("button", { class: "ib go", type: "submit" }, "Install and start Akaunting")));
+      box.append(card("Akaunting's first start", note("Akaunting makes its admin login from what you type here."), f));
+    }
+    box.append(card(a.title + ": first steps", note(a.first), h("p", { class: "anote" }, "Docs: ", h("span", { class: "mono" }, a.docs))));
+    const keyIn = inp("key", { type: "password", autocomplete: "new-password", placeholder: a.connected ? "saved: paste a new one to change it" : "paste it here" });
+    const extra = [];
+    if (a.fields.includes("user")) extra.push(fld(a.auth === "token" ? "API user name" : "User (your login)", inp("user", { value: a.user })));
+    if (a.fields.includes("db")) extra.push(fld("Database name", inp("db", { value: a.db, placeholder: "the one you made in Odoo" })));
+    if (a.fields.includes("account_id")) extra.push(fld("Account number", inp("account_id", { value: a.account_id, inputmode: "numeric" }), "Fills itself in"));
+    if (a.fields.includes("company_id")) extra.push(fld("Company number", inp("company_id", { value: a.company_id || "1", inputmode: "numeric" })));
+    const conn = h("form", { class: "form", onsubmit: async e => {
+      e.preventDefault(); const v = values(conn);
+      say(`Checking ${a.title}…`);
+      try { await api("/api/business", { app: a.id, ...v }); keyIn.value = ""; say(`${a.title} is connected. JARVIS can use it now.`); refresh(); }
+      catch (err) { say(err.message, true); }
+    } }, fld("Address", inp("url", { value: a.url, inputmode: "url" }), a.stack ? "This PC's copy, or the app's cloud address" : ""),
+      a.auth !== "none" ? fld(a.auth === "basic" ? "Password" : "API key", keyIn) : null, ...extra,
+      h("div", { class: "acts" }, h("button", { class: "ib go", type: "submit" }, a.connected ? "Save and check" : "Connect"),
+        a.connected ? btn("Forget the key", async () => { try { await api("/api/business", { app: a.id, forget: true }); say(`${a.title}'s key is gone.`); refresh(); } catch (err) { say(err.message, true); } }, "sm") : null));
+    box.append(card("Connect " + a.title, note(a.key_where), conn));
+    if (a.connected && a.looks.length) {
+      const out = h("div", { class: "blook" });
+      const looks = h("div", { class: "acts" }, a.looks.map(([label, method, path, body]) => btn(label, async () => {
+        out.textContent = ""; out.append(note(`Asking ${a.title}…`));
+        const job = await run("business_call", body ? { app: a.id, method, path, body } : { app: a.id, method, path }, { wait: 40, quiet: true });
+        out.textContent = "";
+        if (!job || job.state === "failed") { out.append(note(job ? job.result.replace(/^ERROR:\s*/, "") : "It didn't run.", true)); return; }
+        let data = null; try { data = JSON.parse(job.result.slice(job.result.indexOf("\n") + 1)); } catch (e) {}
+        const rows = records(data);
+        out.append(h("h4", { class: "bh4" }, label), rows && rows.length ? recordTable(rows) : rows ? note("Nothing there yet.") : h("pre", { class: "jr" }, job.result));
+      }, "sm")));
+      box.append(card("Look inside", looks, out));
+    }
+    if (a.connected) {
+      const raw = h("form", { class: "form", onsubmit: async e => {
+        e.preventDefault(); const v = values(raw); if (!v.path) return;
+        const args = { app: a.id, method: v.method, path: v.path };
+        if (v.body) { try { args.body = JSON.parse(v.body); } catch (err) { say("The body isn't valid JSON.", true); return; } }
+        run("business_call", args, { wait: 40 });
+      } }, fld("Method", sel("method", [["GET", "GET (read)"], ["POST", "POST (create)"], ["PATCH", "PATCH (change)"], ["PUT", "PUT"], ["DELETE", "DELETE (asks first)"]], a.id === "odoo" ? "POST" : "GET")),
+        fld("Path", inp("path", { placeholder: (a.looks[0] || [])[2] || "" })), h("label", { class: "fld wide" }, h("span", {}, "Body (JSON)"), h("textarea", { name: "body", rows: 4, spellcheck: "false", placeholder: '{"name": "Petar"}' })),
+        h("div", { class: "acts" }, h("button", { class: "ib go", type: "submit" }, "Run")));
+      box.append(card("Anything else (the app's API)", raw));
+    }
+    return box;
+  }
+  wrap.append(top, card("Apps", grid), detail, jobsBox("business"));
+  if (B.data) paint();
+  refresh();
   return wrap;
 };
 

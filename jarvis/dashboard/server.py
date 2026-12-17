@@ -177,6 +177,10 @@ class Dashboard:
             return self._apps_get(path, {k: v[0] for k, v in query.items() if v})
         if path.startswith("/api/mail"):
             return self._mail_get(path, {k: v[0] for k, v in query.items() if v})
+        if path == "/api/business":
+            from ..tools.business import Business
+
+            return 200, Business(self.core.agent.ctx.data_dir).status()
         if path == "/api/contacts":
             from ..contacts import book
 
@@ -327,6 +331,32 @@ class Dashboard:
             except ValueError:
                 return 400, {"error": "The ports must be numbers."}
             return (400 if "error" in res else 200), res
+        if path == "/api/business":  # connect an app with its key (checked first), or {"app": .., "forget": true}
+            from ..tools.business import APPS, Business
+
+            app = str(body.get("app", "")).lower()
+            if app not in APPS:
+                return 400, {"error": "Unknown app."}
+            b = Business(self.core.agent.ctx.data_dir)
+            if body.get("forget"):
+                return 200, b.forget(app)
+            res = b.connect(app, str(body.get("url", "")), str(body.get("key", "")), str(body.get("user", "")),
+                            str(body.get("account_id", "")), str(body.get("db", "")), str(body.get("company_id", "")))
+            return (400 if "error" in res else 200), res
+        if path == "/api/business/first":  # Akaunting's first start: the admin login he typed, for that one start
+            from ..tools import business as bz
+
+            app = str(body.get("app", "")).lower()
+            if app != "akaunting":
+                return 400, {"error": "Only Akaunting needs this."}
+            email, pw = str(body.get("admin_email", "")).strip(), str(body.get("admin_password", ""))
+            if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email) or len(pw) < 8:
+                return 400, {"error": "Type the email you'll log in with and a password of 8 or more characters."}
+            bz.FIRST_ENV["akaunting"] = {"ADMIN_EMAIL": email, "ADMIN_PASSWORD": pw,
+                                         "COMPANY_NAME": str(body.get("company_name", "")).strip()[:80] or "My company",
+                                         "COMPANY_EMAIL": str(body.get("company_email", "")).strip()[:120] or email}
+            job = self.core.run_job("business_server", {"app": "akaunting", "action": "start"}, app="business")
+            return (400 if "error" in job else 200), job
         if path == "/api/telegram/pair":
             res = self._telegram().new_pair_code()
             return (400 if "error" in res else 200), res

@@ -1,0 +1,70 @@
+# Twenty CRM, from the official compose (twentyhq/twenty packages/twenty-docker), bound to 127.0.0.1.
+x-env: &env
+  PG_DATABASE_URL: postgres://postgres:${DB_PASSWORD:?run it from JARVIS}@db:5432/default
+  SERVER_URL: http://localhost:${PORT:-3020}
+  REDIS_URL: redis://redis:6379
+  STORAGE_TYPE: local
+  ENCRYPTION_KEY: ${ENCRYPTION_KEY:?run it from JARVIS}
+services:
+  server:
+    image: twentycrm/twenty:latest
+    stop_grace_period: 120s
+    volumes:
+      - server-local-data:/app/packages/twenty-server/.local-storage
+    ports:
+      - "127.0.0.1:${PORT:-3020}:3000"
+    environment:
+      <<: *env
+      NODE_PORT: 3000
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: curl --fail http://localhost:3000/healthz
+      interval: 5s
+      timeout: 5s
+      retries: 40
+    restart: on-failure:5
+  worker:
+    image: twentycrm/twenty:latest
+    command: ["yarn", "worker:prod"]
+    volumes:
+      - server-local-data:/app/packages/twenty-server/.local-storage
+    environment:
+      <<: *env
+      DISABLE_DB_MIGRATIONS: "true"
+      DISABLE_CRON_JOBS_REGISTRATION: "true"
+    depends_on:
+      db:
+        condition: service_healthy
+      server:
+        condition: service_healthy
+    restart: on-failure:5
+  db:
+    image: postgres:16
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    environment:
+      POSTGRES_DB: default
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?run it from JARVIS}
+    healthcheck:
+      test: pg_isready -U postgres -h localhost -d postgres
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: on-failure:5
+  redis:
+    image: redis:8
+    command: ["--maxmemory-policy", "noeviction"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: on-failure:5
+volumes:
+  db-data:
+  server-local-data:

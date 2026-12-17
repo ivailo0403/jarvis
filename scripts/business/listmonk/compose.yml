@@ -1,0 +1,41 @@
+# listmonk (newsletters and mailing lists), from the official compose, bound to 127.0.0.1.
+# The admin account is made by you on the first visit (listmonk asks for it).
+services:
+  app:
+    image: listmonk/listmonk:latest
+    ports:
+      - "127.0.0.1:${PORT:-9000}:9000"
+    depends_on:
+      db:
+        condition: service_healthy
+    command: [sh, -c, "./listmonk --install --idempotent --yes --config '' && ./listmonk --upgrade --yes --config '' && ./listmonk --config ''"]
+    environment:
+      LISTMONK_app__address: 0.0.0.0:9000
+      LISTMONK_app__root_url: http://localhost:${PORT:-9000}
+      LISTMONK_db__user: listmonk
+      LISTMONK_db__password: ${DB_PASSWORD:?run it from JARVIS}
+      LISTMONK_db__database: listmonk
+      LISTMONK_db__host: db
+      LISTMONK_db__port: 5432
+      LISTMONK_db__ssl_mode: disable
+      TZ: Europe/Sofia
+    volumes:
+      - uploads:/listmonk/uploads:rw
+    restart: on-failure:5
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: listmonk
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?run it from JARVIS}
+      POSTGRES_DB: listmonk
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U listmonk"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    volumes:
+      - listmonk-data:/var/lib/postgresql/data
+    restart: on-failure:5
+volumes:
+  listmonk-data:
+  uploads:

@@ -1,0 +1,34 @@
+# Odoo (sales, invoices, stock, CRM). Started by JARVIS: docker compose -p jarvis-odoo --env-file <data>/business/odoo.env
+# Only this PC can reach it (127.0.0.1). Containers don't restart on their own: start them from Apps > Business.
+services:
+  web:
+    image: odoo:20
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${PORT:-8069}:8069"
+    environment:
+      HOST: db
+      USER: odoo
+      PASSWORD: ${DB_PASSWORD:?run it from JARVIS}
+    volumes:
+      - odoo-data:/var/lib/odoo
+    restart: on-failure:5
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: postgres
+      POSTGRES_USER: odoo
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?run it from JARVIS}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U odoo -d postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: on-failure:5
+volumes:
+  odoo-data:
+  db-data:

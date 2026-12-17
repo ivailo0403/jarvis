@@ -194,10 +194,15 @@ of the PC that takes about a minute.
 * **WhatsApp and calls:** a message through WhatsApp Desktop (by number or a contact's name), or a
   call through Phone Link and your paired phone.
 * **Contacts:** names with email addresses and phone numbers, so "email Petar the offer" works.
+* **Business apps:** Odoo, Twenty, Akaunting, Chatwoot, listmonk, Mautic, Postiz, n8n and OpenHands.
+  Start and stop each one (they run on this PC in Docker Desktop, reachable only from here), connect
+  it with the API key you make inside it, look inside (customers, invoices, conversations,
+  subscribers...) and run any API call by hand. See [docs/BUSINESS_APPS.md](docs/BUSINESS_APPS.md).
 * **Files:** browse any folder, view pictures, play videos and sounds, read text files, open
   anything in its own program or show it in Explorer. JARVIS's data folder and files named like
   keys or password lists are never shown.
 * **Every tool:** each of JARVIS's actions, plug-ins too, with a form made from what it takes.
+  When one needs your OK (a delete, say), Allow and Refuse appear on its result card.
 * **Runs:** everything you ran from the Apps tab.
 
 Each button runs the same tool JARVIS would, through the same safety guard: the hard blocks still

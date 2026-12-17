@@ -1,0 +1,75 @@
+# Mautic (marketing automation), from the official examples/basic compose, bound to 127.0.0.1.
+# Mautic's web installer asks you for the admin account on the first visit; the database is filled in.
+x-mautic-env: &mautic-env
+  MAUTIC_DB_HOST: db
+  MAUTIC_DB_PORT: "3306"
+  MAUTIC_DB_DATABASE: mautic
+  MAUTIC_DB_USER: mautic
+  MAUTIC_DB_PASSWORD: ${DB_PASSWORD:?run it from JARVIS}
+  MAUTIC_MESSENGER_DSN_EMAIL: doctrine://default
+  MAUTIC_MESSENGER_DSN_HIT: doctrine://default
+x-mautic-volumes: &mautic-volumes
+  - mautic-config:/var/www/html/config
+  - mautic-logs:/var/www/html/var/logs
+  - mautic-files:/var/www/html/docroot/media/files
+  - mautic-images:/var/www/html/docroot/media/images
+services:
+  db:
+    image: mysql:lts
+    environment:
+      MYSQL_ROOT_PASSWORD: ${ROOT_PASSWORD:?run it from JARVIS}
+      MYSQL_DATABASE: mautic
+      MYSQL_USER: mautic
+      MYSQL_PASSWORD: ${DB_PASSWORD:?run it from JARVIS}
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: mysqladmin --user=$$MYSQL_USER --password=$$MYSQL_PASSWORD ping
+      start_period: 5s
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: on-failure:5
+  mautic_web:
+    image: mautic/mautic:latest
+    ports:
+      - "127.0.0.1:${PORT:-8090}:80"
+    volumes: *mautic-volumes
+    environment:
+      <<: *mautic-env
+    healthcheck:
+      test: curl http://localhost
+      start_period: 5s
+      interval: 5s
+      timeout: 5s
+      retries: 100
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: on-failure:5
+  mautic_cron:
+    image: mautic/mautic:latest
+    volumes: *mautic-volumes
+    environment:
+      <<: *mautic-env
+      DOCKER_MAUTIC_ROLE: mautic_cron
+    depends_on:
+      mautic_web:
+        condition: service_healthy
+    restart: on-failure:5
+  mautic_worker:
+    image: mautic/mautic:latest
+    volumes: *mautic-volumes
+    environment:
+      <<: *mautic-env
+      DOCKER_MAUTIC_ROLE: mautic_worker
+    depends_on:
+      mautic_web:
+        condition: service_healthy
+    restart: on-failure:5
+volumes:
+  mysql-data:
+  mautic-config:
+  mautic-logs:
+  mautic-files:
+  mautic-images:
