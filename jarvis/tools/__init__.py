@@ -2,7 +2,7 @@ from .guard import Guard
 from .registry import Registry, Risk, Tool, ToolContext
 
 
-NEWER = ("contacts", "mail")
+NEWER = ("contacts", "mail", "messages")
 
 
 def build_registry(cfg: dict) -> Registry:
@@ -42,6 +42,10 @@ def build_registry(cfg: dict) -> Registry:
         from . import mail
 
         mail.register(reg)
+    if "messages" in enabled:
+        from . import messages
+
+        messages.register(reg)
     if "briefing" in enabled:
         from . import briefing
 

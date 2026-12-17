@@ -11,6 +11,7 @@ const LIST = [
             ["documents", "DOC", "Documents", "Search everything you wrote"],
             ["files", "FIL", "Files", "Browse and open"]]],
   ["People", [["mail", "MAI", "Mail", "Read, write and sort email"],
+              ["messages", "MSG", "WhatsApp and calls", "Message or ring a number"],
               ["contacts", "CON", "Contacts", "Names, emails and numbers"]]],
   ["Day", [["weather", "WEA", "Weather", "Forecast and briefing"],
            ["reminders", "REM", "Reminders", "Reminders and timers"]]],
@@ -792,6 +793,32 @@ function mailConnect() {
   });
   return h("div", {}, card("Connect your mailbox", h("p", { class: "anote" }, "JARVIS reads, sorts and writes email from your own address. Gmail: turn on 2-Step Verification, then make an app password at myaccount.google.com/apppasswords. abv.bg and mail.bg: switch on IMAP in their webmail settings first."), form));
 }
+
+/* ---- WhatsApp and calls ---- */
+SCREENS.messages = tools => {
+  const wrap = h("div");
+  if (!has("send_whatsapp")) { wrap.append(note("Messages are off (tools: disabled has messages in config.yaml).", true)); return wrap; }
+  if (!A.cat.windows) wrap.append(note("WhatsApp and calls work on the Windows PC, through WhatsApp Desktop and Phone Link.", true));
+  const people = h("datalist", { id: "msgpeople" });
+  api("/api/contacts").then(d => d.contacts.filter(c => c.phone).forEach(c => people.append(h("option", { value: c.name }, c.phone)))).catch(() => {});
+  const form = h("form", { class: "form", onsubmit: e => e.preventDefault() },
+    fld("To", inp("to", { list: "msgpeople", value: A.waTo || "", placeholder: "0888 123 456, or a contact's name" }), "A name works once the contact has a number.", "wide"),
+    fld("Message", h("textarea", { name: "text", rows: 4, placeholder: "Running 10 minutes late." }), "", "wide"),
+    h("div", { class: "acts" },
+      btn("Send on WhatsApp", () => send(true), "go"), btn("Write it in WhatsApp, I'll send", () => send(false)),
+      btn("Call", async () => { const v = values(form); if (!v.to) return say("Who should I ring?", true); await run("phone_call", { to: v.to }, { wait: 15 }); })), people);
+  A.waTo = null;
+  async function send(really) {
+    const v = values(form);
+    if (!v.to || !v.text) { say(v.to ? "Write the message first." : "Who is it to?", true); return; }
+    const job = await run("send_whatsapp", { to: v.to, text: v.text, send: really }, { wait: 40 });
+    if (job && job.state === "done" && really) form.querySelector("[name=text]").value = "";
+  }
+  wrap.append(card("Message or call", form),
+    card("Before the first message", h("p", { class: "anote" }, "WhatsApp Desktop (free in the Microsoft Store) must be open once and linked to your phone. Calls ring through Phone Link with your phone paired over Bluetooth. Both are one-time steps on your side. JARVIS writes to numbers you give him and contacts you name; any other number is shown to you first.")),
+    jobsBox("messages"));
+  return wrap;
+};
 
 /* ---- Contacts ---- */
 SCREENS.contacts = tools => {
