@@ -86,7 +86,8 @@ def make_picture(ctx: ToolContext, prompt: str, width: int = 768, height: int = 
 
     with Image.open(out) as img:
         ctx.image = picture(img)
-    return f"Made a {w}x{h} picture in {seconds:.0f} s, saved to {out}. It is attached so you can check it."
+    return (f"Made a {w}x{h} picture in {seconds:.0f} s, saved to {out} (tell the user this exact folder: "
+            f"{out.parent}). It is attached so you can check it.")
 
 
 def register(reg: Registry) -> None:
