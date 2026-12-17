@@ -97,6 +97,11 @@ def bring_up(cfg: dict, dash, power, use_voice: bool) -> None:
             from ..tools import documents
 
             core.docs = documents.indexer(agent.ctx, busy=core.busy)
+        from .telegram import Telegram
+
+        core.telegram = Telegram(core, agent.ctx.data_dir)
+        if core.telegram.token():  # only once a bot is connected on the dashboard
+            core.telegram.start()
     except Exception as e:
         traceback.print_exc()
         dash.fail(f"{type(e).__name__}: {e}")

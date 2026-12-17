@@ -254,6 +254,16 @@ main{display:grid;grid-template-columns:300px minmax(0,1fr) 370px;gap:16px;paddi
         <div class="note" id="model"></div>
         <div class="grp">This PC</div>
         <div id="vitals"></div>
+        <div class="grp">Phone</div>
+        <div class="note" id="tgnote">Talk to JARVIS from your phone: make a bot with @BotFather in Telegram, then paste its token here.</div>
+        <form class="keyform" id="tgform">
+          <input id="tgkey" type="password" placeholder="Telegram bot token" aria-label="Telegram bot token" autocomplete="off" spellcheck="false">
+          <button class="ib" type="submit">Save</button>
+        </form>
+        <div class="ctl" id="tgctl" hidden>
+          <button class="ib wide" id="tgpair">Pair a phone</button>
+        </div>
+        <button class="linkbtn" type="button" id="tgoff" hidden>Disconnect Telegram</button>
         <div class="grp">Controls</div>
         <div class="ctl">
           <button class="ib wide" id="speak" aria-pressed="false">Voice replies: off</button>
@@ -310,7 +320,7 @@ const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls)
 const S = { state: "idle", services: [], vitals: null, changing: false, speak: false, voice_ready: false, voice_note: "",
             last_seconds: null, pending: [], ptt_key: "", user: "", online: false, booted: false,
             booting: false, boot_note: "", boot_error: "", browser: false, quit: false,
-            memory: "", memory_note: "", memory_warn: false, brain_mode: null, autostart: null };
+            memory: "", memory_note: "", memory_warn: false, brain_mode: null, autostart: null, telegram: null };
 const NAMES = { brain: "Brain", embed: "Memory search", memory: "Memory" };
 const WORDS = { idle: "Ready", listening: "Listening", thinking: "Thinking", speaking: "Speaking", asleep: "Asleep",
                 starting: "Starting", fault: "Not started", asking: "Your call" };
@@ -459,7 +469,21 @@ function renderBrain() {
   $("keyform").hidden = !editing;
   $("keytoggle").hidden = editing;
 }
-function renderAll() { renderRing(); renderSystems(); renderVitals(); renderControls(); renderAsks(); renderBrain(); }
+function renderPhone() {
+  const t = S.telegram || {}, on = !!t.set;
+  $("tgform").hidden = on; $("tgctl").hidden = !on; $("tgoff").hidden = !on;
+  let note = "Talk to JARVIS from your phone: make a bot with @BotFather in Telegram, then paste its token here.";
+  if (on) {
+    const bot = t.bot ? "@" + t.bot : "your bot";
+    note = t.pair_code ? `In Telegram, send ${bot} this message within 10 minutes: /pair ${t.pair_code}`
+         : t.phones ? `${bot} answers ${t.phones === 1 ? "your phone" : t.phones + " phones"}. Only paired phones get replies.`
+         : `${bot} is connected. Press Pair a phone, then send it the code.`;
+    if (t.note) note += " (" + t.note + ")";
+  }
+  $("tgnote").textContent = note;
+  $("tgpair").textContent = t.phones ? "Pair another phone" : "Pair a phone";
+}
+function renderAll() { renderRing(); renderSystems(); renderVitals(); renderControls(); renderAsks(); renderBrain(); renderPhone(); }
 
 /* ---- conversation ---- */
 function nearBottom() { const s = $("scroll"); return s.scrollHeight - s.scrollTop - s.clientHeight < 90; }
@@ -634,6 +658,16 @@ $("keyform").addEventListener("submit", async e => {
     setHint("Claude key saved on this PC.");
   } catch (err) { setHint(err.message, true); }
 });
+
+$("tgform").addEventListener("submit", async e => {
+  e.preventDefault();
+  const token = $("tgkey").value.trim();
+  if (!token) return;
+  try { S.telegram = await api("/api/telegram", { token }); $("tgkey").value = ""; renderPhone(); setHint("Telegram bot connected. Now pair your phone."); }
+  catch (err) { setHint(err.message, true); }
+});
+$("tgpair").onclick = async () => { try { S.telegram = await api("/api/telegram/pair", {}); renderPhone(); } catch (err) { setHint(err.message, true); } };
+$("tgoff").onclick = async () => { try { S.telegram = await api("/api/telegram", { token: "" }); renderPhone(); setHint("Telegram disconnected."); } catch (err) {} };
 
 $("form").addEventListener("submit", e => {
   e.preventDefault();

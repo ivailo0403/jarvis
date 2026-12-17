@@ -118,8 +118,17 @@ class Dashboard:
                 "started": core.started, "memory": getattr(core.agent.memory, "name", ""),
                 "memory_note": core.memory_note, "memory_warn": core.memory_warn,
                 "brain_mode": core.agent.brain_info(),
+                "telegram": self._telegram().status(),
             })
         return out
+
+    def _telegram(self):
+        """The phone bridge (made on first use when the dashboard didn't start one)."""
+        if self.core.telegram is None:
+            from .telegram import Telegram
+
+            self.core.telegram = Telegram(self.core, self.core.agent.ctx.data_dir)
+        return self.core.telegram
 
     def get(self, path: str, query: dict[str, list[str]]) -> tuple[int, Any]:
         if path == "/api/status":
@@ -173,6 +182,12 @@ class Dashboard:
             return 200, info
         if path == "/api/brain/key":  # {"key": "sk-ant-..."} saves it for JARVIS alone; {"key": ""} removes it
             return self._claude_key(str(body.get("key", "")).strip())
+        if path == "/api/telegram":  # {"token": "123:AA..."} connects a bot; {"token": ""} disconnects it
+            res = self._telegram().set_token(str(body.get("token", "")))
+            return (400 if "error" in res else 200), res
+        if path == "/api/telegram/pair":
+            res = self._telegram().new_pair_code()
+            return (400 if "error" in res else 200), res
         if path == "/api/autostart":  # {"on": true|false}
             from .. import autostart
 

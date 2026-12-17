@@ -132,6 +132,8 @@ class Core:
         self.notifier = None  # set to the tray icon's notify when there is one
         self.power = None  # the helper servers (power.py), set by the dashboard: lets a stopped brain be restarted
         self.docs = None  # the document indexer (tools/documents.py), started by the dashboard
+        self.telegram = None  # the phone bridge (telegram.py), started by the dashboard
+        self.source = ""  # where the request being answered came from: text, voice, telegram
         if agent.registry.get("remind_me") is not None:  # reminders and timers are given while the dashboard runs
             from .. import reminders
 
@@ -251,7 +253,7 @@ class Core:
         entry = {"event": threading.Event(), "allow": False, "summary": summary}
         self._pending[cid] = entry
         self.hub.publish({"type": "confirm", "id": cid, "summary": summary})
-        if self.speak_enabled and self.speaker:
+        if self.speak_enabled and self.speaker and self.source != "telegram":  # he isn't at the PC
             key = str(self.cfg.get("voice", {}).get("push_to_talk_key", "") or "").replace("_", " ")
             how = f"Hold {key} and say yes or no." if key else "Say yes or no."
             self.say(f"May I? {_spoken(summary)}. {how}", wait=False)
@@ -351,6 +353,7 @@ class Core:
 
     def _answer(self, text: str, source: str) -> dict[str, Any]:
         """Runs on the agent's thread, with the chat lock held; releases it when done."""
+        self.source = source
         try:
             self.add("user", text, source=source)
             cmd, _, rest = text.partition(" ")
@@ -387,10 +390,11 @@ class Core:
                 answer = f"Something went wrong: {type(e).__name__}: {e}"
             self.last_seconds = round(time.time() - started, 1)
             self.add("jarvis", answer, seconds=self.last_seconds, by=self.agent.answered_by)
-            if not stopped and not self._stop.is_set():  # a newer question is waiting: don't read this one out
+            if not stopped and not self._stop.is_set() and source != "telegram":  # a newer question waits, or he's away
                 self.say(answer, wait=False)
             return {"answer": answer, "seconds": self.last_seconds, "stopped": stopped}
         finally:
+            self.source = ""
             self._stop.clear()
             self._chat_lock.release()
             if self.state == "thinking":
@@ -502,6 +506,8 @@ class Core:
             self.clock.stop()
         if self.docs is not None:
             self.docs.stop()
+        if self.telegram is not None:
+            self.telegram.stop()
         self.stop()
 
         def run() -> None:

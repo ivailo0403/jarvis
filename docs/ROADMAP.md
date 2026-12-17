@@ -80,8 +80,9 @@ of reinventing them.
 Added once you create the accounts (one list, when we get there): Odoo
 (stock and orders), Twenty (customers), Akaunting (books), Chatwoot (one
 inbox), Mautic and listmonk (marketing, newsletters), Postiz (social posts),
-n8n (automations), OpenHands (larger coding jobs), messaging JARVIS from
-Telegram or WhatsApp, calls and email.
+n8n (automations), OpenHands (larger coding jobs), WhatsApp, calls and email.
+Telegram is built: it only needs a bot made with @BotFather and its token pasted
+on the dashboard.
 
 ## Separate module: security lab
 Its own module, added after v1 works, inside a Kali Linux virtual machine,
