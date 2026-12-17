@@ -324,10 +324,13 @@ def test_embedder_retries_a_too_long_passage_shorter(monkeypatch):
 
 def test_embedder_comes_from_the_embed_service(tmp_path: Path):
     (tmp_path / "llm.key").write_text("k123\n", encoding="utf-8")
-    cfg = {**DEFAULTS, "services": [{"name": "embed", "health": "http://127.0.0.1:8081/health",
-                                     "command": ["llama-server", "-m", "{root}/models/Qwen3-Embedding-0.6B-Q8_0.gguf",
-                                                 "--embedding", "--api-key-file", "{data}/llm.key"]}]}
-    e = D.embedder_for(cfg, tmp_path)
+    cfg = {**DEFAULTS, "paths": {**DEFAULTS["paths"], "data": str(tmp_path)},
+           "services": [{"name": "embed", "health": "http://127.0.0.1:8081/health",
+                         "command": ["llama-server", "-m", "{root}/models/Qwen3-Embedding-0.6B-Q8_0.gguf",
+                                     "--embedding", "--api-key-file", "{data}/llm.key"]}]}
+    sandbox = tmp_path / "drive-test-data"  # a test drive's own data folder: the server's key is still the live one
+    sandbox.mkdir()
+    e = D.embedder_for(cfg, sandbox)
     assert e.url == "http://127.0.0.1:8081/v1"
     assert e.headers == {"Authorization": "Bearer k123"}
     assert e.query_prefix == D.QWEN_QUERY

@@ -89,7 +89,8 @@ TASKS = [
     # could close a note the user has open.
     Task("Open the Calculator.", used("open_app"), new=True),
     Task("Close the Calculator.", used("close_app", lambda a, d: any(r.startswith("Closed") for r in d.results)), after=(9,)),
-    Task("Search the web: how tall is the Burj Khalifa?", has("828"), new=True),
+    Task("Search the web: how tall is the Burj Khalifa?",  # 828 m to the roof, 829.8 m to the tip
+         lambda a, d: bool(re.search(r"\b82[89](?:[.,]\d)?\s*m|\b830\s*m", a)), new=True),
     Task("On Wikipedia, in what year was the Eiffel Tower completed?", has("1889"), new=True),
     Task("Open the BBC weather page for Sofia and tell me tomorrow's highest temperature.",
          used("browser_", lambda a, d: bool(re.search(r"-?\d+\s*°|\d+\s*degrees", a)) and not CANT.search(a)), new=True),
