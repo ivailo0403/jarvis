@@ -73,7 +73,12 @@ def parse_openai_reply(data: dict[str, Any]) -> BrainReply:
         calls.append(ToolCall(id=raw.get("id") or uuid.uuid4().hex[:8], name=fn.get("name", ""), arguments=args))
     # With thinking on, servers normally return the reasoning separately; drop it if it came inline.
     text = re.sub(r"^.*?</think>", "", msg.get("content") or "", flags=re.S) if "</think>" in (msg.get("content") or "") else msg.get("content") or ""
-    return BrainReply(text=text.strip(), tool_calls=calls)
+    u, t = data.get("usage") or {}, data.get("timings") or {}
+    usage = {"model": str(data.get("model") or ""), "cloud": False, "in": int(u.get("prompt_tokens") or 0),
+             "out": int(u.get("completion_tokens") or 0), "cache_read": int(t.get("cache_n") or 0)}
+    if t.get("predicted_per_second"):
+        usage["tps"] = round(float(t["predicted_per_second"]), 1)
+    return BrainReply(text=text.strip(), tool_calls=calls, usage=usage if (u or t) else None)
 
 
 class OpenAICompatBrain:

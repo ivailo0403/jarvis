@@ -40,6 +40,9 @@ class BrainReply:
     # The backend's own record of the turn, sent back unchanged on the next call (Claude's
     # reasoning blocks). None for backends that need nothing more than text and tool calls.
     raw: list[dict[str, Any]] | None = None
+    # Tokens and model for the speed-and-cost meter: {"model", "in", "out", "cache_read", "cache_write",
+    # "cloud": bool, "tps": tokens a second}. None when the backend didn't say.
+    usage: dict[str, Any] | None = None
 
 
 NO_SIGHT = "(A picture was taken, but this brain can't see pictures.)"

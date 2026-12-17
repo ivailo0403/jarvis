@@ -19,6 +19,7 @@ const LIST = [
   ["Day", [["weather", "WEA", "Weather", "Forecast and briefing"],
            ["reminders", "REM", "Reminders", "Reminders and timers"]]],
   ["This PC", [["programs", "PRG", "Programs", "Start programs, switch windows"],
+               ["usage", "SPD", "Speed and cost", "How fast it answers, what Claude costs"],
                ["tools", "ALL", "Every tool", "All of JARVIS's actions, plug-ins too"],
                ["runs", "RUN", "Runs", "Everything you ran from here"]]],
 ];
@@ -994,7 +995,9 @@ function niceMax(v) {
   return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 2.5 ? 2.5 : m <= 5 ? 5 : 10) * p;
 }
 // Sales per day as columns: one series, so no legend; the hover tip and the table view carry every value.
-function dayChart(rows, cur) {
+function dayChart(rows, cur, fmt, what) {
+  what = what || "Sales";
+  const f = fmt || ((v, compact) => fmtMoney(v, cur, compact));
   const box = h("div", { class: "schart" }), tip = h("div", { class: "tip", hidden: true, role: "status" });
   let table = false;
   const toggle = btn("Show as table", () => { table = !table; toggle.textContent = table ? "Show as chart" : "Show as table"; draw(); }, "sm");
@@ -1003,16 +1006,16 @@ function dayChart(rows, cur) {
   function draw() {
     box.textContent = ""; box.append(h("div", { class: "cardtools" }, toggle));
     if (table) {
-      box.append(simpleTable(["Day", "Sales"], rows.map(r => h("tr", {}, h("td", {}, dayLong(r.day)), numTd(fmtMoney(r.amount, cur)))), [1]));
+      box.append(simpleTable(["Day", what], rows.map(r => h("tr", {}, h("td", {}, dayLong(r.day)), numTd(f(r.amount)))), [1]));
       return;
     }
     const W = Math.max(320, Math.round(box.clientWidth || 700)), H = 210, pl = 58, pr = 8, pt = 10, pb = 26;
     const n = rows.length, band = (W - pl - pr) / n, bw = Math.max(2, Math.min(24, band - 2));
     const top = niceMax(Math.max(...rows.map(r => r.amount))), y = v => pt + (H - pt - pb) * (1 - v / top);
-    const svg = sv("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `Sales per day, ${dayLong(rows[0].day)} to ${dayLong(rows[n - 1].day)}` });
+    const svg = sv("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `${what} per day, ${dayLong(rows[0].day)} to ${dayLong(rows[n - 1].day)}` });
     [0, top / 2, top].forEach(v => {
       svg.append(sv("line", { class: "sgrid", x1: pl, x2: W - pr, y1: Math.round(y(v)) + .5, y2: Math.round(y(v)) + .5 }));
-      svg.append(sv("text", { class: "saxis", x: pl - 8, y: y(v) + 4, "text-anchor": "end" }, fmtMoney(v, cur, true)));
+      svg.append(sv("text", { class: "saxis", x: pl - 8, y: y(v) + 4, "text-anchor": "end" }, f(v, true)));
     });
     const short = n > 7 || band < 46, every = Math.max(1, Math.ceil((short ? 26 : 46) / band), n > 10 ? Math.ceil(n / 8) : 1);
     rows.forEach((r, i) => {
@@ -1026,7 +1029,7 @@ function dayChart(rows, cur) {
         bar = sv("path", { class: "sbar", d: `M${x},${base}V${yv + rr}Q${x},${yv} ${x + rr},${yv}H${x + bw - rr}Q${x + bw},${yv} ${x + bw},${yv + rr}V${base}Z` });
         svg.append(bar);
       }
-      const label = `${dayLong(r.day)}: ${fmtMoney(r.amount, cur)}`;
+      const label = `${dayLong(r.day)}: ${f(r.amount)}`;
       const hit = sv("rect", { class: "shit", x: pl + band * i, y: pt, width: band, height: H - pt - pb, tabindex: 0, "aria-label": label });
       const show = () => { if (bar) bar.classList.add("on"); tip.textContent = label; tip.hidden = false;
         tip.style.left = Math.min(W - 70, Math.max(70, x + bw / 2)) + "px"; tip.style.top = (Math.min(yv, base - 2) - 6) + "px"; };
@@ -1056,7 +1059,7 @@ SCREENS.shop = tools => {
     else if (fresh) say("Asking the apps again…");
     try { st.data = await api(`/api/shop?period=${st.period}&low=${st.low}` + (fresh ? "&fresh=1" : "")); }
     catch (e) { body.textContent = ""; body.append(card(null, note("Couldn't read the shop: " + e.message, true))); return; }
-    if (fresh) say("Up to date.");
+    if (fresh) say("");
     paint();
   }
   function paint() {
@@ -1139,6 +1142,40 @@ SCREENS.shop = tools => {
   wrap.append(body);
   if (st.data && st.data.period === st.period) paint();
   refresh(false);
+  return wrap;
+};
+
+/* ---- Speed and cost: how fast JARVIS answers and what the Claude brain costs ---- */
+const fmtUsd = v => !v ? "$0" : v < 0.01 ? "$" + v.toFixed(4) : "$" + v.toFixed(2);
+const fmtTok = n => n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1000 ? (n / 1000).toFixed(n >= 1e4 ? 0 : 1) + "k" : String(n || 0);
+SCREENS.usage = tools => {
+  const wrap = h("div"), st = A.usage = A.usage || { period: "7d" };
+  const seg = h("div", { class: "segctl", role: "group", "aria-label": "Period" },
+    SHOP_PERIODS.map(([v, l]) => h("button", { type: "button", class: "ib sm", "aria-pressed": String(st.period === v), onclick: () => { st.period = v; refresh(); } }, l)));
+  tools.append(seg, btn("Refresh", () => refresh(), "sm"));
+  const body = h("div");
+  async function refresh() {
+    seg.querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-pressed", String(SHOP_PERIODS[i][0] === st.period)));
+    let d;
+    try { d = await api("/api/usage?period=" + st.period); } catch (e) { body.textContent = ""; body.append(card(null, note(e.message, true))); return; }
+    body.textContent = "";
+    if (!d.requests) { body.append(card("Nothing yet", note(`No questions ${d.label.toLowerCase()} yet. Every answer adds its time, tokens and cost here.`))); return; }
+    body.append(card("Answers",
+      h("div", { class: "shero" }, h("div", { class: "shnum" }, String(d.requests)), h("div", { class: "shsub" }, `request${d.requests === 1 ? "" : "s"}, ${d.label.toLowerCase()}`)),
+      h("div", { class: "sstats" }, stat("Half answered within", d.median_s + " s"), stat("9 in 10 within", d.p90_s + " s"),
+        stat("Claude cost", fmtUsd(d.cost)), stat("Tokens", fmtTok(d.tokens)), d.saved ? stat("Saved by shrinking", "≈" + fmtTok(Math.round(d.saved / 4)) + " tokens") : null),
+      d.cost && d.by_day.length > 1 ? dayChart(d.by_day.map(x => ({ day: x.day, amount: x.cost })), "USD", fmtUsd, "Claude cost") : null));
+    body.append(card("Per brain", simpleTable(["Brain", "Requests", "Typical time", "Tokens in", "Tokens out", "From cache", "Speed", "Cost"],
+      d.brains.map(b => h("tr", {}, h("td", {}, b.name), numTd(String(b.requests)), numTd(b.median_s + " s"), numTd(fmtTok(b.in)), numTd(fmtTok(b.out)),
+        numTd(fmtTok(b.cache_read)), numTd(b.tps ? b.tps + " tok/s" : ""), numTd(fmtUsd(b.cost)))), [1, 2, 3, 4, 5, 6, 7], true),
+      note("Costs are estimates from Anthropic's prices per million tokens, in US dollars. The local model costs nothing.")));
+    body.append(card("Slowest answers", simpleTable(["When", "Took", "Thinking", "Tools", "Rounds", "Brain"],
+      d.slowest.map(r => h("tr", {}, h("td", {}, new Date(r.ts * 1000).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })),
+        numTd(r.seconds + " s"), numTd((r.brain_s || 0) + " s"), numTd((r.tool_s || 0) + " s"), numTd(String(r.rounds || 0)), h("td", {}, r.name))), [1, 2, 3, 4], true),
+      note("Thinking is the time the brain took; Tools is the time the steps took (opening programs, the browser, downloads).")));
+  }
+  wrap.append(body);
+  refresh();
   return wrap;
 };
 

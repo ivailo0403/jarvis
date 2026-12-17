@@ -97,6 +97,15 @@ of reinventing them.
   APIs with business_call. Deleting asks; sending to customers runs when you asked for it
 - Your steps: install Docker Desktop once, make your account in each app, paste its key
 
+## v7: speed and cost (built)
+- Every answer is timed and its tokens counted; Claude answers are priced from the model's own rates
+  (data/usage.jsonl, never the words themselves). Apps > Speed and cost shows the median, the slowest
+  answers, each brain's speed and Claude's cost per day; JARVIS answers "what did Claude cost this week?"
+  with usage_report
+- Tool output is shrunk before the brain reads it: progress bars and redrawn lines dropped, "already
+  installed" lines counted, repeats collapsed, pretty JSON made compact, and only very long output cut
+  in the middle (the start and the end stay)
+
 ## Apps that need your accounts
 Email, WhatsApp and calls are built (above), and so are the business apps: each needs your account
 inside it and its key on the Business screen.

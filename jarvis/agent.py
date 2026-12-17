@@ -10,8 +10,9 @@ import re
 import time
 from typing import Any, Callable
 
-from . import journal, settings
+from . import journal, settings, usage
 from .journal import Diary, Skills, worked_steps
+from .shrink import noisy, shrink
 from .brain import Brain, BrainError
 from .memory import Memory
 from .tools import Guard, Registry, ToolContext
@@ -68,6 +69,11 @@ class Agent:
         self.skills = Skills(ctx.data_dir / "skills.json") if cfg.get("skills", True) else None
         if self.diary is not None and self.skills is not None and registry.get("read_diary") is None:
             journal.register(registry, self.diary, self.skills)
+        # Speed and cost of every request (data/usage.jsonl), and the last one for the dashboard.
+        self.usage = usage.UsageLog(ctx.data_dir / "usage.jsonl") if cfg.get("usage_log", True) else None
+        self.last_meter: dict[str, Any] | None = None
+        if self.usage is not None and registry.get("usage_report") is None:
+            usage.register(registry, self.usage)
 
     def set_brain(self, mode: str | None = None, model: str | None = None) -> dict[str, Any]:
         """Switch brains (from the dashboard or /brain). Remembered across restarts."""
@@ -230,6 +236,8 @@ class Agent:
         answer = ""
         worked = False  # True only when the brain gave a final answer (not stuck, offline or out of steps)
         began = time.monotonic()
+        meter = usage.Meter()
+        self.last_meter = None
         aside: list[str] = []  # what the model wrote next to its tool calls
         start = len(self.history) - 1
         loops = Loops()
@@ -241,10 +249,12 @@ class Agent:
             # Right after being sent back for answering without a tool, a brain that can be made to
             # call one is (llama.cpp: tool_choice "required").
             force = nudged and not _used_tools(self.history[start + 1:]) and getattr(brain, "can_require_tool", False)
+            asked = time.monotonic()
             try:
                 with _thinking(brain, loops.idle >= THINK_AFTER):
                     reply = (brain.chat([system, *self.history], tools, require_tool=True) if force
                              else brain.chat([system, *self.history], tools))
+                meter.brain(time.monotonic() - asked, reply.usage, getattr(brain, "model", "") or getattr(brain, "label", ""))
             except BrainError as e:
                 if mode == "auto" and brain is self.brain and cloud_ready:
                     brain = self.cloud
@@ -307,10 +317,14 @@ class Agent:
                     result = f"ERROR: there is no tool called {call.name}."
                 else:
                     self.on_tool(call.name, tool.summary(call.arguments))
+                    ran = time.monotonic()
                     result = self.guard.run(tool, call.arguments)
                     result = loops.check(call, result)
+                    raw_len = len(result)
+                    result = shrink(result, squeezable=noisy(call.name))  # rtk-style: noise out, long output cut
+                    meter.tool(time.monotonic() - ran, raw_len, len(result))
                 if len(result) > 4000:
-                    result = result[:4000] + "\n...[truncated]"
+                    result = shrink(result, squeezable=False)
                 results.append(result)
                 msg = {"role": "tool", "name": call.name, "tool_call_id": call.id, "content": result}
                 pic = self._take_picture()
@@ -334,6 +348,12 @@ class Agent:
             self.history.append({"role": "assistant", "content": answer})
 
         self.memory.record("assistant", answer)
+        try:
+            self.last_meter = meter.done(self.answered_by or "", worked)
+            if self.usage is not None:
+                self.usage.add(self.last_meter)
+        except Exception as e:  # the meter never costs an answer
+            log.warning("usage meter: %s", e)
         self._note(text, answer, self.history[start:], worked, time.monotonic() - began)
         self._trim()
         return answer

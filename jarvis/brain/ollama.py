@@ -56,7 +56,13 @@ def parse_ollama_reply(data: dict[str, Any]) -> BrainReply:
             except json.JSONDecodeError:
                 args = {"_raw": args}
         calls.append(ToolCall(id=raw.get("id") or uuid.uuid4().hex[:8], name=fn.get("name", ""), arguments=args))
-    return BrainReply(text=(msg.get("content") or "").strip(), tool_calls=calls)
+    usage = None
+    if data.get("eval_count") is not None:
+        usage = {"model": str(data.get("model") or ""), "cloud": False, "in": int(data.get("prompt_eval_count") or 0),
+                 "out": int(data.get("eval_count") or 0)}
+        if data.get("eval_duration"):
+            usage["tps"] = round(int(data["eval_count"]) / (int(data["eval_duration"]) / 1e9), 1)
+    return BrainReply(text=(msg.get("content") or "").strip(), tool_calls=calls, usage=usage)
 
 
 class OllamaBrain:

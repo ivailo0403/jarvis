@@ -55,8 +55,10 @@ Say "Using $vbox"
 Say "Finding the current Kali VirtualBox image..."
 $sumsUrl = "$KaliBase/SHA256SUMS"
 $sums = (Invoke-WebRequest -Uri $sumsUrl -UseBasicParsing).Content
+# The server sends SHA256SUMS as a binary type, so Content can be a byte[]: decode it.
+if ($sums -is [byte[]]) { $sums = [Text.Encoding]::UTF8.GetString($sums) }
 # pick the 7z VirtualBox image line (amd64)
-$line = ($sums -split "`n") | Where-Object { $_ -match "virtualbox-amd64\.7z$" } | Select-Object -First 1
+$line = ($sums -split "`r?`n") | Where-Object { $_ -match "virtualbox-amd64\.7z$" } | Select-Object -First 1
 if (-not $line) { throw "Could not find a VirtualBox image in $sumsUrl . Check $KaliBase in a browser." }
 $parts = $line -split "\s+"
 $wantHash = $parts[0]
@@ -66,7 +68,13 @@ $archive = Join-Path $WorkDir $fileName
 
 if (-not (Test-Path $archive)) {
   Say "Downloading $fileName (this is several GB) ..."
-  Invoke-WebRequest -Uri $url -OutFile $archive
+  # curl.exe (built into Windows 10+) is far faster than Invoke-WebRequest and can resume.
+  if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
+    curl.exe -L --fail --retry 5 -C - -o "$archive" "$url"
+    if ($LASTEXITCODE -ne 0) { throw "Download failed (curl exit $LASTEXITCODE). Run the script again to resume." }
+  } else {
+    Invoke-WebRequest -Uri $url -OutFile $archive
+  }
 } else { Say "Archive already downloaded: $archive" }
 
 Say "Verifying SHA256 against Kali's SHA256SUMS ..."
@@ -82,14 +90,13 @@ if (-not (Test-Path $sevenZip)) {
   Warn "7-Zip not found; installing with winget."
   winget install --id 7zip.7zip -e --accept-source-agreements --accept-package-agreements
 }
-Say "Extracting the image ..."
-& $sevenZip x -y -o"$WorkDir" "$archive" | Out-Null
-$vbox_image = Get-ChildItem -Path $WorkDir -Recurse -Include *.vbox,*.ova | Select-Object -First 1
-if (-not $vbox_image) { throw "No .vbox/.ova found after extraction in $WorkDir." }
-
 if ((& $vbox list vms) -match [regex]::Escape($VmName)) {
-  Warn "A VM named $VmName already exists; skipping import. Delete it in VirtualBox to re-import."
+  Warn "A VM named $VmName already exists; skipping extract + import. Delete it in VirtualBox to re-import."
 } else {
+  Say "Extracting the image ..."
+  & $sevenZip x -y -o"$WorkDir" "$archive" | Out-Null
+  $vbox_image = Get-ChildItem -Path $WorkDir -Recurse -Include *.vbox,*.ova | Select-Object -First 1
+  if (-not $vbox_image) { throw "No .vbox/.ova found after extraction in $WorkDir." }
   Say "Registering the VM ..."
   if ($vbox_image.Extension -eq ".ova") {
     & $vbox import "$($vbox_image.FullName)" --vsys 0 --vmname $VmName
@@ -103,11 +110,13 @@ if ((& $vbox list vms) -match [regex]::Escape($VmName)) {
 Say "Configuring isolation and SSH forward 127.0.0.1:$SshPort -> VM:22 ..."
 & $vbox modifyvm $VmName --memory $MemoryMB --cpus $Cpus
 & $vbox modifyvm $VmName --nic1 nat
-& $vbox modifyvm $VmName --natpf1 "delete ssh" 2>$null
+# No old rule on a fresh VM: VBoxManage then writes to stderr, which PowerShell 5 would treat as fatal.
+try { & $vbox modifyvm $VmName --natpf1 "delete ssh" 2>$null } catch { }
 & $vbox modifyvm $VmName --natpf1 "ssh,tcp,127.0.0.1,$SshPort,,22"
 # a second, host-only adapter is the "lab network" you scan (your own machines live here)
-if (-not ((& $vbox list hostonlyifs) -match "vboxnet")) { & $vbox hostonlyif create | Out-Null }
-$hostonly = ((& $vbox list hostonlyifs) -split "`n" | Where-Object { $_ -match "^Name:" } | Select-Object -First 1) -replace "^Name:\s+",""
+# (On Windows these are "VirtualBox Host-Only Ethernet Adapter", on Linux/macOS "vboxnetN".)
+if (-not ((& $vbox list hostonlyifs) -match "^Name:")) { try { & $vbox hostonlyif create | Out-Null } catch { Warn "Could not create a host-only adapter: $_" } }
+$hostonly = ((& $vbox list hostonlyifs) -split "`r?`n" | Where-Object { $_ -match "^Name:" } | Select-Object -First 1) -replace "^Name:\s+",""
 if ($hostonly) { & $vbox modifyvm $VmName --nic2 hostonly --hostonlyadapter2 "$($hostonly.Trim())" }
 
 # ---- 5. SSH key for JARVIS ---------------------------------------------------
@@ -131,12 +140,11 @@ NEXT (one-time, inside the VM the first time):
 Get-Content "$key.pub"
 Write-Host @"
   2. Then from Windows test:  ssh -i "$key" -p $SshPort jarvis@127.0.0.1 "echo ok"
-  3. In config.yaml set:
+  3. In config.yaml, fill in the vm block (the security tools are already on):
        security:
-         enabled: true
          vm: { host: 127.0.0.1, port: $SshPort, user: jarvis, key: data/security/kali_id_ed25519 }
-     and add "security" to tools.enabled.
-  4. In JARVIS:  "check the lab"  ->  lab_status should list the tools as installed.
+     (Setting security.vm.host is what turns the lab on. To hide it, add "security" to tools.disabled.)
+  4. In JARVIS, or on the dashboard (Apps > Security lab): "check the lab" -> lab_status lists the tools.
 
 WiFi note: airodump/aircrack need a USB WiFi adapter that supports monitor mode,
 passed through to the VM (VirtualBox Extension Pack + USB filter). The built-in

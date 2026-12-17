@@ -166,8 +166,9 @@ class ClaudeBrain:
             raise
         except Exception as e:  # network, sign-in, credit, rate limit
             raise BrainError(f"Claude API error: {_short(e)}") from e
+        usage = _usage(resp, self.model)
         if resp.stop_reason == "refusal":
-            return BrainReply(text="Claude declined to help with that one.")
+            return BrainReply(text="Claude declined to help with that one.", usage=usage)
         text, calls, raw = [], [], []
         for block in resp.content:
             raw.append(block.to_dict(mode="json") if hasattr(block, "to_dict") else dict(block))
@@ -175,7 +176,16 @@ class ClaudeBrain:
                 text.append(block.text)
             elif block.type == "tool_use":
                 calls.append(ToolCall(id=block.id, name=block.name, arguments=dict(block.input or {})))
-        return BrainReply(text="\n".join(text).strip(), tool_calls=calls, raw=_echo(raw))
+        return BrainReply(text="\n".join(text).strip(), tool_calls=calls, raw=_echo(raw), usage=usage)
+
+
+def _usage(resp: Any, model: str) -> dict[str, Any]:
+    """Tokens as Claude counted them, for the meter (the model that answered: a fallback may differ)."""
+    u = getattr(resp, "usage", None)
+    n = lambda name: int(getattr(u, name, 0) or 0) if u is not None else 0  # noqa: E731
+    return {"model": str(getattr(resp, "model", "") or model), "cloud": True, "in": n("input_tokens"),
+            "out": n("output_tokens"), "cache_read": n("cache_read_input_tokens"),
+            "cache_write": n("cache_creation_input_tokens")}
 
 
 def _short(e: Exception) -> str:
