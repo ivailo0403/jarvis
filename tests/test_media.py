@@ -375,12 +375,19 @@ def test_motion_renders_a_title_card_with_the_hyperframes_cli(tmp_path):
     # stand-ins for node, ffmpeg, and the hyperframes CLI (the last writes the -o file)
     node_p = script(tmp_path / "nodejs" / "node", "print('v22.19.0')")
     ff = script(tmp_path / "ff" / "bin" / "ffmpeg", "print('ffmpeg')")
+    # The fake CLI enforces what the real HyperFrames runtime needs, so a regression fails the test:
+    # a root data-duration, and a timeline registered synchronously (not inside DOMContentLoaded, which
+    # the runtime probes before it would fire -> "zero duration" failure).
     hf = script(tmp_path / "hf" / "hyperframes", """
-import sys
+import re, sys
 a = sys.argv
 comp = a[a.index('-c') + 1]; out = a[a.index('-o') + 1]
 assert a[a.index('--fps') + 1] == '24'
-assert 'data-composition-id' in open(comp, encoding='utf-8').read()
+page = open(comp, encoding='utf-8').read()
+assert 'data-composition-id' in page
+assert re.search(r'data-composition-id[^>]*data-duration="\\d', page), 'root div needs data-duration'
+assert 'DOMContentLoaded' not in page, 'timeline must be built synchronously'
+assert '__timelines' in page
 open(out, 'wb').write(b'\\x00\\x00\\x00\\x18ftypmp42' + b'0' * 4000)
 """)
     ctx = make_ctx(tmp_path, programs={"node": str(node_p), "ffmpeg": str(ff), "hyperframes": str(hf)})
@@ -393,6 +400,27 @@ open(out, 'wb').write(b'\\x00\\x00\\x00\\x18ftypmp42' + b'0' * 4000)
     assert made and made[0].stat().st_size > 1000
     html = (ctx.workspace / "motion").glob("*.html").__next__().read_text(encoding="utf-8")
     assert "Hameleon" in html and "__timelines" in html
+    assert 'data-duration=' in html and "DOMContentLoaded" not in html
+
+
+def test_motion_injects_a_duration_into_a_composition_that_forgot_one(tmp_path, monkeypatch):
+    from jarvis.tools import motion
+
+    monkeypatch.setattr(motion, "node", lambda cfg: "node")
+    monkeypatch.setattr(motion, "ffmpeg", lambda cfg: "ffmpeg")
+    monkeypatch.setattr(motion, "runner", lambda cfg: ["hyperframes"])
+    captured = {}
+    monkeypatch.setattr(motion.progs, "run",
+                        lambda argv, **k: captured.update(page=Path(argv[argv.index("-c") + 1]).read_text(encoding="utf-8")) or (1, ""))
+    ctx = make_ctx(tmp_path)
+    bare = '<!doctype html><html><body><div id="main" data-composition-id="main" data-width="1280" data-height="720"><h1>x</h1></div></body></html>'
+    motion.motion_make(ctx, html=bare, seconds=7)
+    assert 'data-duration="7.00"' in captured["page"]
+    # a composition that already sets its own duration is left alone
+    captured.clear()
+    good = bare.replace('data-height="720"', 'data-height="720" data-duration="3"')
+    motion.motion_make(ctx, html=good, seconds=7)
+    assert 'data-duration="3"' in captured["page"] and 'data-duration="7' not in captured["page"]
 
 
 def test_motion_says_what_is_missing_when_a_program_is_absent(tmp_path, monkeypatch):

@@ -41,12 +41,14 @@ def find(cfg: dict, key: str, patterns: list[str], names: list[str]) -> str | No
 
 
 def run(argv: list[str], timeout: float = 600, cwd: str | None = None, env: dict | None = None,
-        stopped=None, stderr: bool = True) -> tuple[int, str]:
+        stopped=None, stderr: bool = True, encoding: str | None = None) -> tuple[int, str]:
     """Run a program without a window; returns (exit code, output). A Stop press ends it early.
-    stderr=False: only what it prints to stdout (its warnings and notices are dropped)."""
+    stderr=False: only what it prints to stdout (its warnings and notices are dropped).
+    encoding: force the decoding of its output (e.g. "utf-8" for Node tools that print UTF-8 regardless
+    of the Windows console code page); leave None to use the system locale."""
     kwargs: dict[str, Any] = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
     proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT if stderr else subprocess.DEVNULL, stdin=subprocess.DEVNULL, cwd=cwd,
-                            env={**os.environ, **(env or {})}, text=True, errors="replace", **kwargs)
+                            env={**os.environ, **(env or {})}, text=True, errors="replace", encoding=encoding, **kwargs)
     import time
 
     end = time.time() + timeout
