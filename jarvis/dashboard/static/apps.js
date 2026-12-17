@@ -136,7 +136,16 @@ function jobCard(j) {
     h("span", { class: "st", "data-since": live && j.started ? j.started : null },
       STATES[j.state] || j.state, j.seconds != null ? `, ${j.seconds} s` : "", live && j.started ? h("i", { class: "el" }) : null),
     live ? btn("Cancel", async () => { try { await api("/api/job/cancel", { id: j.id }); } catch (e) {} }, "sm") : null);
-  const box = h("article", { class: "job " + j.state, "data-job": j.id }, head);
+  const box = h("article", { class: "job " + j.state + (j.ask && live ? " asking" : ""), "data-job": j.id }, head);
+  if (j.ask && live) {  // the "may I?" for this run, right here (it also shows on the Assistant tab)
+    const answer = allow => async () => {
+      box.querySelectorAll(".jask button").forEach(b => b.disabled = true);
+      try { await api("/api/confirm", { id: j.ask.id, allow }); } catch (e) { say(e.message, true); }
+    };
+    box.append(h("div", { class: "jask", role: "group", "aria-label": "Needs your OK" },
+      h("span", {}, "Needs your OK: ", h("b", {}, j.ask.summary)),
+      btn("Allow", answer(true), "sm go"), btn("Refuse", answer(false), "sm")));
+  }
   const text = (j.result || "").trim();
   if (text) {
     if (text.length > 700) box.append(h("details", {}, h("summary", {}, text.slice(0, 260).trim() + "…"), h("pre", { class: "jr" }, text)));

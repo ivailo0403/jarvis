@@ -142,6 +142,7 @@ class Core:
         self.app_jobs: OrderedDict[str, dict[str, Any]] = OrderedDict()
         self.jobs_running = 0
         self._jobs_lock = threading.Lock()
+        self._job_here = threading.local()  # the Apps job this thread is running, so its "may I?" shows on its card
         if agent.registry.get("remind_me") is not None:  # reminders and timers are given while the dashboard runs
             from .. import reminders
 
@@ -270,9 +271,13 @@ class Core:
         if self._stop.is_set():
             return False
         cid = uuid.uuid4().hex[:10]
-        entry = {"event": threading.Event(), "allow": False, "summary": summary}
+        job = self.app_jobs.get(getattr(self._job_here, "id", "") or "")
+        entry = {"event": threading.Event(), "allow": False, "summary": summary, "job": job["id"] if job else ""}
         self._pending[cid] = entry
-        self.hub.publish({"type": "confirm", "id": cid, "summary": summary})
+        self.hub.publish({"type": "confirm", "id": cid, "summary": summary, "job": entry["job"]})
+        if job:  # started from Apps: the question shows on that run's card too, with Allow and Refuse
+            job["ask"] = {"id": cid, "summary": summary}
+            self._job_event(job)
         if self.speak_enabled and self.speaker and self.source != "telegram":  # he isn't at the PC
             key = str(self.cfg.get("voice", {}).get("push_to_talk_key", "") or "").replace("_", " ")
             how = f"Hold {key} and say yes or no." if key else "Say yes or no."
@@ -281,6 +286,9 @@ class Core:
         self._pending.pop(cid, None)
         allow = bool(entry["allow"])
         self.hub.publish({"type": "confirm_done", "id": cid, "allow": allow})
+        if job and job.get("ask"):
+            job["ask"] = None
+            self._job_event(job)
         return allow
 
     def answer_confirm(self, cid: str, allow: bool) -> bool:
@@ -292,7 +300,7 @@ class Core:
         return True
 
     def pending(self) -> list[dict[str, str]]:
-        return [{"id": k, "summary": v["summary"]} for k, v in list(self._pending.items())]
+        return [{"id": k, "summary": v["summary"], "job": v.get("job", "")} for k, v in list(self._pending.items())]
 
     # ---- talking -----------------------------------------------------------------
     def say(self, text: str, wait: bool = False) -> None:
@@ -623,11 +631,14 @@ class Core:
                 ctx.image = None
                 # What he typed into the form is his own words (a standing rule is saved only from those).
                 ctx.request = " ".join(str(v) for v in args.values() if isinstance(v, (str, int, float)))
+            self._job_here.id = job["id"]
             try:
                 result = self.agent.guard.run(tool, args)
             except Exception as e:  # the guard logs and catches tool errors; this is the guard itself failing
                 result = f"ERROR: {type(e).__name__}: {e}"
             finally:
+                self._job_here.id = ""
+                job["ask"] = None
                 if on_worker:
                     ctx.request = before
                 with self._jobs_lock:

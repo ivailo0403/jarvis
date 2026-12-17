@@ -106,9 +106,14 @@ def test_a_risky_tool_still_asks_and_no_stops_it(dash):
     r = dash.client.post("/api/job", json={"tool": "launch", "args": {"what": "rocket"}})
     pending = wait_for(lambda: dash.client.get("/api/status").json()["pending"])
     assert "rocket" in pending[0]["summary"]
+    # the question belongs to that run, so the Apps card can show Allow and Refuse itself
+    assert pending[0]["job"] == r.json()["id"]
+    job = wait_for(lambda: next((j for j in dash.client.get("/api/jobs").json()["jobs"]
+                                 if j["id"] == r.json()["id"] and j.get("ask")), None))
+    assert job["ask"]["id"] == pending[0]["id"] and "rocket" in job["ask"]["summary"]
     dash.client.post("/api/confirm", json={"id": pending[0]["id"], "allow": False})
     j = finished(dash, r.json()["id"])
-    assert j["state"] == "failed" and j["result"].startswith("DENIED")
+    assert j["state"] == "failed" and j["result"].startswith("DENIED") and not j.get("ask")
 
 
 def test_hard_blocks_hold_for_runs_by_hand(dash):

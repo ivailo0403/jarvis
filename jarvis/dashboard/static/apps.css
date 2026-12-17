@@ -207,3 +207,9 @@ button.frow:hover{background:var(--faint)}
   .mailfind{grid-template-columns:1fr 1fr}
   .mailfind input[name=q]{grid-column:1/-1}
 }
+
+/* A run waiting for his OK: the question sits on the card itself */
+.job.asking{border-color:var(--red)}
+.jask{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px;padding:8px 10px;border:1px solid var(--red);border-radius:4px;background:rgba(255,51,85,.08)}
+.jask span{flex:1 1 240px;font-size:13px;line-height:1.4}
+.jask .ib.go{min-width:80px}
