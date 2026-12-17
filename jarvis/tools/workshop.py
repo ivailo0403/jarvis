@@ -830,6 +830,26 @@ bpy.ops.wm.save_as_mainfile(filepath=os.path.join(out, "model.blend"))
 '''
 
 
+def _wait_for(paths: list[Path], seconds: float, stopped=None) -> bool:
+    """Some Windows launchers (FreeCADCmd, Blender) hand the work on and return early: wait until the files are
+    there and have stopped growing."""
+    end, last = time.time() + seconds, None
+    while time.time() < end and not (stopped and stopped()):
+        if all(p.exists() for p in paths):
+            sizes = [p.stat().st_size for p in paths]
+            if sizes == last and all(sizes):
+                return True
+            last = sizes
+        time.sleep(0.5)
+    return all(p.exists() for p in paths)
+
+
+def _tidy(folder: Path) -> None:
+    import shutil
+
+    shutil.rmtree(folder / "__pycache__", ignore_errors=True)
+
+
 def _run_cad(exe: str | None, argv: list[str], script: str, folder: Path, name: str, timeout: float) -> str:
     if not exe:
         return ""
@@ -838,7 +858,7 @@ def _run_cad(exe: str | None, argv: list[str], script: str, folder: Path, name: 
     kwargs = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
     try:
         proc = subprocess.run([exe, *argv, str(path)], capture_output=True, text=True, errors="replace", timeout=timeout,
-                              env={**os.environ, "JARVIS_WORKSHOP_OUT": str(folder)}, cwd=str(folder), stdin=subprocess.DEVNULL, **kwargs)
+                              env={**os.environ, "JARVIS_WORKSHOP_OUT": str(folder), "PYTHONDONTWRITEBYTECODE": "1"}, cwd=str(folder), stdin=subprocess.DEVNULL, **kwargs)
         return (proc.stdout or "") + (proc.stderr or "")
     except (OSError, subprocess.TimeoutExpired) as e:
         return f"failed: {e}"
@@ -957,7 +977,7 @@ def workshop(ctx: ToolContext, kind: str = "cabinet", name: str = "", width: flo
         fc = cadmod.freecad_exe(ctx.cfg)
         if fc:
             log = _run_cad(fc, [], freecad_script(d), folder, "make_step.py", 300)
-            if (folder / "model.step").exists():
+            if _wait_for([folder / "model.step", folder / "model.FCStd"], 5 if "Traceback" in log else 90, ctx.stopped):
                 made += [folder / "model.step", folder / "model.FCStd"]
             else:
                 notes_out.append("FreeCAD couldn't write the STEP file: " + " ".join(log.split())[-200:])
@@ -965,9 +985,12 @@ def workshop(ctx: ToolContext, kind: str = "cabinet", name: str = "", width: flo
             notes_out.append("No STEP file: FreeCAD isn't installed.")
         bl = cadmod.blender_exe(ctx.cfg)
         if bl:
-            _run_cad(bl, ["--background", "--factory-startup", "--python"], blender_script(d), folder, "render.py", 600)
-            if (folder / "render.png").exists():
+            blog = _run_cad(bl, ["--background", "--factory-startup", "--python"], blender_script(d), folder, "render.py", 600)
+            if _wait_for([folder / "render.png", folder / "model.blend"], 5 if "Traceback" in blog else 150, ctx.stopped):
+                made += [folder / "render.png", folder / "model.blend"]
+            elif (folder / "render.png").exists():
                 made.append(folder / "render.png")
+        _tidy(folder)
     try:
         from PIL import Image
 

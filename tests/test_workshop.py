@@ -137,3 +137,30 @@ def test_tools_are_registered_with_their_screen():
     from jarvis.dashboard import apps
 
     assert apps.group_of("workshop") == "Workshop" and apps.group_of("upscale") == "Pictures and 3D"
+
+
+@pytest.mark.skipif(__import__("os").name == "nt", reason="stand-in programs are shell scripts")
+def test_cad_launchers_that_return_early_are_waited_for(tmp_path):
+    import stat
+    import sys
+
+    def fake(name, body):
+        p = tmp_path / name
+        p.write_text(f"#!{sys.executable}\n" + body, encoding="utf-8")
+        p.chmod(p.stat().st_mode | stat.S_IEXEC)
+        return str(p)
+
+    # like FreeCADCmd / Blender launchers on Windows: hand the work to a child and exit at once
+    later = ("import os, sys, subprocess\nout = os.environ['JARVIS_WORKSHOP_OUT']\n"
+             "subprocess.Popen([sys.executable, '-c', 'import time, sys; time.sleep(1.5); [open(sys.argv[1] + \"/\" + n, \"wb\").write(b\"x\") for n in sys.argv[2:]]', out] + {names}, start_new_session=True)\n"
+             "open(os.path.join(out, '__pycache__'), 'a') if False else os.makedirs(os.path.join(out, '__pycache__'), exist_ok=True)\n")
+    fc = fake("freecadcmd", later.format(names="['model.step', 'model.FCStd']"))
+    bl = fake("blender", later.format(names="['render.png', 'model.blend']"))
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    ctx = ToolContext(workspace=ws, allowed_roots=[ws], data_dir=tmp_path / "data", cfg={**DEFAULTS, "cad": {"freecad": fc, "blender": bl}})
+    out = W.workshop(ctx)
+    for name in ("model.step", "model.FCStd", "render.png", "model.blend"):
+        assert name in out, name
+    folder = next((ws / "workshop").iterdir())
+    assert not (folder / "__pycache__").exists()
