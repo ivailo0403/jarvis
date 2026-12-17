@@ -36,7 +36,12 @@ for _fmt in _os.environ.get("JARVIS_EXPORT", "").split(","):
     _path = _os.path.join(_out, _name + "." + _fmt)
     try:
         if _fmt == "stl":
-            _bpy.ops.wm.stl_export(filepath=_path)
+            # STL is unitless and slicers read it as millimetres; Blender works in metres, so scale up
+            # (1 Blender unit -> 1000 mm) or a 0.9-unit model would print as a 0.9 mm speck.
+            try:
+                _bpy.ops.wm.stl_export(filepath=_path, global_scale=1000.0)
+            except TypeError:  # older Blender spells it differently
+                _bpy.ops.export_mesh.stl(filepath=_path, global_scale=1000.0)
         elif _fmt == "glb":
             _bpy.ops.export_scene.gltf(filepath=_path, export_format="GLB")
         elif _fmt == "obj":
@@ -347,14 +352,30 @@ def fuse(shape, *others):
     return shape.removeSplitter()
 
 
+def _axis_name(axis):
+    # The nearest straight axis as "x"/"y"/"z". A direction vector like (0,1,0) maps to "y"
+    # (its biggest component), so passing a vector no longer silently drills straight up.
+    if isinstance(axis, str) and axis.lower() in AXES:
+        return axis.lower()
+    if isinstance(axis, (list, tuple, Vector)):
+        d = _axis(axis)
+        return max(("x", "y", "z"), key=lambda k: abs(getattr(d, k)))
+    return "z"
+
+
 def hole(shape, diameter, at=None, axis="z", depth=None):
     # A round hole, straight through the part unless depth (mm) is given. at is the hole centre
-    # across the axis: (x, y) for axis z, (y, z) for x, (x, z) for y. Default: the part's middle.
+    # across the axis: (x, y) for axis z, (y, z) for x, (x, z) for y. A full (x, y, z) point works
+    # too (the coordinate along the axis is ignored). axis is "x"/"y"/"z" or a direction vector.
     b = shape.BoundBox
-    a = axis if isinstance(axis, str) else "z"
+    a = _axis_name(axis)
     lo, hi = {"x": (b.XMin, b.XMax), "y": (b.YMin, b.YMax), "z": (b.ZMin, b.ZMax)}[a]
     mid = {"x": (b.Center.y, b.Center.z), "y": (b.Center.x, b.Center.z), "z": (b.Center.x, b.Center.y)}[a]
-    u, v = at if at is not None else mid
+    if at is None:
+        u, v = mid
+    else:
+        c = list(at)
+        u, v = ({"x": (c[1], c[2]), "y": (c[0], c[2]), "z": (c[0], c[1])}[a] if len(c) >= 3 else (c[0], c[1]))
     length = (hi - lo + 2) if depth is None else depth + 1
     start = hi + 1 - length if depth is not None else lo - 1
     p = {"x": (start, u, v), "y": (u, start, v), "z": (u, v, start)}[a]
@@ -499,7 +520,36 @@ def blender_run(ctx: ToolContext, script: str, name: str = "model", export: str 
     return note + (f" Warnings: {problems}" if problems else "")
 
 
-def freecad_run(ctx: ToolContext, script: str, name: str = "part") -> str:
+# A Blender script: clear the default scene, import an STL, then let the usual render block frame and
+# shoot it. Used to give a FreeCAD part a picture the brain (and the user) can actually look at.
+_STL_IMPORT = (
+    "import os as _o, bpy as _b\n"
+    "for _ob in list(_b.data.objects):\n    _b.data.objects.remove(_ob, do_unlink=True)\n"
+    "try:\n    _b.ops.wm.stl_import(filepath=_o.environ['JARVIS_STL'])\n"
+    "except Exception:\n    _b.ops.import_mesh.stl(filepath=_o.environ['JARVIS_STL'])\n")
+
+
+def _render_stl(ctx: ToolContext, stl: Path, folder: Path, stem: str) -> Path | None:
+    """Render a part's STL to a picture with Blender (it's installed), best-effort; returns the PNG or None."""
+    exe = blender_exe(ctx.cfg)
+    if not exe or not stl.exists():
+        return None
+    py = folder / f"{stem}-view.py"
+    try:
+        py.write_text(_STL_IMPORT + BLENDER_AFTER, encoding="utf-8")
+        env = {**os.environ, "JARVIS_OUT_DIR": str(folder), "JARVIS_NAME": f"{stem}-view",
+               "JARVIS_STL": str(stl), "JARVIS_EXPORT": "", "JARVIS_RENDER": "1"}
+        kwargs = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+        subprocess.run([exe, "--background", "--factory-startup", "--python-exit-code", "1", "--python", str(py)],
+                       capture_output=True, text=True, errors="replace", env=env, cwd=str(folder),
+                       timeout=float((ctx.cfg.get("cad") or {}).get("timeout", 300)), stdin=subprocess.DEVNULL, **kwargs)
+    except Exception:
+        return None
+    png = folder / f"{stem}-view.png"
+    return png if png.exists() else None
+
+
+def freecad_run(ctx: ToolContext, script: str, name: str = "part", render: bool = True) -> str:
     try:
         log, folder, stem = _run(ctx, freecad_exe(ctx.cfg), lambda exe, p: [exe, p], script, FREECAD_AFTER, name, {},
                                  float((ctx.cfg.get("cad") or {}).get("timeout", 600)), ("jarvis_freecad", FREECAD_HELPERS))
@@ -518,6 +568,18 @@ def freecad_run(ctx: ToolContext, script: str, name: str = "part") -> str:
                 "(a hole through a part takes away pi x r x r x its length).")
     elif "JARVIS: no solids" in log:
         out += " It made no solid shapes, so nothing could be exported for printing."
+    if render and (folder / f"{stem}.stl").exists():
+        png = _render_stl(ctx, folder / f"{stem}.stl", folder, stem)
+        if png:
+            from PIL import Image
+
+            from .pictures import picture
+            try:
+                with Image.open(png) as img:
+                    ctx.image = picture(img)
+                out += " A picture of the part is attached: check it matches what was asked."
+            except Exception:
+                pass
     problems = _errors(log)
     return out + (f" Warnings: {problems}" if problems else "")
 
@@ -540,8 +602,11 @@ def register(reg: Registry, cfg: dict) -> None:
         reg.add(Tool("freecad_run", "Make a precise part in FreeCAD (millimetres): runs a Python script in FreeCADCmd. "
                      "Ready to use, no import needed: App, Part, Vector; box(x, y, z, at, center), cylinder(radius, "
                      "height, at, axis), cone, sphere, cut(a, b), fuse(a, b), hole(part, diameter, at, axis, depth) "
-                     "(straight through unless depth), fillet(part, r), chamfer(part, size), and show(shape, name), "
+                     "(straight through unless depth; at is the centre across the axis, 2 or 3 numbers; axis is "
+                     "'x'/'y'/'z' or a direction), fillet(part, r), chamfer(part, size), and show(shape, name), "
                      "which you must call for every finished part. Every shown solid is saved and exported as STL "
-                     "(for printing) and STEP, and its size and volume are reported.",
-                     params(["script"], script=script, name={"type": "string"}), freecad_run, risk_fn=_risk,
+                     "(for printing) and STEP, its size and volume are reported, and render=true (default) attaches "
+                     "a picture of the part to check it.",
+                     params(["script"], script=script, name={"type": "string"}, render={"type": "boolean"}),
+                     freecad_run, risk_fn=_risk,
                      describe=lambda a: f"Run a FreeCAD script ({a.get('name', 'part')})"))
