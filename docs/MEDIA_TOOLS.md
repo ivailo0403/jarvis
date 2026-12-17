@@ -1,7 +1,7 @@
 # Workshop, media and sync tools
 
 Every module has its own screen under **Apps** and its own tool JARVIS can use when you ask in words.
-Install the programs once with `scripts\media\install_media.ps1` (add `-Audiobooks` for ebook2audiobook).
+Install the programs once with `scripts\media\install_media.ps1` (add `-Audiobooks` for ebook2audiobook); the Motion tool has its own `scripts\media\install_motion.ps1` (Node + HyperFrames + FFmpeg).
 A program JARVIS can't find can be pointed at in `config.yaml`:
 
 ```yaml
@@ -27,6 +27,7 @@ workshop:
 | Music | `music` | Pear Desktop (winget id th-ch.YouTubeMusic), API Server plug-in (port 26538) | never |
 | Audiobooks | `audiobook` | ebook2audiobook (folder or Docker image); audiobookshelf in Business apps | never |
 | Sync | `cloud`, `syncthing` | rclone, Syncthing | `cloud sync` (mirroring deletes extra files in the target) |
+| Motion | `motion_make` | Node.js 22+, HyperFrames, FFmpeg (`scripts\media\install_motion.ps1`) | compositions that reach outside the GSAP CDN (file://, fetch, non-cdnjs src) |
 
 ## Workshop
 

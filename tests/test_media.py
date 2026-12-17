@@ -366,3 +366,75 @@ def test_every_screen_answers(tmp_path):
         d.client.close()
         d.stop()
         core.close()
+
+
+# ---- Motion (HyperFrames) ----
+def test_motion_renders_a_title_card_with_the_hyperframes_cli(tmp_path):
+    from jarvis.tools import motion
+
+    # stand-ins for node, ffmpeg, and the hyperframes CLI (the last writes the -o file)
+    node_p = script(tmp_path / "nodejs" / "node", "print('v22.19.0')")
+    ff = script(tmp_path / "ff" / "bin" / "ffmpeg", "print('ffmpeg')")
+    hf = script(tmp_path / "hf" / "hyperframes", """
+import sys
+a = sys.argv
+comp = a[a.index('-c') + 1]; out = a[a.index('-o') + 1]
+assert a[a.index('--fps') + 1] == '24'
+assert 'data-composition-id' in open(comp, encoding='utf-8').read()
+open(out, 'wb').write(b'\\x00\\x00\\x00\\x18ftypmp42' + b'0' * 4000)
+""")
+    ctx = make_ctx(tmp_path, programs={"node": str(node_p), "ffmpeg": str(ff), "hyperframes": str(hf)})
+    st = motion.status(ctx)
+    assert st["installed"] and st["node"] and st["ffmpeg"] and st["hyperframes"]
+    out = motion.motion_make(ctx, text="Hameleon", subtitle="your home", seconds=4, width=1080, height=1080, fps=24,
+                             name="intro")
+    assert "Made" in out and "1080x1080" in out
+    made = list((ctx.workspace / "motion").glob("*.mp4"))
+    assert made and made[0].stat().st_size > 1000
+    html = (ctx.workspace / "motion").glob("*.html").__next__().read_text(encoding="utf-8")
+    assert "Hameleon" in html and "__timelines" in html
+
+
+def test_motion_says_what_is_missing_when_a_program_is_absent(tmp_path, monkeypatch):
+    from jarvis.tools import motion
+
+    ctx = make_ctx(tmp_path)
+    monkeypatch.setattr(motion, "node", lambda cfg: None)
+    assert "Node.js isn\'t installed" in motion.motion_make(ctx, text="hi")
+    monkeypatch.setattr(motion, "node", lambda cfg: "node")
+    monkeypatch.setattr(motion, "runner", lambda cfg: None)
+    assert "HyperFrames isn\'t installed" in motion.motion_make(ctx, text="hi")
+    monkeypatch.setattr(motion, "runner", lambda cfg: ["hyperframes"])
+    monkeypatch.setattr(motion, "ffmpeg", lambda cfg: None)
+    assert "FFmpeg isn\'t installed" in motion.motion_make(ctx, text="hi")
+
+
+def test_motion_needs_either_text_or_html(tmp_path, monkeypatch):
+    from jarvis.tools import motion
+
+    monkeypatch.setattr(motion, "node", lambda cfg: "node")
+    monkeypatch.setattr(motion, "ffmpeg", lambda cfg: "ffmpeg")
+    monkeypatch.setattr(motion, "runner", lambda cfg: ["hyperframes"])
+    ctx = make_ctx(tmp_path)
+    assert "give me either" in motion.motion_make(ctx, text="", html="  ")
+
+
+def test_motion_asks_first_when_a_composition_reaches_outside_the_cdn(tmp_path):
+    from jarvis.tools import motion
+
+    reg = build_registry({**DEFAULTS, "tools": {"disabled": []}})
+    tool = reg.get("motion_make")
+    ctx = make_ctx(tmp_path)
+    safe = '<div data-composition-id="main"><script src="https://cdnjs.cloudflare.com/x/gsap.js"></script></div>'
+    risky = '<div><script src="https://evil.example/x.js"></script></div>'
+    assert tool.risk_for({"html": safe}, ctx) == Risk.SAFE
+    assert tool.risk_for({"html": risky}, ctx) == Risk.CONFIRM
+    assert tool.risk_for({"html": '<img src="file:///c:/secrets">'}, ctx) == Risk.CONFIRM
+
+
+def test_motion_render_argv_is_well_formed():
+    from jarvis.tools import motion
+
+    argv = motion.render_argv(["npx", "-y", "hyperframes"], Path("/w/comp.html"), Path("/w/out.mp4"), fps=60)
+    assert argv[:4] == ["npx", "-y", "hyperframes", "render"]
+    assert "-c" in argv and "-o" in argv and argv[argv.index("--fps") + 1] == "60"
