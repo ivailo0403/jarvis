@@ -11,3 +11,4 @@ pygetwindow>=0.0.9; sys_platform == "win32"
 pystray>=0.19; sys_platform == "win32"  # the tray icon
 playwright>=1.50
 yt-dlp>=2026.12  # video_download; FFmpeg goes in tools/ffmpeg
+pypdf>=5  # reading PDFs for search_documents

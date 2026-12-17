@@ -100,7 +100,14 @@ class Agent:
         return SYSTEM_PROMPT.format(
             assistant=self.cfg["assistant"]["name"], user=self.cfg["user"]["name"], os=platform.system(),
             workspace=self.ctx.workspace,
-        ) + self._desktop_hint()
+        ) + self._docs_hint() + self._desktop_hint()
+
+    def _docs_hint(self) -> str:
+        if "search_documents" not in self.registry.tools:
+            return ""
+        return ("\n- To find something inside the user's own files (an offer, a contract, notes, a price list, a book), use "
+                "search_documents (it finds meaning, in English and Bulgarian), then read_file for the whole file. "
+                "search_files only matches file names.")
 
     def _desktop_hint(self) -> str:
         """With the Windows-MCP plug-in, desktop apps get the same see-then-click way of working as web pages."""

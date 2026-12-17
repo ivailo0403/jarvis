@@ -80,6 +80,8 @@ TASKS = [
     Task("How long is the video clip.mp4 in the drive-test folder?",
          used("video", lambda a, d: bool(re.search(r"0:06|\b6 ?s|six seconds|6 seconds", a))), needs="video", new=True),
     Task("Make that clip vertical for my phone.", lambda a, d: any(d.ws.glob("clip-vertical*.mp4")), needs="video"),
+    Task("Look in my documents: which supplier offered white paint, and at what price?",
+         used("search_documents", has("89")), needs="search_documents", new=True),
     Task("What did you do in the last few minutes? Check your diary.", used("read_diary"), new=True),
     Task("What skills have you saved so far?", used("skills")),
 ]
@@ -100,6 +102,20 @@ def _make_clip(cfg: dict, out: Path) -> None:
                     "-shortest", str(out)], check=False, stdin=subprocess.DEVNULL)
 
 
+def _make_docs(folder: Path) -> None:
+    """A Word offer and two notes for the document-search task (worded unlike the question on purpose)."""
+    import zipfile
+
+    folder.mkdir(parents=True, exist_ok=True)
+    paras = ["Quotation No. 118 from Kolorit Trade Ltd.", "Dulux Trade Vinyl Matt, brilliant white, 15 L bucket: 89.00 EUR",
+             "Valid until 31 January 2027. Delivery to Veliko Tarnovo on Thursdays."]
+    body = "".join(f"<w:p><w:r><w:t>{p}</w:t></w:r></w:p>" for p in paras)
+    with zipfile.ZipFile(folder / "kolorit-quote.docx", "w") as z:
+        z.writestr("word/document.xml", f'<w:document xmlns:w="x"><w:body>{body}</w:body></w:document>')
+    (folder / "training.txt").write_text("Monday: back squat 5x5. Wednesday: handstand practice.", encoding="utf-8")
+    (folder / "books.md").write_text("To read: The Personal MBA, Atomic Habits.", encoding="utf-8")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--brain", choices=["local", "claude", "auto"], default="local")
@@ -115,6 +131,9 @@ def main() -> int:
     shutil.rmtree(sandbox, ignore_errors=True)
     sandbox.mkdir(parents=True)
     _make_clip(cfg, sandbox / "clip.mp4")
+    _make_docs(sandbox / "docs")
+    # Search only the test files here, not all of the user's documents.
+    cfg = {**cfg, "documents": {**(cfg.get("documents") or {}), "folders": [str(sandbox / "docs")]}}
     data = workspace / "drive-test-data"  # its own memory, diary, skills, browser profile and log
     shutil.rmtree(data, ignore_errors=True)
     data.mkdir(parents=True)
@@ -141,6 +160,10 @@ def main() -> int:
             return inner(messages, tools)
 
         cloud.chat = counted
+    if "documents" in set(cfg["tools"].get("enabled") or []):
+        from jarvis.tools import documents
+
+        print("documents:", documents.indexer(ctx, start=False).refresh())
     steps: list[str] = []
     agent = Agent(brain, memory, build_registry(cfg), guard, ctx, cfg, cloud=cloud,
                   on_tool=lambda name, summary: steps.append(f"{name}: {summary}"))

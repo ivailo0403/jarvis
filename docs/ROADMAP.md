@@ -68,7 +68,8 @@ of reinventing them.
   lists or removes them. Only your own words make a rule, never a web page or file
 
 ## v4: grows with you
-- Your documents as resources (business files, notes) searchable by meaning
+- Your documents searchable by meaning (built): Word, PDF, Excel, PowerPoint, e-books and notes in
+  your folders, indexed in the background with the embedding server already used for memory
 - Reminders and timers (built): spoken, in the chat and as a Windows notification
 - Daily briefing (built): date, weather at home, today's reminders; spoken by itself at a set time
 - Links to Agent OS (your tracking platform)

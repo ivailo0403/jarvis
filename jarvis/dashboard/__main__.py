@@ -93,6 +93,10 @@ def bring_up(cfg: dict, dash, power, use_voice: bool) -> None:
         dash.attach(core, voice)
         if voice:
             voice.load_in_background()
+        if agent.registry.get("search_documents") is not None:  # read the user's documents while idle
+            from ..tools import documents
+
+            core.docs = documents.indexer(agent.ctx, busy=core.busy)
     except Exception as e:
         traceback.print_exc()
         dash.fail(f"{type(e).__name__}: {e}")

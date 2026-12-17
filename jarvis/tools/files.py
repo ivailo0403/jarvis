@@ -37,7 +37,15 @@ def read_file(ctx: ToolContext, path: str, max_chars: int = MAX_READ) -> str:
     p = ctx.resolve(path)
     if not p.is_file():
         return f"No such file: {p}"
-    text = p.read_text(encoding="utf-8", errors="replace")
+    from .documents import OFFICE_EXT, extract
+
+    if p.suffix.lower() in OFFICE_EXT | {".rtf"}:  # Word, PDF, Excel, PowerPoint, e-books: their text
+        try:
+            text = extract(p) or f"No readable text in {p.name} (a scan, or protected)."
+        except Exception as e:
+            return f"Can't read {p.name}: {type(e).__name__}"
+    else:
+        text = p.read_text(encoding="utf-8", errors="replace")
     if len(text) > max_chars:
         return text[:max_chars] + f"\n...[truncated, {len(text):,} chars total]"
     return text
@@ -117,7 +125,7 @@ def register(reg: Registry) -> None:
     path = {"type": "string", "description": "File or folder path. Relative paths are inside the JARVIS workspace."}
     reg.add(Tool("list_dir", "List the files and folders in a folder.", params([], path=path), list_dir,
                  risk_fn=_read_risk("path"), describe=lambda a: f"List folder {a.get('path', '.')}"))
-    reg.add(Tool("read_file", "Read a text file.", params(["path"], path=path), read_file,
+    reg.add(Tool("read_file", "Read a file's text (also Word, PDF, Excel, PowerPoint, e-books).", params(["path"], path=path), read_file,
                  risk_fn=_read_risk("path"), describe=lambda a: f"Read file {a['path']}"))
     reg.add(Tool("search_files", "Find files by name pattern (like *.pdf) under a folder.",
                  params(["pattern"], pattern={"type": "string"}, path=path), search_files,

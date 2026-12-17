@@ -131,10 +131,15 @@ class Core:
         self.clock = None
         self.notifier = None  # set to the tray icon's notify when there is one
         self.power = None  # the helper servers (power.py), set by the dashboard: lets a stopped brain be restarted
+        self.docs = None  # the document indexer (tools/documents.py), started by the dashboard
         if agent.registry.get("remind_me") is not None:  # reminders and timers are given while the dashboard runs
             from .. import reminders
 
             self.clock = reminders.Clock(reminders.store(agent.ctx), self.remind).start()
+
+    def busy(self) -> bool:
+        """JARVIS is answering, listening or speaking (background work waits for this to end)."""
+        return self._chat_lock.locked() or self.state != "idle"
 
     def _heal_brain(self) -> None:
         """The local brain's server stopped while the others run (it crashed, or something else held its
@@ -495,6 +500,8 @@ class Core:
         self._closed = True
         if self.clock:
             self.clock.stop()
+        if self.docs is not None:
+            self.docs.stop()
         self.stop()
 
         def run() -> None:
