@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import queue
 import re
 import threading
@@ -12,6 +13,8 @@ from collections import deque
 from typing import Any, Callable
 
 from ..agent import steps_summary
+
+log = logging.getLogger(__name__)
 
 
 class Stopped(Exception):
@@ -106,10 +109,30 @@ class Core:
         self._worker.start()
         self.clock = None
         self.notifier = None  # set to the tray icon's notify when there is one
+        self.power = None  # the helper servers (power.py), set by the dashboard: lets a stopped brain be restarted
         if agent.registry.get("remind_me") is not None:  # reminders and timers are given while the dashboard runs
             from .. import reminders
 
             self.clock = reminders.Clock(reminders.store(agent.ctx), self.remind).start()
+
+    def _heal_brain(self) -> None:
+        """The local brain's server stopped while the others run (it crashed, or something else held its
+        port at start-up): start it again before answering, instead of saying the brain is offline."""
+        p = self.power
+        if p is None or p.changing or p.starting or self.agent.brain_info().get("mode") == "claude":
+            return
+        try:
+            name = p.service_for(str(getattr(self.agent.brain, "base_url", "") or getattr(self.agent.brain, "host", "")))
+            rows = {r["name"]: r["up"] for r in p.service_status(max_age=0)}
+        except Exception:
+            return
+        if not name or rows.get(name, True) or not any(rows.values()):  # up, unknown, or everything asleep on purpose
+            return
+        self.add("tool", "My brain had stopped: starting it again", tool="brain")
+        try:
+            p.wake(only={name})
+        except Exception as e:
+            log.warning("couldn't restart the brain: %s", e)
 
     def reminder_list(self) -> list[dict[str, Any]]:
         if not self.clock:
@@ -118,7 +141,8 @@ class Core:
 
         from .. import reminders
 
-        return [{"id": r["id"], "when": reminders.say_when(dt.datetime.fromtimestamp(r["at"]), seconds=False), "text": r["text"],
+        return [{"id": r["id"], "when": reminders.say_when(dt.datetime.fromtimestamp(r["at"]), seconds=False),
+                 "text": "Your briefing" if r.get("kind") == "briefing" else r["text"],
                  "repeat": r.get("repeat", ""), "timer": bool(r.get("timer"))} for r in self.clock.box.items()]
 
     def cancel_reminder(self, rid: str) -> bool:
@@ -128,9 +152,23 @@ class Core:
         """A reminder or timer is due: say it, write it in the chat, and show a Windows notification."""
         from .. import reminders
 
-        text = reminders.message(r, self.cfg.get("user", {}).get("name", ""))
-        self.add("assistant", text, reminder=True)
+        if r.get("kind") == "briefing":
+            from ..tools import briefing
+
+            try:
+                text = briefing.compose(self.cfg, self.agent.ctx.data_dir)
+            except Exception as e:
+                text = f"Your briefing couldn't be put together ({type(e).__name__})."
+        else:
+            text = reminders.message(r, self.cfg.get("user", {}).get("name", ""))
+        self.add("jarvis", text, reminder=True)
         self.say(text)
+
+        def note() -> None:  # so "snooze it" or "what was that?" makes sense to the brain next turn
+            said = f"(At {time.strftime('%H:%M')} you said this reminder aloud: {text})"
+            self.agent.last_steps = f"{self.agent.last_steps}\n{said}".strip()
+
+        self.on_worker(note, wait=False)
         (self.notifier or reminders.notify)(self.cfg.get("assistant", {}).get("name", "JARVIS"), text)
 
     # ---- the agent's own thread -------------------------------------------------
@@ -301,6 +339,8 @@ class Core:
                 return {"answer": msg}
             use_cloud = cmd == "/cloud" and bool(rest.strip())
             self.set_state("thinking")
+            if not use_cloud:
+                self._heal_brain()
             started = time.time()
             stopped = False
             try:

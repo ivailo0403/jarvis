@@ -1045,3 +1045,71 @@ def test_desktop_plugin_adds_a_see_then_click_hint(env):
     env["reg"].add(Tool("desktop__Snapshot", "see the window", params([]), lambda ctx: "[1] Button 'Save' (420, 310)"))
     hint = agent._system()
     assert "desktop__Snapshot" in hint and "desktop__Click" in hint
+
+
+def test_a_stranger_on_the_brains_port_is_not_taken_for_the_brain(tmp_path, monkeypatch):
+    import httpx
+
+    from jarvis import services
+
+    (tmp_path / "llm.key").write_text("k3y\n")
+    svc = {"name": "brain", "health": "http://127.0.0.1:8080/health",
+           "command": ["llama-server", "--alias", "jarvis", "--api-key-file", "{data}/llm.key"]}
+    places = {"root": tmp_path, "data": tmp_path}
+    seen = {}
+
+    class Reply:
+        def __init__(self, ids):
+            self.status_code, self._ids = 200, ids
+
+        def json(self):
+            return {"data": [{"id": i} for i in self._ids]}
+
+    served = {"ids": ["jarvis"]}
+
+    def fake_get(url, headers=None, timeout=None):
+        seen["auth"] = (headers or {}).get("Authorization")
+        return Reply(served["ids"])
+
+    monkeypatch.setattr(httpx, "get", fake_get)
+    monkeypatch.setattr(services, "ready", lambda url, timeout=2.0: True)
+    assert services.ours(svc, places) is True and seen["auth"] == "Bearer k3y"
+    said = []
+    assert services.start(svc, places, tmp_path / "logs", said.append) is True
+    served["ids"] = ["some-test-model"]
+    assert services.ours(svc, places) is False
+    assert services.start(svc, places, tmp_path / "logs", said.append) is False and "another program" in said[-1]
+    assert services.ours({"name": "memory", "health": "http://x/health", "command": ["openviking"]}, places) is None
+
+
+def test_a_stopped_brain_is_started_again_before_answering(env):
+    from jarvis.dashboard.core import Core
+
+    class FakePower:
+        changing, starting = False, set()
+
+        def __init__(self):
+            self.up, self.woken = {"brain": False, "memory": True}, []
+
+        def service_for(self, url):
+            return "brain"
+
+        def service_status(self, max_age=2.0):
+            return [{"name": n, "up": u} for n, u in self.up.items()]
+
+        def wake(self, say=None, only=None):
+            self.woken.append(only)
+            self.up["brain"] = True
+
+    agent, _ = make_agent(env, [BrainReply("Here.", [])])
+    core = Core(agent, DEFAULTS)
+    core.power = FakePower()
+    try:
+        assert core.chat("hello")["answer"] == "Here."
+        assert core.power.woken == [{"brain"}] and any(m.get("tool") == "brain" for m in core.transcript)
+        core.power.up = {"brain": False, "memory": False}  # all asleep on purpose: left alone
+        agent.brain.replies.append(BrainReply("Still here.", []))
+        core.chat("again")
+        assert core.power.woken == [{"brain"}]
+    finally:
+        core.close()

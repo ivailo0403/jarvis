@@ -47,18 +47,27 @@ for _fmt in _os.environ.get("JARVIS_EXPORT", "").split(","):
 if _os.environ.get("JARVIS_RENDER") == "1":
     import mathutils as _mu
     _scene = _bpy.context.scene
-    if _scene.camera is None:
-        _objs = [o for o in _scene.objects if o.type == "MESH"]
-        _size = max([max(o.dimensions) for o in _objs] or [2.0])
-        _bpy.ops.object.camera_add(location=(_size * 2.2, -_size * 2.2, _size * 1.6))
-        _cam = _bpy.context.active_object
-        _cam.rotation_euler = (_mu.Vector((0, 0, 0)) - _cam.location).to_track_quat("-Z", "Y").to_euler()
-        _scene.camera = _cam
-    if not any(o.type == "LIGHT" for o in _scene.objects):
-        _bpy.ops.object.light_add(type="SUN", location=(4, -4, 8))
     _scene.render.resolution_x, _scene.render.resolution_y = 1280, 720
+    _bpy.context.view_layer.update()
+    _pts = [o.matrix_world @ _mu.Vector(c) for o in _scene.objects if o.type in ("MESH", "CURVE", "SURFACE", "FONT", "META")
+            for c in o.bound_box]
+    if _scene.camera is None:
+        _bpy.ops.object.camera_add(rotation=(1.15, 0, 0.75))
+        _cam = _scene.camera = _bpy.context.active_object
+        if _pts:  # stand where everything fits in the picture, with some air around it
+            _bpy.context.view_layer.update()
+            _at, _ = _cam.camera_fit_coords(_bpy.context.evaluated_depsgraph_get(), [x for p in _pts for x in p])
+            _mid = sum(_pts, _mu.Vector()) / len(_pts)
+            _cam.location = _at + (_at - _mid) * 0.15
+            _far = (_cam.location - _mid).length
+            _cam.data.clip_start, _cam.data.clip_end = _far / 100, _far * 10  # tiny and huge models both show
+    if not any(o.type == "LIGHT" for o in _scene.objects):
+        _bpy.ops.object.light_add(type="SUN", rotation=(0.7, 0.2, 0.3))  # key light from the camera's side
+        _bpy.context.active_object.data.energy = 3.5
+        _bpy.ops.object.light_add(type="SUN", rotation=(1.0, 0, 2.2))  # a softer one from the other side
+        _bpy.context.active_object.data.energy = 1.0
     _scene.render.filepath = _os.path.join(_out, _name + ".png")
-    for _engine in ("BLENDER_EEVEE_NEXT", "BLENDER_EEVEE", "CYCLES"):
+    for _engine in ("BLENDER_EEVEE", "BLENDER_EEVEE_NEXT", "CYCLES"):  # EEVEE is called BLENDER_EEVEE again in 5.x
         try:
             _scene.render.engine = _engine
             if _engine == "CYCLES":

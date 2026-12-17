@@ -85,6 +85,7 @@ class Dashboard:
     def attach(self, core: Core, voice=None) -> None:
         """JARVIS is ready: connect him to the page that is already open."""
         self.core, self.voice = core, voice
+        core.power = self.power
         if self.tray is not None:
             core.notifier = self.tray.notify  # reminders show as the tray icon's notification
         self.boot_note = ""

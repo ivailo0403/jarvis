@@ -163,9 +163,9 @@ def say_when(at: dt.datetime, now: dt.datetime | None = None, seconds: bool = Tr
     left = (at - now).total_seconds()
     if left < 3600:
         mins, secs = divmod(max(0, round(left)), 60)
-        if not seconds and mins:
-            mins, secs = mins + (secs >= 30), 0
-        span = f"in {mins} min" + (f" {secs} s" if secs and mins < 10 else "") if mins else f"in {secs} s"
+        if mins >= 10 or (mins and not seconds):  # whole minutes, rounded: "in 20 min", not "in 19 min" a moment later
+            mins, secs = round(left / 60), 0
+        span = f"in {mins} min" + (f" {secs} s" if secs else "") if mins else f"in {secs} s"
     elif left < 2 * 86400:
         h, mins = divmod(round(left / 60), 60)
         span = f"in {h} h" + (f" {mins} min" if mins and h < 10 else "")
@@ -207,9 +207,11 @@ class Reminders:
         with _LOCK:
             return sorted(self._load(), key=lambda r: r["at"])
 
-    def add(self, at: dt.datetime, text: str, repeat: str = "", timer: bool = False) -> dict[str, Any]:
+    def add(self, at: dt.datetime, text: str, repeat: str = "", timer: bool = False, kind: str = "") -> dict[str, Any]:
         item = {"id": uuid.uuid4().hex[:8], "at": at.timestamp(), "text": " ".join(str(text).split())[:300],
                 "repeat": repeat if repeat in REPEATS else "", "timer": timer, "made": time.time()}
+        if kind:
+            item["kind"] = kind  # "briefing": the daily briefing is composed when it is due
         with _LOCK:
             items = self._load()
             items.append(item)

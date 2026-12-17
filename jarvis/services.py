@@ -29,6 +29,30 @@ def ready(url: str, timeout: float = 2.0) -> bool:
         return False
 
 
+def ours(svc: dict, places: dict[str, Path], timeout: float = 2.0) -> bool | None:
+    """Is the server answering on this port the one configured here? For a llama-server started with
+    --alias, its model list must name that alias (another program can answer /health on the same
+    port, and JARVIS would talk to it as his brain). None when there is nothing to check."""
+    argv = [str(a) for a in svc.get("command") or []]
+    if "--alias" not in argv[:-1]:
+        return None
+    alias = argv[argv.index("--alias") + 1]
+    headers = {}
+    if "--api-key-file" in argv[:-1]:
+        try:
+            key = Path(_fill(argv[argv.index("--api-key-file") + 1], places)).read_text(encoding="utf-8").strip()
+            headers["Authorization"] = f"Bearer {key}"
+        except OSError:
+            pass
+    base = svc["health"].rsplit("/health", 1)[0]
+    try:
+        r = httpx.get(base + "/v1/models", headers=headers, timeout=timeout)
+        names = {str(m.get("id")) for m in (r.json().get("data") or [])} if r.status_code == 200 else set()
+    except Exception:
+        return False
+    return alias in names
+
+
 def _fill(value: str, places: dict[str, Path]) -> str:
     for key, path in places.items():
         value = value.replace("{" + key + "}", str(path))
@@ -39,6 +63,9 @@ def start(svc: dict, places: dict[str, Path], log_dir: Path, say: Callable[[str]
     """Make sure one service answers its health URL. Returns True when it's ready."""
     name, health = svc["name"], svc["health"]
     if ready(health):
+        if ours(svc, places) is False:
+            say(f"{name}: another program is using its port ({health.split('/')[2]}). Close it, then press Wake.")
+            return False
         return True
     if not svc.get("autostart", True):
         return False

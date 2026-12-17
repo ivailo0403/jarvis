@@ -654,7 +654,8 @@ def test_reminders_panel_lists_cancels_and_gives_them(dash):
     assert dash.client.get("/api/reminders").json()["reminders"] == []
     box.add(dt.datetime.now() - dt.timedelta(seconds=1), "stretch")
     said = wait_for(lambda: [m for m in dash.client.get("/api/state").json()["transcript"] if m.get("reminder")], 10)
-    assert said[0]["role"] == "assistant" and said[0]["text"].endswith("a reminder: stretch.")
+    assert said[0]["role"] == "jarvis" and said[0]["text"].endswith("a reminder: stretch.")
+    wait_for(lambda: "you said this reminder aloud" in core.agent.last_steps)
 
 
 # ---------------- tray and start with Windows ----------------
