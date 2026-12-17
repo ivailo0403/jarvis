@@ -47,7 +47,7 @@ Everything runs on your own machine. No subscription, no data leaves the PC
 | Control | Type text, press shortcuts, click, look at the screen (screenshots reach the brain as pictures) |
 | System | Time, CPU/RAM/disk/battery |
 | Pictures | `make_picture`: pictures from a description on your graphics card (stable-diffusion.cpp, Z-Image Turbo), once set up under `pictures:` |
-| Asking | The few asks left (deleting, uninstalling, buy/pay clicks, programs from the internet) are said aloud; answer with a short yes or no by voice or in the text box, or press Allow / Refuse |
+| Asking | The few asks left (deleting, uninstalling, buy/pay clicks on web pages and in desktop apps, programs from the internet) are said aloud; answer with a short yes or no by voice or in the text box, or press Allow / Refuse |
 | Your rules | Say "from now on, ask me before emails" or "always answer in English": JARVIS keeps standing rules (`rules`: list, remove) and follows them every time. Only your own words make a rule, never a web page or a file |
 | Phone | Message JARVIS from Telegram, from anywhere: make a bot with @BotFather (your account step), paste its token on the dashboard under Phone, press Pair a phone and send the bot the code. Only paired phones get replies; his asks come there too ("May I...?", reply yes or no); phone requests aren't spoken aloud at home. `/stop`, `/new`, `/help`. Messages pass through Telegram's servers like any Telegram chat |
 | Tray | A tray icon while JARVIS runs: Open, Voice replies, Sleep/Wake, Start with Windows (off until you turn it on; then it starts in the tray, without its window), Quit |

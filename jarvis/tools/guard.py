@@ -127,7 +127,17 @@ class Guard:
 
         risk = tool.risk_for(args, self.ctx)
         by_rule = None
-        if risk != Risk.CONFIRM and tool.name != "rules":
+        try:  # a desktop click on a control the last Snapshot named "Buy now", "Pay", ... always asks
+            from .screen import pay_target
+
+            pay = pay_target(tool.name, args)
+        except Exception:
+            pay = None
+        if pay:
+            risk, by_rule = Risk.CONFIRM, "pay button: " + pay
+            entry["pay"] = pay
+            summary = entry["summary"] = summary + ': the "' + pay + '" button'
+        if risk != Risk.CONFIRM and tool.name != "rules" and not by_rule:
             try:
                 from ..rules import store
 

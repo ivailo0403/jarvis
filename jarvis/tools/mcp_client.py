@@ -100,12 +100,54 @@ def _risk_for(spec: Any, server: dict):
     return risk
 
 
+def _unwrap(text: str) -> str:
+    """Some servers send their answer as a JSON list of strings (newlines escaped): make it plain text."""
+    t = (text or "").strip()
+    if t.startswith("[") and t.endswith("]"):
+        import json
+
+        try:
+            items = json.loads(t)
+        except ValueError:
+            return text
+        if isinstance(items, list) and items and all(isinstance(i, str) for i in items):
+            return "\n".join(items)
+    return text
+
+
+def _brief(text: str, limit: int) -> str:
+    """Cut a long description to whole sentences within `limit` characters (a small local model
+    reads every tool's description on every request)."""
+    text = re.sub(r"\s+", " ", text).strip()
+    if not limit or len(text) <= limit:
+        return text
+    cut = text[:limit]
+    end = cut.rfind(". ")
+    return cut[: end + 1] if end > limit // 3 else cut.rsplit(" ", 1)[0] + "..."
+
+
+def _brief_schema(schema: Any, limit: int) -> Any:
+    if not limit or not isinstance(schema, dict):
+        return schema
+    out = {}
+    for k, v in schema.items():
+        if k == "description" and isinstance(v, str):
+            out[k] = _brief(v, max(80, limit // 3))
+        elif isinstance(v, dict):
+            out[k] = _brief_schema(v, limit)
+        elif isinstance(v, list):
+            out[k] = [_brief_schema(i, limit) for i in v]
+        else:
+            out[k] = v
+    return out
+
+
 def _result_text(result: Any, ctx: ToolContext) -> str:
     parts: list[str] = []
     for c in getattr(result, "content", None) or []:
         kind = getattr(c, "type", "")
         if kind == "text":
-            parts.append(c.text)
+            parts.append(_unwrap(c.text))
         elif kind == "image":
             try:
                 from .pictures import from_bytes
@@ -154,12 +196,18 @@ def register(reg: Registry, cfg: dict, hub: Hub | None = None) -> Hub | None:
 
             def call(ctx: ToolContext, _server=name, _tool=spec.name, **args) -> str:
                 try:
-                    return _result_text(hub.call(_server, _tool, args, timeout + 5), ctx)
+                    text = _result_text(hub.call(_server, _tool, args, timeout + 5), ctx)
                 except Exception as e:
                     return f"ERROR: {type(e).__name__}: {e}"
+                if _tool == "Snapshot":  # remember the controls, so a click on a pay button asks first
+                    from . import screen
 
-            schema = getattr(spec, "input_schema", None) or {"type": "object", "properties": {}}
-            desc = (getattr(spec, "description", None) or getattr(spec, "title", None) or spec.name).strip()
+                    screen.remember(text)
+                return text
+
+            limit = int(server.get("max_description") or 0)
+            schema = _brief_schema(getattr(spec, "input_schema", None) or {"type": "object", "properties": {}}, limit)
+            desc = _brief((getattr(spec, "description", None) or getattr(spec, "title", None) or spec.name).strip(), limit)
             reg.add(Tool(f"{name}__{_safe_name(spec.name)}"[:64], f"[{name} plug-in] {desc}"[:1000], schema, call,
                          risk_fn=_risk_for(spec, server),
                          describe=lambda a, _s=name, _t=spec.name: f"{_s}: {_t} {str(a)[:80]}"))

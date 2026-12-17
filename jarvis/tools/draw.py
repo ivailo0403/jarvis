@@ -31,10 +31,10 @@ def _size(v, default: int) -> int:
         v = int(v)
     except (TypeError, ValueError):
         v = default
-    return max(256, min(1536, round(v / 64) * 64))
+    return max(256, min(1024, round(v / 64) * 64))  # 1024 nearly fills 16 GB of RAM on an 8 GB card
 
 
-def make_picture(ctx: ToolContext, prompt: str, width: int = 1024, height: int = 1024, seed: int = -1,
+def make_picture(ctx: ToolContext, prompt: str, width: int = 768, height: int = 768, seed: int = -1,
                  avoid: str = "") -> str:
     from ..config import PROJECT_DIR
     from ..services import _fill
@@ -45,9 +45,13 @@ def make_picture(ctx: ToolContext, prompt: str, width: int = 1024, height: int =
     pcfg = ctx.cfg.get("pictures") or {}
     if not pcfg.get("command"):
         return "Picture making isn't set up on this PC yet (pictures: in config.yaml)."
-    places = {"root": PROJECT_DIR, "data": ctx.data_dir, "home": Path.home()}
+    from ..config import resolve_dir
+
+    # The helper servers' files ({data}/llm.key) live in the configured data folder, even when this
+    # request runs with a sandbox data folder (scripts/test_drive.py).
+    places = {"root": PROJECT_DIR, "data": resolve_dir(str((ctx.cfg.get("paths") or {}).get("data", "data"))), "home": Path.home()}
     argv = [_fill(str(a), places) for a in pcfg["command"]]
-    w, h = _size(width, 1024), _size(height, 1024)
+    w, h = _size(width, 768), _size(height, 768)
     folder = ctx.workspace / "pictures"
     folder.mkdir(parents=True, exist_ok=True)
     out = folder / f"{time.strftime('%Y%m%d-%H%M%S')}-{_slug(prompt)}.png"
@@ -86,8 +90,8 @@ def make_picture(ctx: ToolContext, prompt: str, width: int = 1024, height: int =
 
 
 def register(reg: Registry) -> None:
-    reg.add(Tool("make_picture", "Make a picture from a description on this PC's graphics card (about a minute; the local "
-                 "brain pauses meanwhile). Describe it in English: subject, style, light, composition. avoid lists what "
+    reg.add(Tool("make_picture", "Make a picture from a description on this PC's graphics card (768x768 by default, about a "
+                 "minute; up to 1024, slower; the local brain pauses meanwhile). Describe it in English: subject, style, light, composition. avoid lists what "
                  "should not appear. Saves a PNG in the workspace's pictures folder.",
                  params(["prompt"], prompt={"type": "string"}, width={"type": "integer"}, height={"type": "integer"},
                         seed={"type": "integer"}, avoid={"type": "string"}),

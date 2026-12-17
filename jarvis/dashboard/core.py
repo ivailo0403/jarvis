@@ -197,7 +197,9 @@ class Core:
             self.agent.last_steps = f"{self.agent.last_steps}\n{said}".strip()
 
         self.on_worker(note, wait=False)
-        (self.notifier or reminders.notify)(self.cfg.get("assistant", {}).get("name", "JARVIS"), text)
+        # Voice replies off (night, a call): the notification comes without its chime too.
+        (self.notifier or reminders.notify)(self.cfg.get("assistant", {}).get("name", "JARVIS"), text,
+                                            silent=not self.speak_enabled)
 
     # ---- the agent's own thread -------------------------------------------------
     def _work(self) -> None:

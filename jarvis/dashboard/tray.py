@@ -76,7 +76,12 @@ class Tray:
         except Exception:
             pass
 
-    def notify(self, title: str, text: str) -> None:
+    def notify(self, title: str, text: str, silent: bool = False) -> None:
+        if silent:  # the tray's own balloon always chimes; the toast can be quiet
+            from ..reminders import notify
+
+            notify(title, text, silent=True)
+            return
         try:
             self.icon.notify(text[:250], title[:60])
         except Exception as e:  # no tray notifications on this PC: fall back to the PowerShell one

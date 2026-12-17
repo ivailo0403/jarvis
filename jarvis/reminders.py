@@ -333,9 +333,10 @@ def register(reg: Registry) -> None:
 
 
 # ---- giving them ------------------------------------------------------------------------
-def notify(title: str, text: str) -> None:
+def notify(title: str, text: str, silent: bool = False) -> None:
     """A Windows notification (toast), through Windows PowerShell's own WinRT access. The text goes
-    in through environment variables, so nothing in it can act as a command."""
+    in through environment variables, so nothing in it can act as a command. silent: no chime
+    (used while JARVIS's voice replies are off)."""
     if os.name != "nt":
         return
     script = (
@@ -344,10 +345,13 @@ def notify(title: str, text: str) -> None:
         "$t = $x.GetElementsByTagName('text');"
         "$t.Item(0).AppendChild($x.CreateTextNode($env:JARVIS_TOAST_TITLE)) | Out-Null;"
         "$t.Item(1).AppendChild($x.CreateTextNode($env:JARVIS_TOAST_TEXT)) | Out-Null;"
+        "if ($env:JARVIS_TOAST_SILENT -eq '1') { $a = $x.CreateElement('audio'); $a.SetAttribute('silent', 'true');"
+        " $x.DocumentElement.AppendChild($a) | Out-Null };"
         "$app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe';"
         "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($app).Show([Windows.UI.Notifications.ToastNotification]::new($x))"
     )
-    env = {**os.environ, "JARVIS_TOAST_TITLE": title[:60], "JARVIS_TOAST_TEXT": text[:200]}
+    env = {**os.environ, "JARVIS_TOAST_TITLE": title[:60], "JARVIS_TOAST_TEXT": text[:200],
+           "JARVIS_TOAST_SILENT": "1" if silent else "0"}
     try:
         subprocess.Popen(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], env=env,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,

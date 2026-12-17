@@ -27,9 +27,7 @@ MAX_TEXT = 1500
 MAX_ITEMS = 36
 STUB = "(old page view removed)"
 
-PAY = re.compile(
-    r"\b(buy|pay|purchase|place (your )?order|order now|confirm order|complete order)\b"
-    r"|\b(купи|плати|плащане|поръчай|завърши поръчката)\b", re.I)
+from .screen import PAY  # buy/pay/order buttons ask first (the same words for desktop apps)
 # Buttons that close a pop-up, so JARVIS can be told which one to press.
 CLOSE = re.compile(r"^(close|dismiss|not now|no,? thanks|maybe later|skip|got it|continue to|reject|decline|"
                    r"затвори|отказ|не сега|пропусни)\b|^[x×✕]$", re.I)

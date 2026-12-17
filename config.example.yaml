@@ -142,7 +142,8 @@ services: []
 #             "--diffusion-model", "{root}/models/sd/z_image_turbo-Q4_0.gguf",
 #             "--llm", "{root}/models/sd/Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
 #             "--vae", "{root}/models/sd/ae.safetensors",
-#             "--cfg-scale", "1.0", "--steps", "8", "--diffusion-fa", "--offload-to-cpu"]
+#             "--cfg-scale", "1.0", "--steps", "8", "--offload-to-cpu"]
+#   # Leave out --diffusion-fa on AMD/Vulkan: on an RX 5700 XT it made pictures 4-5 times slower.
 #   pause_brain: true
 #   pause: [brain]      # which helper servers to stop while drawing
 #   timeout: 900        # seconds
@@ -153,9 +154,12 @@ services: []
 #   servers:
 #     - name: desktop           # Windows-MCP (MIT): buttons and fields of any desktop app, like the browser's numbers
 #       command: C:/Users/you/.local/bin/windows-mcp.exe   # uv tool install windows-mcp==0.9.1
-#       args: [serve, --tools, "Snapshot,Click,Type,Scroll,Move,WaitFor"]
+#       # --no-control: without it, Windows-MCP hooks your real keyboard and mouse and shows its own countdown
+#       args: [serve, --no-control, --tools, "Snapshot,Click,Type,Scroll,Move,WaitFor"]
 #       env: {ANONYMIZED_TELEMETRY: "false"}
-#       trust: [Snapshot, Click, Type, Scroll, Move, WaitFor]
+#       tools: [Snapshot, Click, Type, Scroll, Move, WaitFor]   # leaves out its ControlStatus tool
+#       trust: [Snapshot, Click, Type, Scroll, Move, WaitFor]   # a click on a Buy/Pay button still asks
+#       max_description: 400    # its descriptions are long; shorter ones keep the local brain quick
 #       startup_timeout: 60
 #     - name: files
 #       command: npx

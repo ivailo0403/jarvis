@@ -711,8 +711,18 @@ def test_tray_menu_switches_voice_quits_and_notifies(dash, monkeypatch):
     dash.tray = tray
     dash.attach(dash.core)  # reminders now use the tray's notification
     tray.icon.notes.clear()
+    dash.core.speak_enabled = True
     dash.core.remind({"text": "stretch", "at": 0})
     assert tray.icon.notes and tray.icon.notes[0][1].endswith("a reminder: stretch.")
+    # voice replies off: a quiet toast instead of the tray's balloon, which always chimes
+    import jarvis.reminders as reminders
+
+    quiet = []
+    monkeypatch.setattr(reminders, "notify", lambda title, text, silent=False: quiet.append(silent))
+    tray.icon.notes.clear()
+    dash.core.speak_enabled = False
+    dash.core.remind({"text": "drink water", "at": 0})
+    assert tray.icon.notes == [] and quiet == [True]
 
 
 def test_autostart_is_off_the_table_away_from_windows(monkeypatch):
