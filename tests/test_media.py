@@ -282,13 +282,17 @@ def test_cloud_lists_copies_and_mirroring_asks(tmp_path):
     binp = script(tmp_path / "rclone", """
 import sys, json
 a = sys.argv[1:]
-if a[0] == 'listremotes': print('gdrive:  drive')
+if a[0] == 'listremotes':
+    print('2026/12/17 22:00:00 NOTICE: Config file "C:/x/rclone.conf" not found - using defaults', file=sys.stderr)
+    print('gdrive:  drive')
 elif a[0] == 'lsjson': print(json.dumps([{"Name": "Photos", "IsDir": True}, {"Name": "a.txt", "Size": 2000000}]))
 elif a[0] in ('copy', 'sync'): print('INFO  : a.txt: Copied (new)'); print('INFO  : b.txt: Copied (new)')
 elif a[0] == 'about': print(json.dumps({"total": 15e9, "used": 5e9, "free": 10e9}))
 """)
     ctx = make_ctx(tmp_path, programs={"rclone": str(binp)})
-    assert "gdrive:" in sync.cloud(ctx, "remotes")
+    assert sync.cloud(ctx, "remotes") == "Connected clouds:\ngdrive:  drive"
+    assert sync.status(ctx)["remotes"] == ["gdrive:  drive"]
+    assert sync.remotes(str(script(tmp_path / "rc2", "import sys\nprint('2026/12/17 NOTICE: Config file not found - using defaults')"))) == []
     lst = sync.cloud(ctx, "list", "gdrive:")
     assert "[folder] Photos" in lst and "a.txt (2.0 MB)" in lst
     assert "2 file(s) copied" in sync.cloud(ctx, "copy", "gdrive:Photos", "photos")

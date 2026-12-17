@@ -41,10 +41,11 @@ def find(cfg: dict, key: str, patterns: list[str], names: list[str]) -> str | No
 
 
 def run(argv: list[str], timeout: float = 600, cwd: str | None = None, env: dict | None = None,
-        stopped=None) -> tuple[int, str]:
-    """Run a program without a window; returns (exit code, output). A Stop press ends it early."""
+        stopped=None, stderr: bool = True) -> tuple[int, str]:
+    """Run a program without a window; returns (exit code, output). A Stop press ends it early.
+    stderr=False: only what it prints to stdout (its warnings and notices are dropped)."""
     kwargs: dict[str, Any] = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
-    proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, cwd=cwd,
+    proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT if stderr else subprocess.DEVNULL, stdin=subprocess.DEVNULL, cwd=cwd,
                             env={**os.environ, **(env or {})}, text=True, errors="replace", **kwargs)
     import time
 

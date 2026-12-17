@@ -41,6 +41,16 @@ def _remote_ok(p: str) -> bool:
     return bool(re.match(r"^[A-Za-z0-9_\-. ]+:", p or "")) and not re.match(r"^[A-Za-z]:[\\/]", p or "")
 
 
+def remotes(b: str) -> list[str]:
+    """Connected clouds ("gdrive:  drive"), from stdout only: rclone's NOTICE/ERROR lines are not remotes."""
+    code, out = progs.run([b, "listremotes", "--long"], timeout=30, stderr=False)
+    if code != 0:
+        return []
+    return [ln.strip() for ln in out.splitlines()
+            if re.match(r"^[\w\-. ]+:(\s|$)", ln.strip()) and not re.search(r"\b(NOTICE|ERROR|WARNING|INFO)\b", ln)
+            and not re.match(r"^\d{4}/\d\d/\d\d", ln.strip())]
+
+
 def cloud(ctx: ToolContext, action: str = "remotes", source: str = "", target: str = "") -> str:
     b = rclone_exe(ctx.cfg)
     if not b:
@@ -48,23 +58,23 @@ def cloud(ctx: ToolContext, action: str = "remotes", source: str = "", target: s
     if action not in CLOUD_ACTIONS:
         return f"ERROR: action must be one of {', '.join(CLOUD_ACTIONS)}."
     if action == "remotes":
-        code, out = progs.run([b, "listremotes", "--long"], timeout=30)
-        return ("Connected clouds:\n" + out.strip()) if out.strip() else ("No cloud connected yet. Connecting one is a one-time "
+        found = remotes(b)
+        return ("Connected clouds:\n" + "\n".join(found)) if found else ("No cloud connected yet. Connecting one is a one-time "
                                                                          "step with your login: run 'rclone config' (Apps > Sync explains).")
     loc = lambda p: p if _remote_ok(p) else str(ctx.resolve(p))  # noqa: E731
     if action == "list":
-        code, out = progs.run([b, "lsjson", loc(source), "--max-depth", "1", "--no-mimetype"], timeout=120)
+        code, out = progs.run([b, "lsjson", loc(source), "--max-depth", "1", "--no-mimetype"], timeout=120, stderr=False)
         if code != 0:
-            return f"ERROR: {progs.tail(out, 400)}"
+            return f"ERROR: rclone couldn't open {source} (is the name right? see the remotes action). {progs.tail(out, 300)}".strip()
         items = json.loads(out or "[]")
         rows = [f"{'[folder] ' if i.get('IsDir') else ''}{i.get('Name')}" + ("" if i.get("IsDir") else f" ({i.get('Size', 0) / 1e6:.1f} MB)")
                 for i in sorted(items, key=lambda i: (not i.get("IsDir"), str(i.get("Name")).lower()))[:200]]
         return f"{source}: {len(items)} item(s)\n" + "\n".join(rows)
     if action in ("size", "about"):
         argv = [b, "size", loc(source), "--json"] if action == "size" else [b, "about", source.split(":")[0] + ":", "--json"]
-        code, out = progs.run(argv, timeout=600, stopped=ctx.stopped)
+        code, out = progs.run(argv, timeout=600, stopped=ctx.stopped, stderr=False)
         if code != 0:
-            return f"ERROR: {progs.tail(out, 400)}"
+            return f"ERROR: rclone couldn't read {source} (is the name right? see the remotes action). {progs.tail(out, 300)}".strip()
         j = json.loads(out or "{}")
         if action == "size":
             return f"{source}: {j.get('count')} files, {j.get('bytes', 0) / 1e9:.2f} GB"
@@ -179,8 +189,7 @@ def syncthing(ctx: ToolContext, action: str = "status", folder: str = "", transp
 def status(ctx: ToolContext) -> dict:
     out: dict[str, Any] = {"rclone": bool(rclone_exe(ctx.cfg)), "syncthing": bool(syncthing_exe(ctx.cfg)) or bool(st_settings(ctx.cfg)[1])}
     if out["rclone"]:
-        code, txt = progs.run([rclone_exe(ctx.cfg), "listremotes", "--long"], timeout=20)
-        out["remotes"] = [ln.strip() for ln in txt.splitlines() if ln.strip()] if code == 0 else []
+        out["remotes"] = remotes(rclone_exe(ctx.cfg))
     try:
         out.update(st_overview(ST(ctx.cfg)))
         out["st_running"] = True
