@@ -160,7 +160,11 @@ services: []
 #     - name: files
 #       command: npx
 #       args: ["-y", "@modelcontextprotocol/server-filesystem", "C:/Users/you/Documents"]
-#     - name: concat            # a server reached over HTTP
+#     - name: concat            # Concat video editor (AGPL): multitrack timelines, captions, export
+#       command: C:/Program Files/Concat/concat.exe   # where its installer put it
+#       args: [--mcp]
+#       startup_timeout: 60
+#     - name: other             # a server reached over HTTP
 #       url: http://127.0.0.1:8790/mcp
 #       tools: []               # only these tools (empty = all)
 #       ask: []                 # these always ask first
