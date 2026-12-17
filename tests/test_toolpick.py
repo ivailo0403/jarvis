@@ -202,3 +202,49 @@ def test_warm_up_reads_the_steady_start_and_knows_when_it_is_out_of_date(env):
     assert local.tools_seen[0][:len(names)] == names  # the request starts exactly where the warm-up did
     env["reg"].add(Tool("desktop__Snapshot", "See the window's controls.", params([]), lambda ctx: "ok"))
     assert agent.prefix_sig() != agent.warm_sig  # Windows-MCP joined late: its line changes the instructions
+
+
+# ---------------- a steady list (the local model reuses what it read) ----------------
+def test_a_follow_up_that_needs_nothing_new_gets_the_very_same_list(env):
+    specs = env["reg"].specs()
+    budget = toolpick.budget_for(16384)
+    first = [s.name for s in toolpick.pick(specs, "send an email to Petar with the offer", budget)]
+    again = [s.name for s in toolpick.pick(specs, "thanks, that's all", budget, earlier="send an email to Petar",
+                                           current=first)]
+    assert again == first
+
+
+def test_new_needs_are_added_after_the_tools_already_there(env):
+    specs = env["reg"].specs()
+    budget = toolpick.budget_for(16384)
+    first = [s.name for s in toolpick.pick(specs, "what's the weather tomorrow", budget)]
+    later = [s.name for s in toolpick.pick(specs, "trim the clip on the timeline", budget, current=first)]
+    assert later[:len(first)] == first  # the old list is still the start of the new one
+    assert any(n.startswith("concat__") for n in later[len(first):])
+
+
+def test_the_steady_start_stays_when_a_plug_in_joins_late():
+    reg = build_registry(DEFAULTS)
+    budget = toolpick.budget_for(16384)
+    before = [s.name for s in toolpick.pick(reg.specs(), "", budget)]
+    for t in plugin_tools():
+        reg.add(t)
+    steady = [s.name for s in toolpick.pick(reg.specs(), "", budget)]
+    assert before[:len(steady)] == steady  # the plug-ins came after, nothing moved
+
+
+def test_weak_matches_stay_out(env):
+    specs = env["reg"].specs()
+    budget = toolpick.budget_for(16384)
+    steady = [s.name for s in toolpick.pick(specs, "", budget)]
+    got = [s.name for s in toolpick.pick(specs, "what time is it", budget)]
+    assert got == steady  # get_time is in the core; nothing else is worth changing the list for
+
+
+def test_the_agent_keeps_its_list_between_questions(env):
+    local = Brain([BrainReply("Of course, sir. What should the email say?"), BrainReply("Very good, sir.")])
+    agent = agent_with(env, local)
+    agent.ask("I need to email Petar about the offer")
+    agent.ask("thanks")
+    assert "mail_send" in local.tools_seen[0]
+    assert local.tools_seen[1] == local.tools_seen[0]

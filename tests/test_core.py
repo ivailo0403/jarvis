@@ -1165,7 +1165,7 @@ def test_needs_tool_patterns():
     assert not _needs_tool("delete old.txt", "Deleted.", [{"role": "tool", "content": "Moved to the Recycle Bin"}])
 
 
-def test_warm_up_sends_the_same_start_as_a_real_question(env):
+def test_warm_up_falls_back_to_a_short_answer_on_servers_without_the_llama_endpoints(env):
     import json as _json
 
     import httpx
@@ -1175,19 +1175,100 @@ def test_warm_up_sends_the_same_start_as_a_real_question(env):
     sent = []
 
     def handler(request):
+        if not request.url.path.endswith("/chat/completions"):
+            return httpx.Response(404, text="not found")  # LM Studio, vLLM...
         sent.append(_json.loads(request.content))
         return httpx.Response(200, json={"choices": [{"message": {"content": "Hello, sir."}}]})
 
     brain = OpenAICompatBrain()
     brain._http = httpx.Client(transport=httpx.MockTransport(handler))
     agent = Agent(brain, env["mem"], env["reg"], env["guard"], env["ctx"], DEFAULTS)
-    assert agent.warm_up() is True and agent.history == []
+    assert agent.warm_up() is True and agent.history == [] and brain.warmed_tokens == 0
     agent.ask("hi")
     warm, real = sent
     assert warm["max_tokens"] == 1 and "max_tokens" not in real
     assert warm["messages"][0] == real["messages"][0] and warm["tools"] == real["tools"]  # the cached part
     agent.mode = "claude"
     assert agent.warm_up() is False and len(sent) == 2
+
+
+class FakeLlamaServer:
+    """Enough of llama-server for the warm-up: a Qwen3.5-like template (tools first, then the
+    instructions), a word-piece tokenizer, and a record of every prompt it read."""
+
+    def __init__(self):
+        self.vocab: dict[str, int] = {}
+        self.read: list[list[int]] = []  # token prompts, in order
+
+    def render(self, body) -> str:
+        out = "<|im_start|>system\n# Tools\n<tools>"
+        for t in body.get("tools") or []:
+            out += "\n<function>" + __import__("json").dumps(t["function"], sort_keys=True) + "</function>"
+        out += "\n</tools>\n\nCall tools like this: <tool_call>...</tool_call>"
+        msgs = body["messages"]
+        if msgs and msgs[0]["role"] == "system":
+            out += "\n\n" + msgs[0]["content"]
+            msgs = msgs[1:]
+        out += "<|im_end|>\n"
+        for m in msgs:
+            out += f"<|im_start|>{m['role']}\n{m.get('content') or ''}<|im_end|>\n"
+        return out + "<|im_start|>assistant\n"
+
+    def pieces(self, text: str) -> list[str]:
+        import re as _re
+
+        return _re.findall(r"<\|\w+\|>|\w+|\s+|[^\w\s]+", text)
+
+    def ids(self, text: str) -> list[int]:
+        return [self.vocab.setdefault(p, len(self.vocab) + 1) for p in self.pieces(text)]
+
+    def __call__(self, request):
+        import json as _json
+
+        import httpx
+
+        body = _json.loads(request.content)
+        path = request.url.path
+        if path == "/apply-template":
+            return httpx.Response(200, json={"prompt": self.render(body)})
+        if path == "/tokenize":
+            ps = self.pieces(body["content"])
+            return httpx.Response(200, json={"tokens": [{"id": i, "piece": p} for i, p in zip(self.ids(body["content"]), ps)]})
+        if path == "/completion":
+            assert body["n_predict"] == 0
+            self.read.append(list(body["prompt"]))
+            return httpx.Response(200, json={"content": ""})
+        if path.endswith("/chat/completions"):
+            self.read.append(self.ids(self.render(body)))
+            return httpx.Response(200, json={"choices": [{"message": {"content": "It is ten past nine, sir."}}]})
+        return httpx.Response(404)
+
+
+def test_warm_up_reads_exactly_the_start_every_request_shares(env):
+    import httpx
+
+    from jarvis.brain.openai_compat import OpenAICompatBrain
+    from jarvis.tools.registry import Tool, params
+
+    for t in [Tool(f"plug__extra_{i}", "A plug-in tool about video timelines and captions. " * 4,
+                   params([], **{f"p{j}": {"type": "string", "description": "long text " * 6} for j in range(6)}),
+                   lambda ctx, **a: "ok") for i in range(60)]:
+        env["reg"].add(t)
+    server = FakeLlamaServer()
+    brain = OpenAICompatBrain()
+    brain._http = httpx.Client(transport=httpx.MockTransport(server))
+    agent = Agent(brain, env["mem"], env["reg"], env["guard"], env["ctx"], DEFAULTS)
+    assert agent.warm_up() is True and brain.warmed_tokens > 64
+    warm = server.read[0]
+    agent.ask("what time is it")
+    agent.ask("now add captions to the video timeline")  # brings request-specific plug-in tools
+    assert any(n.startswith("plug__") for n in agent.current_tools)
+    for real in server.read[1:]:
+        assert real[:len(warm)] == warm  # all of it is the start of every request: a hybrid model reuses it
+    words = {v: k for k, v in server.vocab.items()}
+    read = "".join(words[i] for i in warm)
+    assert read.startswith("<|im_start|>system") and "</tools>" not in read  # it stops where requests differ
+    assert '"name": "more_tools"' in read  # the steady tools are in it
 
 
 def test_warm_up_skips_brains_without_it_and_survives_a_dead_server(env):

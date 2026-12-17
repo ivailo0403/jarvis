@@ -7,8 +7,9 @@ about 45,000 tokens, while the local model holds 16,384 in all: llama.cpp refuse
 So the local brain gets a steady base (the core: files, programs, keys and mouse, the browser,
 memory, reminders, then JARVIS's other tools in order, the same every time so the model server can
 reuse what it already read) and after it the tools whose words match the request, up to a budget. Plug-in tools (names with "__")
-only come when they match. Tools used for the previous question stay, so "now send it" still finds
-the mail tool. If the model needs something it wasn't shown, more_tools finds and adds it.
+only come when they match well. Tools once added stay in the same place for the next questions (the
+model server then reuses everything it read), so "now send it" still finds the mail tool. If the
+model needs something it wasn't shown, more_tools finds and adds it.
 Claude has a far bigger window and always gets everything.
 """
 
@@ -140,29 +141,63 @@ def base(specs: list[ToolSpec], budget: int) -> list[int]:
     return sorted(chosen)
 
 
-def pick(specs: list[ToolSpec], text: str, budget: int, keep: Iterable[str] = (), earlier: str = "") -> list[ToolSpec]:
+FLOOR = 0.35  # of the best match's score: weaker matches stay out (more_tools still finds them)
+
+
+def pick(specs: list[ToolSpec], text: str, budget: int, keep: Iterable[str] = (), earlier: str = "",
+         current: Iterable[str] | None = None) -> list[ToolSpec]:
     """The tools to show for this request, within about `budget` characters.
 
-    First the steady base (same every time), then what this request needs (the last question's tools,
-    then the best matches): the chat template writes the tool list before the conversation, so a
-    steady start lets llama-server reuse it and read only the request's own tools again."""
+    The chat template writes the tool list at the very start of the prompt, and the local model
+    (Qwen3.5, a hybrid) can only reuse what it read when the old prompt is an exact start of the new
+    one. So the list changes as little as possible: first the steady base (same every time, what the
+    warm-up reads), then the extras of the list before (`current`) in the same order, then what this
+    request needs that isn't there yet (the last question's tools, then good matches). Extras nobody
+    needs now are dropped only to make room, newest first."""
     sizes = [size(s) for s in specs]
-    if sum(sizes) <= budget:
-        return list(specs)
     fixed = base(specs, budget)
     have = set(fixed)
-    used = sum(sizes[i] for i in fixed)
-    keep = set(keep)
+    rest = [i for i in range(len(specs)) if i not in have]
+    if sum(sizes) <= budget:
+        return [specs[i] for i in fixed + rest]
+    by_name = {s.name: i for i, s in enumerate(specs)}
     sc = scores(specs, text, earlier)
-    want = [i for i, s in enumerate(specs) if s.name in keep and i not in have]
-    want += sorted((i for i in range(len(specs)) if sc[i] > 0 and i not in have and specs[i].name not in keep),
-                   key=lambda i: -sc[i])
-    extra = []
-    for i in want:
-        if used + sizes[i] <= budget:
+    floor = max(1.0, FLOOR * max(sc, default=0.0))
+    kept = sorted({by_name[n] for n in keep if n in by_name} - have)
+    wanted = kept + sorted((i for i in rest if sc[i] >= floor and i not in kept), key=lambda i: (-sc[i], i))
+    rank = {i: r for r, i in enumerate(wanted)}  # 0 = most needed
+    room = budget - sum(sizes[i] for i in fixed)
+    extra: list[int] = []
+    if current:
+        cur = [by_name[n] for n in current if n in by_name]
+        if cur[:len(fixed)] == fixed:  # same base: carry the old extras over as they were
+            extra = list(dict.fromkeys(i for i in cur[len(fixed):] if i not in have))
+    used = sum(sizes[i] for i in extra)
+
+    def drop(below: int) -> bool:
+        """Drop one old extra to make room: one nobody needs now (newest first), else the least needed
+        of those needed less than rank `below`."""
+        nonlocal used
+        free = [j for j in range(len(extra)) if extra[j] not in rank]
+        less = sorted((j for j in range(len(extra)) if rank.get(extra[j], -1) > below), key=lambda j: rank[extra[j]])
+        if not free and not less:
+            return False
+        used -= sizes[extra.pop(free[-1] if free else less[-1])]
+        return True
+
+    while used > room and drop(-1):
+        pass
+    for i in wanted:
+        if i in extra:
+            continue
+        if sum(sizes[j] for j in extra if rank.get(j, len(wanted)) < rank[i]) + sizes[i] > room:
+            continue  # doesn't fit next to the tools needed more
+        while used + sizes[i] > room and drop(rank[i]):
+            pass
+        if used + sizes[i] <= room:
             extra.append(i)
             used += sizes[i]
-    return [specs[i] for i in fixed] + [specs[i] for i in sorted(extra)]
+    return [specs[i] for i in fixed + extra]
 
 
 def budget_for(context_tokens: int, share: float = SHARE) -> int:

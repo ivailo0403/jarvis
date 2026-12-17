@@ -9,6 +9,7 @@ RX 5700 XT). Also works with LM Studio, vLLM, or anything that speaks
 from __future__ import annotations
 
 import json
+import logging
 import re
 import uuid
 from typing import Any
@@ -16,6 +17,12 @@ from typing import Any
 import httpx
 
 from .base import NO_SIGHT, BrainError, BrainReply, ToolCall, ToolSpec
+
+log = logging.getLogger(__name__)
+
+# A tool that never exists: the warm-up renders the prompt with and without it to find where the
+# request-specific part of the tool list would start.
+PROBE = ToolSpec("zz_warm_probe", "Probe.", {"type": "object", "properties": {}})
 
 
 def to_openai_messages(messages: list[dict[str, Any]], vision: bool = False) -> list[dict[str, Any]]:
@@ -94,14 +101,17 @@ class OpenAICompatBrain:
         self.vision = vision  # the server was started with the model's vision part (--mmproj)
         self._http = httpx.Client(timeout=timeout, headers={"Authorization": f"Bearer {api_key}"})
         self._ctx: int | None = None  # the server's window in tokens, once known
+        self.warmed_tokens = 0  # how many tokens the last warm-up left in the server's cache
+
+    def _root(self) -> str:
+        return self.base_url[:-3] if self.base_url.endswith("/v1") else self.base_url
 
     def context_size(self) -> int:
         """How many tokens one request may hold: llama-server says so at /props (its -c, per slot).
         Until it answers, the configured num_ctx, else 16384."""
         if self._ctx is None:
-            root = self.base_url[:-3] if self.base_url.endswith("/v1") else self.base_url
             try:
-                r = self._http.get(f"{root}/props", timeout=3)
+                r = self._http.get(f"{self._root()}/props", timeout=3)
                 if r.status_code == 200:
                     d = r.json()
                     n = int((d.get("default_generation_settings") or {}).get("n_ctx") or d.get("n_ctx") or 0)
@@ -119,13 +129,73 @@ class OpenAICompatBrain:
             return False
 
     def warm(self, messages: list[dict[str, Any]], tools: list[ToolSpec]) -> bool:
-        """Have the server read the fixed start of every request (instructions and tool list) once, now,
-        and keep it: the first real question then starts in seconds instead of about 50 (home PC)."""
+        """Have the server read the fixed start of every request (instructions and the steady tool list)
+        once, now, and keep it: the first real question then starts in seconds instead of about 40-50
+        (home PC). Exactly that start and nothing after it (see warm_prefix); servers without the
+        llama.cpp endpoints for that get the old way, a one-token answer to the same start."""
+        try:
+            self.warmed_tokens = self.warm_prefix(messages, tools)
+            if self.warmed_tokens:
+                return True
+        except Exception as e:  # an older or different server: fall back
+            log.info("exact warm-up unavailable (%s); warming with a short answer", e)
         try:
             self._post(messages, tools, {"max_tokens": 1})
             return True
         except BrainError:
             return False
+
+    def warm_prefix(self, messages: list[dict[str, Any]], tools: list[ToolSpec], margin: int = 4) -> int:
+        """Read into the server's cache exactly the part every request starts with, and nothing more.
+
+        Qwen3.5 is a hybrid model: llama.cpp can reuse its cache only when everything cached is the
+        start of the new prompt. A warm-up that went on past that point (a "Hello" turn, or the tool
+        list ending where real requests add their own tools) was useless: ~8,000 tokens read again,
+        ~41 s. So: render the prompt with these tools and with one more (llama-server /apply-template);
+        where the two first differ is where a request's own tools would begin. Take the tokens before
+        that point, less a few in case the cut changes how the last word splits (/tokenize), and have
+        the server read just those (/completion with n_predict 0: "the prompt is evaluated into the
+        cache"). Returns how many tokens it read, 0 if there was too little to bother."""
+        root = self._root()
+
+        def render(ts: list[ToolSpec]) -> str:
+            body = self._payload(messages, ts)
+            r = self._http.post(f"{root}/apply-template", json=body, timeout=30)
+            r.raise_for_status()
+            return str(r.json()["prompt"])
+
+        plain, probed = render(list(tools)), render([*tools, PROBE])
+        n = 0
+        for x, y in zip(plain, probed):
+            if x != y:
+                break
+            n += 1
+        if n >= len(plain):
+            return 0  # the tool list made no difference: nothing to go by
+        limit = len(probed[:n].encode("utf-8"))
+
+        def tokenize(text: str, special: bool) -> list:
+            r = self._http.post(f"{root}/tokenize", json={"content": text, "add_special": special, "with_pieces": True},
+                                timeout=30)
+            r.raise_for_status()
+            return list(r.json().get("tokens") or [])
+
+        ids, used = [], 0
+        for t in tokenize(probed, False):
+            piece = t.get("piece", "")
+            used += len(piece) if isinstance(piece, list) else len(str(piece).encode("utf-8"))
+            if used > limit:
+                break
+            ids.append(int(t["id"]))
+        ids = ids[: max(0, len(ids) - margin)]
+        if len(ids) < 64:
+            return 0
+        lead = [int(t["id"]) for t in tokenize("", True)]  # a BOS token the server adds by itself, if any
+        if lead and ids[: len(lead)] != lead:
+            ids = lead + ids
+        r = self._http.post(f"{root}/completion", json={"prompt": ids, "n_predict": 0, "cache_prompt": True})
+        r.raise_for_status()
+        return len(ids)
 
     can_require_tool = True  # tool_choice "required" (llama.cpp forces a tool call with a grammar)
 
@@ -139,7 +209,7 @@ class OpenAICompatBrain:
                 # A server that doesn't know "required": ask the normal way.
         return parse_openai_reply(self._post(messages, tools))
 
-    def _post(self, messages: list[dict[str, Any]], tools: list[ToolSpec], extra: dict | None = None) -> dict:
+    def _payload(self, messages: list[dict[str, Any]], tools: list[ToolSpec]) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "model": self.model,
             "messages": to_openai_messages(messages, self.vision),
@@ -153,6 +223,10 @@ class OpenAICompatBrain:
                 {"type": "function", "function": {"name": t.name, "description": t.description, "parameters": t.parameters}}
                 for t in tools
             ]
+        return payload
+
+    def _post(self, messages: list[dict[str, Any]], tools: list[ToolSpec], extra: dict | None = None) -> dict:
+        payload = self._payload(messages, tools)
         payload.update(extra or {})
         try:
             r = self._http.post(f"{self.base_url}/chat/completions", json=payload)
