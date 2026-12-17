@@ -148,6 +148,7 @@ function jobCard(j) {
   const live = j.state === "queued" || j.state === "running";
   const head = h("div", { class: "jh" },
     h("b", {}, j.summary),
+    j.via === "jarvis" ? h("i", { class: "byj", title: "JARVIS did this on its own" }, "JARVIS") : null,
     h("span", { class: "st", "data-since": live && j.started ? j.started : null },
       STATES[j.state] || j.state, j.seconds != null ? `, ${j.seconds} s` : "", live && j.started ? h("i", { class: "el" }) : null),
     live ? btn("Cancel", async () => { try { await api("/api/job/cancel", { id: j.id }); } catch (e) {} }, "sm") : null);

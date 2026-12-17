@@ -55,6 +55,9 @@ class Agent:
         # ~4 characters per token: 24k chars keeps history near 6k tokens, leaving room in a 12k context.
         self.max_chars = int(cfg.get("history_chars", 24000))
         self.on_tool = on_tool or (lambda name, summary: None)
+        # Called after each tool finishes (name, summary, raw result) so a run from voice/chat can show
+        # on the Apps view as its own card. The dashboard sets this; it must never raise (it's wrapped).
+        self.on_tool_done: Callable[[str, str, str], None] = lambda name, summary, result: None
         self.last_steps = ""  # what it did for the previous question, told to the model once
         # Which brain answers: local (free, private), claude (much stronger, paid per use) or
         # auto (local first; Claude takes over a request when the local brain gets stuck).
@@ -351,6 +354,10 @@ class Agent:
                     self.on_tool(call.name, tool.summary(call.arguments))
                     ran = time.monotonic()
                     result = self.guard.run(tool, call.arguments)
+                    try:  # show this run on the Apps view; a hiccup here must never break the tool loop
+                        self.on_tool_done(call.name, tool.summary(call.arguments), result)
+                    except Exception:
+                        pass
                     result = loops.check(call, result)
                     raw_len = len(result)
                     result = shrink(result, squeezable=noisy(call.name))  # rtk-style: noise out, long output cut

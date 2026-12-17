@@ -96,6 +96,31 @@ INSTANT = {"workshop_prices", "obs", "music", "syncthing", "open_app", "open_wit
            "lab_status", "list_authorizations"}
 
 
+# Which Apps screen a tool's live run belongs on, so a run JARVIS does from voice or chat shows up on
+# that screen too (not only in the "Runs" stream, which shows every app). Tools not here show in Runs only.
+APP_FOR = {
+    "make_picture": "pictures", "upscale": "upscayl", "video": "video", "video_download": "video",
+    "blender_run": "3d", "freecad_run": "3d", "openscad_run": "openscad", "workshop": "workshop",
+    "workshop_prices": "workshop", "motion_make": "motion", "sketch": "sketch", "obs": "obs",
+    "music": "music", "audiobook": "audiobooks", "calculate": "store", "materials": "store",
+    "make_offer": "store", "shop_report": "shop", "search_documents": "documents", "documents_index": "documents",
+    "mail_list": "mail", "mail_read": "mail", "mail_send": "mail", "mail_manage": "mail",
+    "send_whatsapp": "messages", "phone_call": "messages", "contacts": "contacts",
+    "ai_call": "phone", "phone_line": "phone", "call_log": "phone", "weather": "weather", "briefing": "weather",
+    "remind_me": "reminders", "set_timer": "reminders", "reminders": "reminders", "cloud": "sync",
+    "syncthing": "sync", "business_apps": "business", "business_call": "business", "business_server": "business",
+    "usage_report": "usage", "open_app": "programs", "open_with": "programs", "close_app": "programs",
+    "focus_window": "programs", "list_running": "programs", "lab_status": "security",
+    "list_authorizations": "security", "authorize_target": "security", "revoke_authorization": "security",
+    "nmap_scan": "security", "run_sqlmap": "security", "msf_run": "security", "hashcat_crack": "security",
+    "wifi_scan": "security", "wifi_capture": "security", "analyze_file": "security", "decompile_apk": "security",
+}
+# Tools whose run can leave a file or picture worth showing on its card; others skip the folder scan,
+# so quick tools (the clock, a sum) stay quick.
+MAKES_FILES = {"make_picture", "upscale", "video", "video_download", "blender_run", "freecad_run",
+               "openscad_run", "workshop", "motion_make", "sketch", "audiobook", "make_offer"}
+
+
 def group_of(name: str) -> str:
     if "__" in name:
         server = name.split("__", 1)[0]

@@ -95,6 +95,25 @@ def test_a_tool_runs_through_the_guard_and_is_logged(dash):
     assert log[-1]["tool"] == "jot" and log[-1]["decision"] == "allowed"
     # JARVIS hears about it next time, so "what did I just do?" works
     wait_for(lambda: "Apps view" in dash.core.agent.last_steps)
+    # a run started by hand on the dashboard must NOT also be listed as one JARVIS did on its own
+    assert not any(j.get("via") == "jarvis" for j in dash.client.get("/api/jobs").json()["jobs"])
+
+
+def test_a_tool_jarvis_runs_itself_shows_on_the_apps_view(dash):
+    # A tool JARVIS runs from voice or chat goes through the agent's on_tool / on_tool_done hooks
+    # (not /api/job), and should appear on the Apps view as its own card, tagged as JARVIS's doing.
+    core = dash.core
+    core.agent.registry.add(Tool("sketch", "Draw.", params([]), lambda ctx: "drew it"))
+    core.on_tool("sketch", "Sketch the layout")
+    core.on_tool_done("sketch", "Sketch the layout", "Made layout.png. drew it")
+    mine = [j for j in dash.client.get("/api/jobs").json()["jobs"] if j.get("via") == "jarvis"]
+    assert mine and mine[0]["tool"] == "sketch"
+    assert mine[0]["app"] == "sketch" and mine[0]["state"] == "done"  # mapped to its screen
+    assert mine[0]["summary"] == "Sketch the layout"
+    # a refused step is not something he did, so it leaves no card
+    core.on_tool("sketch", "Sketch again")
+    core.on_tool_done("sketch", "Sketch again", "DENIED: not allowed")
+    assert len([j for j in dash.client.get("/api/jobs").json()["jobs"] if j.get("via") == "jarvis"]) == 1
 
 
 def test_unknown_tools_and_bad_arguments_are_refused(dash):

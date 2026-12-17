@@ -122,6 +122,7 @@ class Core:
         # The dashboard answers "may I?" questions and shows tool activity itself.
         agent.guard.confirm = self.confirm
         agent.on_tool = self.on_tool
+        agent.on_tool_done = self.on_tool_done  # a tool JARVIS runs itself shows on the Apps view too
         agent.ctx.stopped = self._stop.is_set  # long tool jobs (video, pictures) check this and end early
         # Everything the agent does runs on this one thread. Browser automation insists on it:
         # the thread that opens the browser must make every later call.
@@ -376,6 +377,40 @@ class Core:
         if self._stop.is_set():  # Stop was pressed: don't start another action
             raise Stopped()
         self.add("tool", summary, tool=name)
+        # Remember the start of a real tool JARVIS runs itself (not a dashboard run, which has its own
+        # card), so on_tool_done can show it on the Apps view with what it made.
+        try:
+            if self.tool_for(name) is not None and not getattr(self._job_here, "id", ""):
+                self._job_here.brain = {"name": name, "summary": summary, "started": time.time()}
+        except Exception:
+            pass
+
+    def on_tool_done(self, name: str, summary: str, result: str) -> None:
+        """A tool JARVIS ran from voice or chat just finished: put it on the Apps view as its own card,
+        with what it made, so he can watch what the tools are doing. Best-effort and swallow-all — a
+        hiccup drawing the card must never disturb the actual answer."""
+        try:
+            from . import apps
+            brain = getattr(self._job_here, "brain", None)
+            if getattr(self._job_here, "id", "") or not brain or brain.get("name") != name:
+                return  # a dashboard run already has a card, or this wasn't a real tool run
+            self._job_here.brain = None
+            if str(result).startswith("DENIED"):
+                return  # a refused step isn't something he did
+            started = float(brain.get("started", time.time()))
+            failed = str(result).startswith(("ERROR", "BLOCKED"))
+            files = apps.files_after(self.agent.ctx, started, str(result)) if name in apps.MAKES_FILES else []
+            job = {"id": "b" + uuid.uuid4().hex[:9], "tool": name, "app": apps.APP_FOR.get(name, ""),
+                   "summary": summary, "state": "failed" if failed else "done", "ts": started,
+                   "started": started, "seconds": round(time.time() - started, 1),
+                   "result": str(result)[:8000], "image": None, "files": files, "via": "jarvis"}
+            with self._jobs_lock:
+                self.app_jobs[job["id"]] = job
+                while len(self.app_jobs) > 60:
+                    self.app_jobs.popitem(last=False)
+            self._job_event(job)
+        except Exception:
+            pass
 
     # ---- "may I?" ---------------------------------------------------------------
     def confirm(self, summary: str) -> bool:
