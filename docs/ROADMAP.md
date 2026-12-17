@@ -63,8 +63,9 @@ of reinventing them.
 - Clicks what you describe on screen ("click the blue Save button"): with the
   Windows-MCP plug-in (MIT) JARVIS sees any app's buttons and fields and
   clicks them, the way it does on web pages (config ready, `desktop` server)
-- Learns rules from you ("ask before anything that takes over a minute") and
-  keeps them in memory
+- Learns rules from you (built): say "from now on, ask me before emails" or
+  "always answer in English" and JARVIS keeps it in `data/rules.json`; `rules`
+  lists or removes them. Only your own words make a rule, never a web page or file
 
 ## v4: grows with you
 - Your documents as resources (business files, notes) searchable by meaning

@@ -126,9 +126,19 @@ class Guard:
             return f"BLOCKED by safety guard: {reason}. Tell the user it was refused and why."
 
         risk = tool.risk_for(args, self.ctx)
+        by_rule = None
+        if risk != Risk.CONFIRM and tool.name != "rules":
+            try:
+                from ..rules import store
+
+                by_rule = store(self.ctx).asks_for(tool.name, summary)  # "ask me before you email anyone"
+            except Exception:
+                by_rule = None
+            if by_rule:
+                risk, entry["rule"] = Risk.CONFIRM, by_rule
         entry["risk"] = risk.value
         if risk == Risk.CONFIRM:
-            auto = tool.name in self.auto_approve and not tool.never_auto
+            auto = tool.name in self.auto_approve and not tool.never_auto and not by_rule
             if not auto and not self.confirm(summary):
                 entry["decision"] = "denied"
                 self._log(entry)

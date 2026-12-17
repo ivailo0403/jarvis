@@ -47,6 +47,7 @@ Everything runs on your own machine. No subscription, no data leaves the PC
 | System | Time, CPU/RAM/disk/battery |
 | Pictures | `make_picture`: pictures from a description on your graphics card (stable-diffusion.cpp, Z-Image Turbo), once set up under `pictures:` |
 | Asking | The few asks left (deleting, uninstalling, buy/pay clicks, programs from the internet) are said aloud; answer with a short yes or no by voice or in the text box, or press Allow / Refuse |
+| Your rules | Say "from now on, ask me before emails" or "always answer in English": JARVIS keeps standing rules (`rules`: list, remove) and follows them every time. Only your own words make a rule, never a web page or a file |
 | Tray | A tray icon while JARVIS runs: Open, Voice replies, Sleep/Wake, Start with Windows (off until you turn it on; then it starts in the tray, without its window), Quit |
 | Reminders | `remind_me` ("at 18:30", "in 20 minutes", "friday 17:00", "20.12 10:00"; daily, weekdays or weekly), `set_timer`, `reminders` (list, cancel). While the dashboard runs, JARVIS says them, writes them in the chat and shows a Windows notification; one missed while it was off comes at the next start |
 | Weather and briefing | `weather` for any town (Open-Meteo, no account); `briefing`: the date, the weather at home (`briefing.location`) and today's reminders, now or by itself every morning ("brief me every weekday at 6:30") |

@@ -25,7 +25,7 @@ DEFAULTS: dict = {
     "paths": {"data": "data", "workspace": "~/Documents/JARVIS"},
     "files": {"allowed_roots": ["~/Documents", "~/Desktop", "~/Downloads"]},
     # Everyday actions run without asking. The few that always ask are listed in tools/guard.py.
-    "tools": {"enabled": ["files", "apps", "shell", "control", "system", "browser", "cad", "video", "reminders", "briefing"], "max_rounds": 30,
+    "tools": {"enabled": ["files", "apps", "shell", "control", "system", "browser", "cad", "video", "reminders", "briefing", "rules"], "max_rounds": 30,
               "auto_approve": ["open_app", "close_app", "type_text", "press_keys", "mouse_click", "list_dir",
                                "read_file", "search_files", "write_file", "make_dir", "move_path"]},
     "browser": {"channel": "chrome", "headless": False},  # channel: chrome | msedge
