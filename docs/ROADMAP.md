@@ -88,7 +88,10 @@ of reinventing them.
 ## v6: business apps (built)
 - Odoo (stock and orders), Twenty (customers), Akaunting (books), Chatwoot (one inbox), Mautic and
   listmonk (marketing, newsletters), Postiz (social posts), n8n (automations), OpenHands (coding jobs),
-  and the Shopify shop (orders, products, customers; refunds and cancellations always ask)
+  and the online shop on Shopify or WooCommerce (orders, products, customers; refunds and cancellations
+  always ask)
+- Shop dashboard: sales per day, best sellers, low stock, unpaid invoices, money in and out, open chats,
+  from every connected app at once; JARVIS answers "how did the shop do?" with shop_report
 - Each runs on this PC in Docker from its official compose file (127.0.0.1 only, no start at boot)
   or in its own cloud; Apps > Business starts, stops, connects and looks inside; JARVIS calls their
   APIs with business_call. Deleting asks; sending to customers runs when you asked for it

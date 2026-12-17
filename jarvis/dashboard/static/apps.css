@@ -233,3 +233,38 @@ button.frow:hover{background:var(--faint)}
 .btable td{padding:6px 10px;border-bottom:1px solid var(--faint);vertical-align:top;overflow-wrap:anywhere}
 .btable tr:hover td{background:rgba(61,229,255,.04)}
 .mono{font-family:var(--mono)}
+
+/* Shop dashboard: one hero number, quiet stat tiles, columns per day */
+.segctl{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.segctl .ib{border:0;border-radius:0;background:transparent}
+.segctl .ib+.ib{border-left:1px solid var(--line)}
+.segctl .ib[aria-pressed=true]{background:rgba(61,229,255,.16);color:#fff}
+.shopstamp{align-self:center;font:12px var(--mono);color:var(--dim)}
+.shero{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 16px}
+.shnum{font:600 52px/1.05 var(--sans);color:#fff}
+.shsub{font:14px var(--mono);color:var(--dim)}
+.sstats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin-top:14px}
+.sstat{padding:8px 10px;border:1px solid var(--faint);border-radius:4px;background:rgba(3,6,8,.5)}
+.sstat span{display:block;font:12px var(--mono);color:var(--dim)}
+.sstat b{display:block;margin-top:4px;font:600 22px/1.15 var(--sans);color:var(--ink)}
+.schart{position:relative;margin-top:18px}
+.schart .cardtools{margin:0 0 6px}
+.schart svg{display:block;max-width:100%}
+.schart .tip{position:absolute;z-index:2;pointer-events:none;padding:5px 8px;border:1px solid var(--line);border-radius:4px;background:#04141e;font:12px/1.35 var(--mono);color:var(--ink);white-space:nowrap;transform:translate(-50%,-100%)}
+.schart .tip[hidden]{display:none}
+.sbar{fill:#159fbd}
+.sbar.on{fill:#3de5ff}
+.shit{fill:transparent;outline:none}
+.shit:focus-visible{stroke:var(--cy);stroke-width:1}
+.sgrid{stroke:rgba(61,229,255,.12);stroke-width:1}
+.saxis{fill:var(--dim);font:11px var(--mono)}
+.btable.nowrap td{white-space:nowrap;overflow-wrap:normal}
+.btable .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.sover{color:var(--red)}
+.stockpick{max-width:220px;margin-bottom:10px}
+.srcs{display:grid;gap:8px}
+.src{display:grid;grid-template-columns:120px auto minmax(0,1fr);gap:10px;align-items:center;font:13px/1.45 var(--mono)}
+.src small{color:var(--dim);overflow-wrap:anywhere}
+.bst.bad{border-color:var(--red);color:var(--red)}
+@media (max-width:700px){.shnum{font-size:44px}.src{grid-template-columns:1fr auto}.src small{grid-column:1/-1}}
+a.ib{display:inline-flex;align-items:center;text-decoration:none}

@@ -181,6 +181,17 @@ class Dashboard:
             from ..tools.business import Business
 
             return 200, Business(self.core.agent.ctx.data_dir).status()
+        if path == "/api/shop":  # the Shop dashboard: ?period=today|7d|30d|month&fresh=1&low=3
+            from ..tools import shop
+            from ..tools.business import Business
+
+            q = {k: v[0] for k, v in query.items() if v}
+            period = q.get("period", "7d") if q.get("period") in shop.PERIODS else "7d"
+            try:
+                low = min(1000, max(0, int(q.get("low", shop.LOW_STOCK))))
+            except ValueError:
+                low = shop.LOW_STOCK
+            return 200, shop.get_report(Business(self.core.agent.ctx.data_dir), period, q.get("fresh") == "1", low)
         if path == "/api/contacts":
             from ..contacts import book
 

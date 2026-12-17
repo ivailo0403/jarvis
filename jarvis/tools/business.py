@@ -161,6 +161,23 @@ APPS: dict[str, dict[str, Any]] = {
                   ["Customers", "POST", "graphql.json", {"query": "query { customers(first: 30, sortKey: UPDATED_AT, reverse: true) { nodes { displayName email phone numberOfOrders } } }"}]],
         "docs": "https://shopify.dev/docs/api/admin-graphql",
     },
+    "woocommerce": {
+        "title": "WooCommerce", "what": "Your WordPress shop: orders, products, customers", "port": 0, "auth": "basic",
+        "api": "/wp-json/wc/v3", "fields": ["user"], "stack": False,
+        "test": ("GET", "reports", None), "secrets": [],
+        "key_where": "Address: your shop's https:// address. In WordPress: WooCommerce > Settings > Advanced > REST API > "
+                     "Add key, permission Read (Read/Write to change things). Copy the Consumer key (user, ck_...) and "
+                     "Consumer secret (key, cs_...): WooCommerce shows the secret only once.",
+        "first": "Nothing to install: it runs on your website. Make the REST API key in WordPress (your login).",
+        "howto": "GET orders?per_page=20&status=processing, GET products?search=paint, GET customers?per_page=20, "
+                 "GET reports/sales?date_min=2026-12-01&date_max=2026-12-31, GET reports/top_sellers?period=month. "
+                 "PUT products/<id> {\"stock_quantity\": 12} changes stock. Refunds and deletes always ask.",
+        "looks": [["Latest orders", "GET", "orders?per_page=25", None],
+                  ["Products", "GET", "products?per_page=30&orderby=date", None],
+                  ["Customers", "GET", "customers?per_page=30&orderby=registered_date&order=desc", None],
+                  ["Out of stock", "GET", "products?stock_status=outofstock&per_page=30", None]],
+        "docs": "https://developer.woocommerce.com/docs/apis/rest-api/",
+    },
     "openhands": {
         "title": "OpenHands", "what": "An AI software engineer that writes and runs code", "port": 3000, "auth": "none",
         "api": "/api", "test": ("GET", "/", None), "secrets": [], "stack": False,
@@ -221,6 +238,8 @@ def outward(app: str, method: str, path: str, body: Any) -> bool:
         return bool(re.search(r"(message_post|send|mail)", meth))
     if app == "akaunting":
         return bool(re.search(r"(^|/)(send|emails?)(/|$)", p))
+    if app == "woocommerce":
+        return bool(re.search(r"orders/\d+/notes", p)) and bool(b.get("customer_note"))
     if app == "shopify":
         q = str(b.get("query", ""))
         return bool(re.search(r"^\s*mutation\b", q, re.I)) and bool(
@@ -236,6 +255,12 @@ def destructive(app: str, method: str, path: str, body: Any = None) -> bool:
         q = str(body.get("query", ""))
         if re.search(r"^\s*mutation\b", q, re.I) and SHOPIFY_ASK.search(q):
             return True  # deleting, cancelling and anything that moves money always asks
+    if app == "woocommerce":
+        p = path.split("?", 1)[0].lower()
+        if re.search(r"(^|/)refunds(/|$)", p) and method.upper() != "GET":
+            return True  # a refund moves money
+        if p.rstrip("/").endswith("batch") and isinstance(body, dict) and body.get("delete"):
+            return True
     return method.upper() == "DELETE" or bool(DESTRUCTIVE.search(path.split("?", 1)[0]))
 
 
@@ -809,7 +834,8 @@ def register(reg: Registry) -> None:
     reg.add(Tool(
         "business_call",
         "Call a connected business app's API: Odoo (ERP), Twenty (CRM), Akaunting (accounting), Chatwoot (customer "
-        "inbox), listmonk (newsletters), Mautic (marketing), Postiz (social posts), n8n (automations). path is under "
+        "inbox), listmonk (newsletters), Mautic (marketing), Postiz (social posts), n8n (automations), Shopify and "
+        "WooCommerce (online shops). For a quick overview of sales, stock and money use shop_report. path is under "
         "the app's API, e.g. people?limit=20 for Twenty or res.partner/search_read for Odoo (Odoo is always POST). "
         "body is JSON for POST/PATCH/PUT. Use business_apps app=<name> first to see the paths. When the user asked "
         "you to send or post something, do it.",
@@ -825,4 +851,7 @@ def register(reg: Registry) -> None:
         params(["app"], app={"type": "string", "enum": [a for a in APPS if APPS[a].get("stack", True)]},
                action={"type": "string", "enum": ["status", "start", "stop", "update"]}),
         business_server, risk_fn=_server_risk, describe=_describe_server))
+    from . import shop
+
+    shop.register(reg)
 
