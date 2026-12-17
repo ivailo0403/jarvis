@@ -17,6 +17,27 @@ from ..agent import steps_summary
 log = logging.getLogger(__name__)
 
 
+YES = {"yes", "yeah", "yep", "yup", "sure", "ok", "okay", "allow", "allow it", "approve", "approved", "go ahead", "go on",
+       "do it", "yes do it", "yes please", "please do", "confirm", "confirmed", "affirmative", "yes go ahead", "да", "добре", "давай"}
+NO = {"no", "nope", "nah", "don't", "dont", "do not", "don't do it", "stop", "cancel", "deny", "refuse", "no thanks",
+      "no thank you", "negative", "no don't", "не", "недей", "спри"}
+
+
+def yes_or_no(text: str) -> bool | None:
+    """A short spoken or typed answer to "may I?": True, False, or None when it is something else."""
+    words = re.sub(r"[^\w' ]+", " ", text.lower()).split()
+    if not words or len(words) > 4:
+        return None
+    said = " ".join(w for w in words if w not in ("sir", "jarvis", "please")) or " ".join(words)
+    return True if said in YES else False if said in NO else None
+
+
+def _spoken(summary: str) -> str:
+    """A "may I?" summary that sounds right aloud: long paths shortened to their last part."""
+    text = re.sub(r"(?:[A-Za-z]:)?[\\/](?:[^\\/\s]+[\\/])+([^\\/\s]+)", r"\1", summary)
+    return text.rstrip(". ")[:140]
+
+
 class Stopped(Exception):
     """Raised inside a request when the user presses Stop."""
 
@@ -226,7 +247,9 @@ class Core:
         self._pending[cid] = entry
         self.hub.publish({"type": "confirm", "id": cid, "summary": summary})
         if self.speak_enabled and self.speaker:
-            self.say("I need your go-ahead.", wait=False)
+            key = str(self.cfg.get("voice", {}).get("push_to_talk_key", "") or "").replace("_", " ")
+            how = f"Hold {key} and say yes or no." if key else "Say yes or no."
+            self.say(f"May I? {_spoken(summary)}. {how}", wait=False)
         entry["event"].wait(self.confirm_timeout)
         self._pending.pop(cid, None)
         allow = bool(entry["allow"])
@@ -297,10 +320,17 @@ class Core:
 
     def chat(self, text: str, source: str = "text", wait: bool = True, interrupt: bool = False) -> dict[str, Any]:
         """Hand a request to JARVIS. One at a time: a second request while he is working gets "busy",
-        unless `interrupt` is set (the user spoke again): then the running one is stopped first."""
+        unless `interrupt` is set (the user spoke again): then the running one is stopped first.
+        While he waits for a "may I?", a plain yes or no (said or typed) answers it instead."""
         text = (text or "").strip()
         if not text:
             return {"error": "empty"}
+        verdict = yes_or_no(text) if self._pending else None
+        if verdict is not None:
+            cid = next(iter(self._pending), None)
+            if cid and self.answer_confirm(cid, verdict):
+                self.add("user", text, source=source)
+                return {"answered": verdict}
         if not self._chat_lock.acquire(blocking=False):
             if not interrupt:
                 return {"error": "busy"}

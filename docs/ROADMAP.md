@@ -58,7 +58,8 @@ of reinventing them.
 ## v3: always-on assistant
 - Runs in the system tray, starts with Windows (built): the tray icon has Open,
   Voice replies, Sleep/Wake, Start with Windows (off until you turn it on) and Quit
-- Spoken confirmations ("Shall I delete it?" "Yes") with an on-screen fallback
+- Spoken confirmations (built): JARVIS says what he wants to do; a short "yes" or "no",
+  said with push-to-talk or typed, answers it; the Allow / Refuse buttons still work
 - Clicks what you describe on screen ("click the blue Save button"): with the
   Windows-MCP plug-in (MIT) JARVIS sees any app's buttons and fields and
   clicks them, the way it does on web pages (config ready, `desktop` server)

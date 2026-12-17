@@ -635,7 +635,10 @@ $("keyform").addEventListener("submit", async e => {
   } catch (err) { setHint(err.message, true); }
 });
 
-$("form").addEventListener("submit", e => { e.preventDefault(); if (busy()) stopNow(); else send($("text").value); });
+$("form").addEventListener("submit", e => {
+  e.preventDefault();
+  if (busy() && !(S.pending.length && $("text").value.trim())) stopNow(); else send($("text").value);  // "yes" answers a waiting ask
+});
 $("text").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send($("text").value); } });
 $("text").addEventListener("input", grow);
 $("autostart").onclick = async () => {

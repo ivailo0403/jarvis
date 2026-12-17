@@ -734,3 +734,18 @@ def test_dashboard_reports_and_switches_autostart(dash, monkeypatch):
     assert dash.client.get("/api/status").json()["autostart"] is False
     r = dash.client.post("/api/autostart", json={"on": True}).json()
     assert r == {"autostart": True, "note": "noted"}
+
+
+# ---------------- answering "may I?" by voice or text ----------------
+def test_a_spoken_or_typed_yes_answers_the_ask(dash):
+    from jarvis.dashboard.core import yes_or_no
+
+    assert [yes_or_no(t) for t in ("Yes, sir.", "go ahead", "Да", "nope", "don't", "open chrome", "yes open chrome now please")] == \
+        [True, True, True, False, False, None, None]
+    dash.brain.replies += [BrainReply("", [ToolCall("1", "launch", {"what": "rockets"})]), BrainReply("Launched.", [])]
+    assert dash.client.post("/api/chat", json={"text": "launch the rockets"}).status_code == 202
+    wait_for(lambda: dash.client.get("/api/state").json()["pending"])
+    assert dash.client.post("/api/chat", json={"text": "Yes."}).status_code == 202  # typed, while he waits
+    wait_for(lambda: dash.client.get("/api/state").json()["state"] == "idle" and roles(dash)[-1] == "jarvis")
+    texts = [m["text"] for m in dash.client.get("/api/state").json()["transcript"]]
+    assert "Yes." in texts and texts[-1] == "Launched."
