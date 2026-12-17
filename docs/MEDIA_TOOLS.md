@@ -24,7 +24,7 @@ workshop:
 | OpenSCAD | `openscad_run` | OpenSCAD | scripts that read other files (`import`, `include`, `use`, `surface`) |
 | Sketches | `sketch` | none; Excalidraw to edit (Business apps > Excalidraw, or excalidraw.com) | never |
 | OBS Studio | `obs` | OBS 28+ (obs-websocket 5) | going live, unless you said stream / go live |
-| Music | `music` | Pear Desktop, API Server plug-in (port 26538) | never |
+| Music | `music` | Pear Desktop (winget id th-ch.YouTubeMusic), API Server plug-in (port 26538) | never |
 | Audiobooks | `audiobook` | ebook2audiobook (folder or Docker image); audiobookshelf in Business apps | never |
 | Sync | `cloud`, `syncthing` | rclone, Syncthing | `cloud sync` (mirroring deletes extra files in the target) |
 

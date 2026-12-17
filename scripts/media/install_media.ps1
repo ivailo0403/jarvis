@@ -6,16 +6,22 @@ $ErrorActionPreference = "Continue"
 $pkgs = @(
   @{ id = "Upscayl.Upscayl";         what = "Upscayl (AI upscaling, Vulkan: works on AMD)" },
   @{ id = "OBSProject.OBSStudio";    what = "OBS Studio (record and stream)" },
-  @{ id = "pear-devs.pear-desktop";  what = "Pear Desktop (YouTube Music app)" },
+  @{ id = "pear-devs.pear-desktop";  what = "Pear Desktop (YouTube Music app)"; alt = "th-ch.YouTubeMusic" },
   @{ id = "OpenSCAD.OpenSCAD";       what = "OpenSCAD (parts as code)" },
   @{ id = "Rclone.Rclone";           what = "rclone (cloud drives)" },
   @{ id = "Syncthing.Syncthing";     what = "Syncthing (folders in sync between your devices)" }
 )
 foreach ($p in $pkgs) {
-  $have = winget list -e --id $p.id 2>$null | Select-String -SimpleMatch $p.id
+  $ids = @($p.id) + @($p.alt | Where-Object { $_ })
+  $have = $ids | Where-Object { winget list -e --id $_ 2>$null | Select-String -SimpleMatch $_ }
   if ($have) { Write-Host "OK   $($p.what) is already installed"; continue }
   Write-Host "ADD  $($p.what)"
-  winget install -e --id $p.id --accept-package-agreements --accept-source-agreements --silent
+  foreach ($id in $ids) {  # Pear Desktop is still listed under its old id (th-ch.YouTubeMusic) in some winget sources
+    if (winget show -e --id $id 2>$null | Select-String -SimpleMatch $id) {
+      winget install -e --id $id --accept-package-agreements --accept-source-agreements --silent
+      break
+    }
+  }
 }
 if ($Audiobooks) {
   $dir = Join-Path $env:USERPROFILE "ebook2audiobook"

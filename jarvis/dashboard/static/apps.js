@@ -1415,7 +1415,7 @@ SCREENS.music = tools => {
   const act = (action, extra) => run("music", { action, ...(extra || {}) }, { wait: 15, quiet: true }).then(j => { if (j && j.state === "done") say(j.result); setTimeout(() => SCREENS.music.ref(), 500); });
   const w = xscreen("music", (body, d) => {
     if (!d.connected) {
-      body.append(card("Not connected", note(d.installed ? "Open Pear Desktop and turn on Plugins > API Server (authorization: none, or accept JARVIS's pop-up once)." : "Pear Desktop isn't installed on this PC yet (winget install pear-devs.pear-desktop).", true), d.error ? note(d.error) : null));
+      body.append(card("Not connected", note(d.installed ? "Open Pear Desktop and turn on Plugins > API Server (authorization: none, or accept JARVIS's pop-up once)." : "Pear Desktop isn't installed on this PC yet (winget install th-ch.YouTubeMusic).", true), d.error ? note(d.error) : null));
       return;
     }
     const s = d.song || {}, v = d.volume || {};
