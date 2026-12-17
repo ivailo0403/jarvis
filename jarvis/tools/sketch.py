@@ -60,8 +60,12 @@ def draw(shapes: list[dict], title: str = "") -> Sheet:
                 px, py = -dy / L, dx / L   # a unit step across the arrow
                 if py > 0:                 # keep the label on the upper side
                     px, py = -px, -py
-                off = size * 1.1
-                sh.text(mx + px * off, my + py * off, label, size * 0.85, col, "middle", hand=True)
+                fs = size * 0.85
+                lw = len(label) * fs * 0.55   # the horizontal label is about this wide
+                # push it out far enough that its box clears the (possibly sloped) line: on a steep
+                # arrow the width matters, on a flat one the height does.
+                off = abs(px) * lw / 2 + abs(py) * fs / 2 + size * 0.5
+                sh.text(mx + px * off, my + py * off, label, fs, col, "middle", hand=True)
         elif kind == "text":
             sh.text(x, y, label, size, col, hand=True)
     return sh
