@@ -200,6 +200,10 @@ of the PC that takes about a minute.
   Start and stop each one (they run on this PC in Docker Desktop, reachable only from here), connect
   it with the API key you make inside it, look inside (customers, invoices, conversations,
   subscribers...) and run any API call by hand. See [docs/BUSINESS_APPS.md](docs/BUSINESS_APPS.md).
+* **Speed and cost:** how long answers take (median and slowest), how many tokens each brain used
+  and what Claude cost per day. Every answer in the chat also shows its tokens and, with Claude, its
+  price. Long, noisy tool output (install logs, progress bars, repeated lines) is shortened before
+  the brain reads it, so local answers come back sooner and Claude costs less.
 * **Files:** browse any folder, view pictures, play videos and sounds, read text files, open
   anything in its own program or show it in Explorer. JARVIS's data folder and files named like
   keys or password lists are never shown.

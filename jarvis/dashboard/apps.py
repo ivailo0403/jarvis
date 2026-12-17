@@ -77,13 +77,13 @@ GROUPS = [
     ("Business apps", {"business_apps", "business_call", "business_server", "shop_report"}),
     ("Documents", {"search_documents", "documents_index"}),
     ("Day", {"weather", "briefing", "remind_me", "set_timer", "reminders", "get_time"}),
-    ("PC and memory", {"system_status", "run_shell", "remember", "recall", "rules"}),
+    ("PC and memory", {"system_status", "run_shell", "remember", "recall", "rules", "usage_report"}),
 ]
 PLUGIN_GROUPS = {"concat": "Video", "desktop": "Screen and keyboard"}  # plug-ins that belong with JARVIS's own tools
 # Quick tools run at once on their own thread; the rest wait their turn on JARVIS's own thread
 # (the browser insists on one thread, and the graphics card does one big job at a time).
 INSTANT = {"open_app", "open_with", "open_web", "close_app", "focus_window", "list_running", "calculate", "materials",
-           "get_time", "system_status", "weather", "briefing", "remind_me", "set_timer", "reminders", "make_offer"}
+           "get_time", "system_status", "usage_report", "weather", "briefing", "remind_me", "set_timer", "reminders", "make_offer"}
 
 
 def group_of(name: str) -> str:

@@ -535,6 +535,11 @@ function addMessage(m) {
     if (m.source === "voice") who += "  by voice";
     if (m.seconds != null) who += `  ${m.seconds} s`;
     if (m.by && m.by !== "local") who += `  ${m.by}`;
+    if (m.meter && m.meter.tokens) {
+      const t = m.meter.tokens >= 1000 ? (m.meter.tokens / 1000).toFixed(m.meter.tokens >= 10000 ? 0 : 1) + "k" : m.meter.tokens;
+      who += `  ${t} tokens`;
+      if (m.meter.cost) who += `  $${m.meter.cost < 0.01 ? m.meter.cost.toFixed(4) : m.meter.cost.toFixed(2)}`;
+    }
     box.appendChild(el("div", "who", who));
   }
   box.appendChild(el("div", "txt", m.text));

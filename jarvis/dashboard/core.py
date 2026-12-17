@@ -417,7 +417,10 @@ class Core:
             except Exception as e:
                 answer = f"Something went wrong: {type(e).__name__}: {e}"
             self.last_seconds = round(time.time() - started, 1)
-            self.add("jarvis", answer, seconds=self.last_seconds, by=self.agent.answered_by)
+            m = getattr(self.agent, "last_meter", None) or {}
+            meter = {"tokens": int(m.get("in", 0)) + int(m.get("out", 0)) + int(m.get("cache_read", 0)) + int(m.get("cache_write", 0)),
+                     "cost": m.get("cost", 0), "rounds": m.get("rounds", 0)} if m else None
+            self.add("jarvis", answer, seconds=self.last_seconds, by=self.agent.answered_by, meter=meter)
             if not stopped and not self._stop.is_set() and source != "telegram":  # a newer question waits, or he's away
                 self.say(answer, wait=False)
             return {"answer": answer, "seconds": self.last_seconds, "stopped": stopped}

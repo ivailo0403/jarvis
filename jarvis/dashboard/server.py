@@ -181,6 +181,11 @@ class Dashboard:
             from ..tools.business import Business
 
             return 200, Business(self.core.agent.ctx.data_dir).status()
+        if path == "/api/usage":  # the Speed and cost screen: ?period=today|7d|30d|month
+            from .. import usage
+
+            log = getattr(self.core.agent, "usage", None) or usage.UsageLog(self.core.agent.ctx.data_dir / "usage.jsonl")
+            return 200, log.report((query.get("period") or ["7d"])[0])
         if path == "/api/shop":  # the Shop dashboard: ?period=today|7d|30d|month&fresh=1&low=3
             from ..tools import shop
             from ..tools.business import Business
