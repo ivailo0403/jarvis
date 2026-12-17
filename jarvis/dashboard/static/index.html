@@ -637,6 +637,7 @@ function connect() {
     if (e.type === "message") { addMessage(e); if (e.role === "tool" || e.reminder) setTimeout(loadReminders, 400); }
     else if (e.type === "state") { S.state = e.state; renderRing(); renderControls(); }
     else if (e.type === "ready") { boot(); if (window.Apps) Apps.reload(); }
+    else if (e.type === "phone") { if (window.Apps && Apps.onPhone) Apps.onPhone(e); }
     else if (e.type === "job") { if (window.Apps) Apps.onJob(e); if (e.state === "done" || e.state === "failed") refreshActionsSoon(); }
     else if (e.type === "memory") { S.memory = e.name || S.memory; S.memory_note = e.note || ""; S.memory_warn = !!e.warn; renderControls(); loadMemories($("memq").value.trim()); }
     else if (e.type === "boot") { S.boot_note = e.note || ""; S.boot_error = e.error || S.boot_error; renderAll(); }

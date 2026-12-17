@@ -198,6 +198,8 @@ class Dashboard:
             except ValueError:
                 low = shop.LOW_STOCK
             return 200, shop.get_report(Business(self.core.agent.ctx.data_dir), period, q.get("fresh") == "1", low)
+        if path == "/api/phone":  # the Phone line screen
+            return 200, self._phone().status()
         if path == "/api/contacts":
             from ..contacts import book
 
@@ -360,6 +362,8 @@ class Dashboard:
             res = b.connect(app, str(body.get("url", "")), str(body.get("key", "")), str(body.get("user", "")),
                             str(body.get("account_id", "")), str(body.get("db", "")), str(body.get("company_id", "")))
             return (400 if "error" in res else 200), res
+        if path == "/api/phone":
+            return self._phone_post(body)
         if path == "/api/business/first":  # Akaunting's first start: the admin login he typed, for that one start
             from ..tools import business as bz
 
@@ -471,6 +475,37 @@ class Dashboard:
         core.hub.publish({"type": "brain", **info})
         return 200, info
 
+    def _phone(self):
+        from .. import phone
+
+        return phone.line_for(self.core.agent.ctx.data_dir, self.core.cfg)
+
+    def _phone_post(self, body: dict[str, Any]) -> tuple[int, Any]:
+        """Connect the Twilio keys (checked with Twilio first) or {"forget": true}; {"answering": bool};
+        {"settings": {...}}; {"azure": {"key": .., "region": ..}} for the Bulgarian voice; {"stop": true}."""
+        from .. import phone
+
+        line = self._phone()
+        try:
+            if body.get("forget"):
+                line.forget()
+                return 200, line.status()
+            if "account_sid" in body:
+                line.connect(str(body.get("account_sid", "")), str(body.get("auth_token", "")), str(body.get("number", "")))
+            if "answering" in body:
+                line.set_answering(bool(body["answering"]))
+            if isinstance(body.get("settings"), dict):
+                line.save_settings(**body["settings"])
+            if isinstance(body.get("azure"), dict):
+                line.set_azure(str(body["azure"].get("key", "")), str(body["azure"].get("region", "")))
+            if body.get("stop"):
+                if line.busy():
+                    return 400, {"error": "A call is going on; the line closes when it ends."}
+                line.stop()
+        except (phone.PhoneError, ValueError) as e:
+            return 400, {"error": str(e)}
+        return 200, line.status()
+
     def quit(self, keep_servers: bool = False) -> None:
         """Turn JARVIS off: finish cleanly, stop the helper servers it runs, then end the program.
         With keep_servers the servers stay up, so the next start is quick (used to restart after an update)."""
@@ -479,6 +514,13 @@ class Dashboard:
             self.tray.stop()
         self.hub.publish({"type": "quit"})
         time.sleep(0.3)  # let the page hear it before the connection goes
+        try:  # the phone line's tunnel is a program of its own: never leave it running
+            from .. import phone
+
+            if phone._LINE is not None:
+                phone._LINE.stop()
+        except Exception:
+            pass
         if self.core is not None:
             if not keep_servers:
                 self.core.settle_memory()  # the memory server is about to stop: let it finish learning

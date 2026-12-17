@@ -90,6 +90,15 @@ tools:
 messages:
   country_code: "359"   # phone numbers written 0888... are read as +359888...
 
+# JARVIS's own phone line (Apps > Phone line): he makes and answers real calls through a Twilio
+# number and talks himself (Pipecat). Install: scripts/install_phone.ps1. The Twilio keys, the call
+# brain, your name on calls and answering on/off are set on that screen, not here.
+# phone:
+#   port: 8770              # the line's local web server (Twilio reaches it through a Cloudflare tunnel)
+#   whisper_model: small    # how JARVIS hears the other side (English calls)
+#   voice: bm_daniel        # his voice on calls (Kokoro); empty = the same as voice.tts.kokoro_voice
+#   bg_voice: bg-BG-BorislavNeural   # his voice on Bulgarian calls (Azure Speech)
+
 browser:
   channel: chrome       # chrome | msedge. JARVIS uses its own profile (data/browser); log in to sites there once.
 
