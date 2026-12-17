@@ -54,8 +54,14 @@ def draw(shapes: list[dict], title: str = "") -> Sheet:
         elif kind in ("line", "arrow"):
             x2, y2 = float(s.get("x2", s.get("x", 0) + 10)) * k, float(s.get("y2", s.get("y", 0))) * k + 14
             (sh.arrow if kind == "arrow" else sh.line)(x, y, x2, y2, 0.5, col)
-            if label:
-                sh.text((x + x2) / 2, (y + y2) / 2 - 3, label, size * 0.85, col, "middle", hand=True)
+            if label:  # set the label beside the arrow, not struck through it
+                mx, my, dx, dy = (x + x2) / 2, (y + y2) / 2, x2 - x, y2 - y
+                L = (dx * dx + dy * dy) ** 0.5 or 1.0
+                px, py = -dy / L, dx / L   # a unit step across the arrow
+                if py > 0:                 # keep the label on the upper side
+                    px, py = -px, -py
+                off = size * 1.1
+                sh.text(mx + px * off, my + py * off, label, size * 0.85, col, "middle", hand=True)
         elif kind == "text":
             sh.text(x, y, label, size, col, hand=True)
     return sh
