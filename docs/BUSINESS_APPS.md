@@ -1,9 +1,9 @@
 # Business apps
 
-JARVIS works with nine open-source business apps and your Shopify shop. Each one runs on this PC in Docker (only this PC can
-reach it, on 127.0.0.1) or in the app's own cloud. **Apps > Business** in the dashboard starts and stops
-them, connects them, shows what's inside, and runs any API call by hand. JARVIS uses them through three
-tools: `business_apps`, `business_call` and `business_server`.
+JARVIS works with nine open-source business apps and your online shop (Shopify or WooCommerce). Each one runs on this PC
+in Docker (only this PC can reach it, on 127.0.0.1) or in the app's own cloud. **Apps > Business** in the dashboard starts and stops
+them, connects them, shows what's inside, and runs any API call by hand. JARVIS uses them through four
+tools: `business_apps`, `business_call`, `business_server` and `shop_report`.
 
 | App | What for | Address on this PC | Key to paste |
 |---|---|---|---|
@@ -17,6 +17,18 @@ tools: `business_apps`, `business_call` and `business_server`.
 | n8n | Automations | http://localhost:5678 | API key (Settings > n8n API) |
 | OpenHands | AI software engineer | http://localhost:3000 | none (installed with `uv tool install openhands`) |
 | Shopify | Your online shop: orders, products, customers | https://your-shop.myshopify.com (cloud) | Dev Dashboard app: Client ID + Client secret (JARVIS buys a 24-hour token itself), or an older `shpat_` token |
+| WooCommerce | Your WordPress shop: orders, products, customers | your shop's https:// address | REST API key (WooCommerce > Settings > Advanced > REST API): Consumer key + Consumer secret |
+
+## Shop dashboard
+
+**Apps > Shop dashboard** puts the numbers in one place, for today, the last 7 or 30 days or this month:
+sales (total, orders, average order, new customers, orders waiting to be sent, a column per day),
+best sellers, products running low (you pick how few), unpaid invoices with the overdue ones marked,
+money in and out and bank balances, the latest orders and open customer chats. It reads from whichever
+of Shopify, WooCommerce, Odoo, Akaunting and Chatwoot are connected, adds up the ones in the same
+currency, and lists each app with what it could and couldn't read. It only reads, and keeps an answer
+for five minutes (Refresh asks again). Ask JARVIS "how did the shop do this week?" for the same in words
+(`shop_report`): numbers and product names only, never customer names.
 
 ## Your steps (accounts and logins)
 
@@ -31,9 +43,10 @@ tools: `business_apps`, `business_call` and `business_server`.
 
 - Reading, creating and changing records run at once.
 - Deleting (DELETE, Odoo `unlink`, listmonk `.../delete`, Shopify `...Delete`) always asks first.
-- In Shopify, refunds, captures, payments and cancellations always ask, whatever you said.
+- In Shopify, refunds, captures, payments and cancellations always ask, whatever you said. In WooCommerce,
+  refunds and batch deletes always ask.
 - Sending to customers or the public (Chatwoot replies, listmonk campaigns, Postiz posts, Mautic emails,
-  Odoo mails/quotes) runs at once when you asked for it ("reply to Maria...", "publish the post"),
+  Odoo mails/quotes, WooCommerce notes to the customer) runs at once when you asked for it ("reply to Maria...", "publish the post"),
   otherwise it asks.
 - The first start of an app (downloads and runs it) runs at once when you asked for it, otherwise it asks.
 

@@ -74,7 +74,7 @@ GROUPS = [
     ("Video", {"video", "video_download"}),
     ("Store", {"calculate", "materials", "make_offer"}),
     ("Mail and people", {"mail_list", "mail_read", "mail_send", "mail_manage", "contacts", "send_whatsapp", "phone_call"}),
-    ("Business apps", {"business_apps", "business_call", "business_server"}),
+    ("Business apps", {"business_apps", "business_call", "business_server", "shop_report"}),
     ("Security lab", {"lab_status", "list_authorizations", "authorize_target", "revoke_authorization",
                       "nmap_scan", "run_sqlmap", "msf_run", "hashcat_crack", "wifi_scan", "wifi_capture",
                       "analyze_file", "decompile_apk"}),

@@ -194,7 +194,9 @@ of the PC that takes about a minute.
 * **WhatsApp and calls:** a message through WhatsApp Desktop (by number or a contact's name), or a
   call through Phone Link and your paired phone.
 * **Contacts:** names with email addresses and phone numbers, so "email Petar the offer" works.
-* **Business apps:** Odoo, Twenty, Akaunting, Chatwoot, listmonk, Mautic, Postiz, n8n, OpenHands, and your Shopify shop's orders, products and customers.
+* **Shop dashboard:** sales, best sellers, stock running low, unpaid invoices, money in and out and
+  open customer chats on one screen, from whichever shop and accounting apps are connected.
+* **Business apps:** Odoo, Twenty, Akaunting, Chatwoot, listmonk, Mautic, Postiz, n8n, OpenHands, and your Shopify or WooCommerce shop's orders, products and customers.
   Start and stop each one (they run on this PC in Docker Desktop, reachable only from here), connect
   it with the API key you make inside it, look inside (customers, invoices, conversations,
   subscribers...) and run any API call by hand. See [docs/BUSINESS_APPS.md](docs/BUSINESS_APPS.md).

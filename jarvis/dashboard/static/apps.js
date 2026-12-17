@@ -13,7 +13,8 @@ const LIST = [
   ["People", [["mail", "MAI", "Mail", "Read, write and sort email"],
               ["messages", "MSG", "WhatsApp and calls", "Message or ring a number"],
               ["contacts", "CON", "Contacts", "Names, emails and numbers"]]],
-  ["Business", [["business", "BIZ", "Business apps", "ERP, CRM, accounts, inbox, marketing"]]],
+  ["Business", [["shop", "SHP", "Shop dashboard", "Sales, stock and money at a glance"],
+                ["business", "BIZ", "Business apps", "ERP, CRM, accounts, inbox, marketing"]]],
   ["Security", [["security", "SEC", "Security lab", "Scan your own network, test your own apps"]]],
   ["Day", [["weather", "WEA", "Weather", "Forecast and briefing"],
            ["reminders", "REM", "Reminders", "Reminders and timers"]]],
@@ -865,6 +866,7 @@ function recordTable(rows) {
     h("tbody", {}, rows.slice(0, 60).map(r => h("tr", {}, cols.map(c => h("td", {}, cellText(r[c]).slice(0, 120)))))));
   return h("div", { class: "btwrap" }, t, rows.length > 60 ? note(`First 60 of ${rows.length}.`) : null);
 }
+const ADMIN_PATH = { shopify: "/admin", woocommerce: "/wp-admin/admin.php?page=wc-admin" };
 SCREENS.business = tools => {
   const wrap = h("div");
   if (!has("business_call")) { wrap.append(note("Business apps are off (tools: disabled has business in config.yaml).", true)); return wrap; }
@@ -892,7 +894,7 @@ SCREENS.business = tools => {
         h("div", { class: "bchips" }, h("span", { class: "bst " + cls }, st), h("span", { class: "bst " + (a.connected ? "on" : "") }, a.connected ? "Connected" : "Not connected")),
         h("div", { class: "acts" },
           btn(B.open === a.id ? "Close" : "Open screen", () => { B.open = B.open === a.id ? null : a.id; paint(); if (B.open) detail.scrollIntoView({ block: "start" }); }, "sm go"),
-          (a.running || !a.stack) && a.url ? btn("Open in browser", () => run("open_web", { url: a.id === "shopify" ? a.url + "/admin" : a.url }, { wait: 10, quiet: true }), "sm") : null,
+          (a.running || !a.stack) && a.url ? btn("Open in browser", () => run("open_web", { url: a.url + (ADMIN_PATH[a.id] || "") }, { wait: 10, quiet: true }), "sm") : null,
           a.stack && a.running ? btn("Stop", () => server(a, "stop"), "sm") : null,
           a.stack && !a.running && (a.installed || a.id !== "akaunting") ? btn(a.installed ? "Start" : "Install and start", () => server(a, "start"), "sm") : null,
           a.id === "akaunting" && !a.installed ? btn("Set up", () => { B.open = a.id; paint(); detail.scrollIntoView({ block: "start" }); }, "sm") : null));
@@ -923,7 +925,7 @@ SCREENS.business = tools => {
     box.append(card(a.title + ": first steps", note(a.first), h("p", { class: "anote" }, "Docs: ", h("span", { class: "mono" }, a.docs))));
     const keyIn = inp("key", { type: "password", autocomplete: "new-password", placeholder: a.connected ? "saved: paste a new one to change it" : "paste it here" });
     const extra = [];
-    if (a.fields.includes("user")) extra.push(fld(a.auth === "token" ? "API user name" : a.auth === "shopify" ? "Client ID" : "User (your login)", inp("user", { value: a.user })));
+    if (a.fields.includes("user")) extra.push(fld(a.auth === "token" ? "API user name" : a.auth === "shopify" ? "Client ID" : a.id === "woocommerce" ? "Consumer key (ck_…)" : "User (your login)", inp("user", { value: a.user })));
     if (a.fields.includes("db")) extra.push(fld("Database name", inp("db", { value: a.db, placeholder: "the one you made in Odoo" })));
     if (a.fields.includes("account_id")) extra.push(fld("Account number", inp("account_id", { value: a.account_id, inputmode: "numeric" }), "Fills itself in"));
     if (a.fields.includes("company_id")) extra.push(fld("Company number", inp("company_id", { value: a.company_id || "1", inputmode: "numeric" })));
@@ -932,8 +934,8 @@ SCREENS.business = tools => {
       say(`Checking ${a.title}…`);
       try { await api("/api/business", { app: a.id, ...v }); keyIn.value = ""; say(`${a.title} is connected. JARVIS can use it now.`); refresh(); }
       catch (err) { say(err.message, true); }
-    } }, fld("Address", inp("url", { value: a.url, inputmode: "url", placeholder: a.id === "shopify" ? "https://your-shop.myshopify.com" : "" }), a.stack ? "This PC's copy, or the app's cloud address" : ""),
-      a.auth !== "none" ? fld(a.auth === "basic" ? "Password" : a.auth === "shopify" ? "Client secret (or shpat_ token)" : "API key", keyIn) : null, ...extra,
+    } }, fld("Address", inp("url", { value: a.url, inputmode: "url", placeholder: { shopify: "https://your-shop.myshopify.com", woocommerce: "https://your-shop-address" }[a.id] || "" }), a.stack ? "This PC's copy, or the app's cloud address" : ""),
+      a.auth !== "none" ? fld(a.id === "woocommerce" ? "Consumer secret (cs_…)" : a.auth === "basic" ? "Password" : a.auth === "shopify" ? "Client secret (or shpat_ token)" : "API key", keyIn) : null, ...extra,
       h("div", { class: "acts" }, h("button", { class: "ib go", type: "submit" }, a.connected ? "Save and check" : "Connect"),
         a.connected ? btn("Forget the key", async () => { try { await api("/api/business", { app: a.id, forget: true }); say(`${a.title}'s key is gone.`); refresh(); } catch (err) { say(err.message, true); } }, "sm") : null));
     box.append(card("Connect " + a.title, note(a.key_where), conn));
@@ -966,6 +968,177 @@ SCREENS.business = tools => {
   wrap.append(top, card("Apps", grid), detail, jobsBox("business"));
   if (B.data) paint();
   refresh();
+  return wrap;
+};
+
+/* ---- Shop dashboard: sales, best sellers, stock running low and money, from the connected apps ---- */
+const SHOP_PERIODS = [["today", "Today"], ["7d", "7 days"], ["30d", "30 days"], ["month", "This month"]];
+function fmtMoney(v, c, compact) {
+  try { return new Intl.NumberFormat("en-GB", { style: "currency", currency: c || "EUR", notation: compact ? "compact" : "standard", maximumFractionDigits: compact ? 1 : 2, minimumFractionDigits: compact ? 0 : 2 }).format(v || 0); }
+  catch (e) { return (v || 0).toFixed(2) + " " + (c || ""); }
+}
+const dayDate = iso => new Date(iso + "T12:00:00");
+const dayLong = iso => dayDate(iso).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
+const whenShort = iso => { const t = new Date(iso); return isNaN(t) ? "" : t.toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }); };
+const stat = (label, value) => h("div", { class: "sstat" }, h("span", {}, label), h("b", {}, value));
+const numTd = v => h("td", { class: "num" }, v);
+function simpleTable(head, rows, numCols, nowrap) {
+  numCols = numCols || [];
+  return h("div", { class: "btwrap" }, h("table", { class: "btable" + (nowrap ? " nowrap" : "") },
+    h("thead", {}, h("tr", {}, head.map((c, i) => h("th", { scope: "col", class: numCols.includes(i) ? "num" : null }, c)))),
+    h("tbody", {}, rows)));
+}
+function niceMax(v) {
+  if (v <= 0) return 1;
+  const p = Math.pow(10, Math.floor(Math.log10(v))), m = v / p;
+  return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 2.5 ? 2.5 : m <= 5 ? 5 : 10) * p;
+}
+// Sales per day as columns: one series, so no legend; the hover tip and the table view carry every value.
+function dayChart(rows, cur) {
+  const box = h("div", { class: "schart" }), tip = h("div", { class: "tip", hidden: true, role: "status" });
+  let table = false;
+  const toggle = btn("Show as table", () => { table = !table; toggle.textContent = table ? "Show as chart" : "Show as table"; draw(); }, "sm");
+  const NS = "http://www.w3.org/2000/svg";
+  const sv = (tag, attrs, text) => { const n = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); if (text != null) n.textContent = text; return n; };
+  function draw() {
+    box.textContent = ""; box.append(h("div", { class: "cardtools" }, toggle));
+    if (table) {
+      box.append(simpleTable(["Day", "Sales"], rows.map(r => h("tr", {}, h("td", {}, dayLong(r.day)), numTd(fmtMoney(r.amount, cur)))), [1]));
+      return;
+    }
+    const W = Math.max(320, Math.round(box.clientWidth || 700)), H = 210, pl = 58, pr = 8, pt = 10, pb = 26;
+    const n = rows.length, band = (W - pl - pr) / n, bw = Math.max(2, Math.min(24, band - 2));
+    const top = niceMax(Math.max(...rows.map(r => r.amount))), y = v => pt + (H - pt - pb) * (1 - v / top);
+    const svg = sv("svg", { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `Sales per day, ${dayLong(rows[0].day)} to ${dayLong(rows[n - 1].day)}` });
+    [0, top / 2, top].forEach(v => {
+      svg.append(sv("line", { class: "sgrid", x1: pl, x2: W - pr, y1: Math.round(y(v)) + .5, y2: Math.round(y(v)) + .5 }));
+      svg.append(sv("text", { class: "saxis", x: pl - 8, y: y(v) + 4, "text-anchor": "end" }, fmtMoney(v, cur, true)));
+    });
+    const short = n > 7 || band < 46, every = Math.max(1, Math.ceil((short ? 26 : 46) / band), n > 10 ? Math.ceil(n / 8) : 1);
+    rows.forEach((r, i) => {
+      const x = pl + band * i + (band - bw) / 2, yv = y(r.amount), base = y(0), hgt = base - yv;
+      const d = dayDate(r.day);
+      if ((n - 1 - i) % every === 0) svg.append(sv("text", { class: "saxis", x: x + bw / 2, y: H - 8, "text-anchor": "middle" },
+        !short ? d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric" }) : d.toLocaleDateString("en-GB", { day: "numeric", month: i === 0 || d.getDate() === 1 ? "short" : undefined })));
+      let bar = null;
+      if (hgt >= 0.5) {
+        const rr = Math.min(4, hgt, bw / 2);
+        bar = sv("path", { class: "sbar", d: `M${x},${base}V${yv + rr}Q${x},${yv} ${x + rr},${yv}H${x + bw - rr}Q${x + bw},${yv} ${x + bw},${yv + rr}V${base}Z` });
+        svg.append(bar);
+      }
+      const label = `${dayLong(r.day)}: ${fmtMoney(r.amount, cur)}`;
+      const hit = sv("rect", { class: "shit", x: pl + band * i, y: pt, width: band, height: H - pt - pb, tabindex: 0, "aria-label": label });
+      const show = () => { if (bar) bar.classList.add("on"); tip.textContent = label; tip.hidden = false;
+        tip.style.left = Math.min(W - 70, Math.max(70, x + bw / 2)) + "px"; tip.style.top = (Math.min(yv, base - 2) - 6) + "px"; };
+      const hide = () => { if (bar) bar.classList.remove("on"); tip.hidden = true; };
+      hit.addEventListener("mouseenter", show); hit.addEventListener("focus", show);
+      hit.addEventListener("mouseleave", hide); hit.addEventListener("blur", hide);
+      svg.append(hit);
+    });
+    box.append(svg, tip);
+  }
+  requestAnimationFrame(draw);
+  if (window.ResizeObserver) { let w = 0; new ResizeObserver(es => { const nw = Math.round(es[0].contentRect.width); if (nw && Math.abs(nw - w) > 24) { w = nw; if (!table) draw(); } }).observe(box); }
+  return box;
+}
+SCREENS.shop = tools => {
+  const wrap = h("div");
+  if (!has("shop_report")) { wrap.append(note("The shop dashboard comes with Business apps, which are off (tools: disabled has business in config.yaml).", true)); return wrap; }
+  const st = A.shop = A.shop || { period: "7d", low: 3, data: null };
+  const seg = h("div", { class: "segctl", role: "group", "aria-label": "Period" },
+    SHOP_PERIODS.map(([v, l]) => h("button", { type: "button", class: "ib sm", "aria-pressed": String(st.period === v), onclick: () => { st.period = v; refresh(false); } }, l)));
+  const stamp = h("small", { class: "shopstamp" });
+  tools.append(seg, btn("Refresh", () => refresh(true), "sm"), stamp);
+  const body = h("div");
+  async function refresh(fresh) {
+    seg.querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-pressed", String(SHOP_PERIODS[i][0] === st.period)));
+    if (!st.data || st.data.period !== st.period || st.data.low !== st.low) { body.textContent = ""; body.append(card(null, note("Asking your shop apps…"))); }
+    else if (fresh) say("Asking the apps again…");
+    try { st.data = await api(`/api/shop?period=${st.period}&low=${st.low}` + (fresh ? "&fresh=1" : "")); }
+    catch (e) { body.textContent = ""; body.append(card(null, note("Couldn't read the shop: " + e.message, true))); return; }
+    if (fresh) say("Up to date.");
+    paint();
+  }
+  function paint() {
+    const d = st.data, s = d.sales;
+    stamp.textContent = "Updated " + ago(d.made);
+    body.textContent = "";
+    if (!d.sources.some(x => x.state !== "off")) {
+      body.append(card("Nothing connected yet",
+        note("This screen fills itself in from your apps: Shopify or WooCommerce for the online shop, Odoo for sales, stock and invoices, Akaunting for invoices and bank accounts, and Chatwoot for customer chats. Connect any one of them and its numbers show up here."),
+        h("div", { class: "acts", style: "margin-top:12px" }, h("a", { class: "ib go", href: "#apps/business" }, "Connect an app"))));
+      body.append(sourcesCard(d));
+      return;
+    }
+    if (s) body.append(salesCard(d));
+    body.append(h("div", { class: "two" }, s ? bestCard(d) : null, stockCard(d)));
+    body.append(moneyCard(d));
+    if (s && s.latest.length) body.append(latestCard(d));
+    body.append(sourcesCard(d));
+  }
+  function salesCard(d) {
+    const s = d.sales, c = s.currency;
+    const kids = [h("div", { class: "shero" }, h("div", { class: "shnum" }, fmtMoney(s.revenue, c)),
+      h("div", { class: "shsub" }, `from ${s.orders} order${s.orders === 1 ? "" : "s"}, ${d.label.toLowerCase()}`)),
+      h("div", { class: "sstats" }, stat("Average order", s.orders ? fmtMoney(s.average, c) : "none yet"),
+        stat("New customers", s.new_customers == null ? "not known" : String(s.new_customers)),
+        stat("Waiting to be sent", s.to_ship == null ? "not known" : String(s.to_ship)),
+        d.inbox != null ? stat("Open customer chats", String(d.inbox)) : null)];
+    if (s.by_day.length > 1) kids.push(dayChart(s.by_day, c));
+    if (s.partial) kids.push(note("Only the newest 500 Shopify orders are counted in this period."));
+    const other = Object.entries(s.other_currencies || {});
+    if (other.length) kids.push(note("Also sold in other currencies, not in the total: " + other.map(([k, v]) => fmtMoney(v, k)).join(", ") + "."));
+    return card("Sales", ...kids);
+  }
+  function bestCard(d) {
+    const s = d.sales, money = s.products.some(p => p.amount != null);
+    if (!s.products.length) return card("Best sellers", note("Nothing sold in this period yet."));
+    return card("Best sellers", simpleTable(money ? ["Product", "Sold", "Sales"] : ["Product", "Sold"],
+      s.products.map(p => h("tr", {}, h("td", {}, p.name), numTd(String(+p.qty.toFixed(2))), money ? numTd(p.amount == null ? "" : fmtMoney(p.amount, s.currency)) : null)), money ? [1, 2] : [1]));
+  }
+  function stockCard(d) {
+    const pick = sel("low", [["0", "Out of stock"], ["1", "1 or fewer"], ["3", "3 or fewer"], ["5", "5 or fewer"], ["10", "10 or fewer"]], String(st.low));
+    pick.addEventListener("change", () => { st.low = +pick.value; refresh(false); });
+    const can = d.sources.some(x => ["shopify", "woocommerce", "odoo"].includes(x.app) && x.state === "ok");
+    const kids = [h("div", { class: "stockpick" }, fld("Show products with", pick))];
+    if (!can) kids.push(note("Stock comes from Shopify, WooCommerce or Odoo."));
+    else if (!d.stock.length) kids.push(note(st.low ? `Nothing is down to ${st.low} or fewer.` : "Nothing is out of stock."));
+    else kids.push(simpleTable(["Product", "Left", "Code"], d.stock.map(x => h("tr", {}, h("td", {}, x.name),
+      numTd(x.qty == null ? "?" : x.qty <= 0 ? "0, out" : String(x.qty)), h("td", { class: "mono" }, x.sku || ""))), [1]));
+    return card("Running low", ...kids);
+  }
+  function moneyCard(d) {
+    const m = d.money, u = m.unpaid, kids = [];
+    if (u.from.length) {
+      kids.push(h("div", { class: "sstats" }, stat("Unpaid invoices", String(u.count)), stat("Still to come in", fmtMoney(u.total, u.currency)),
+        stat("Overdue", String(u.overdue))));
+      if (u.list.length) kids.push(h("div", { style: "margin-top:12px" }, simpleTable(["Invoice", "Due", "Left to pay"], u.list.map(i => h("tr", {},
+        h("td", { class: "mono" }, i.name), h("td", {}, i.due ? dayLong(i.due) : "no date", i.overdue ? h("span", { class: "sover" }, " overdue") : null),
+        numTd(fmtMoney(i.left, i.currency || u.currency)))), [2], true)));
+    }
+    if (m.income != null || m.expense != null) {
+      const inc = m.income || 0, exp = m.expense || 0;
+      kids.push(h("div", { class: "sstats" }, stat("Money in", fmtMoney(inc, m.currency)), stat("Money out", fmtMoney(exp, m.currency)), stat("Difference", fmtMoney(inc - exp, m.currency))));
+    }
+    if (m.accounts.length) kids.push(h("div", { style: "margin-top:12px" }, simpleTable(["Account", "Balance"], m.accounts.map(a => h("tr", {}, h("td", {}, a.name), numTd(fmtMoney(a.balance, a.currency)))), [1])));
+    if (!kids.length) kids.push(note("Unpaid invoices come from Odoo or Akaunting; money in and out and bank balances from Akaunting."));
+    return card("Money", ...kids);
+  }
+  function latestCard(d) {
+    const s = d.sales;
+    return card("Latest orders", simpleTable(["Order", "When", "Total", "State"], s.latest.map(o => h("tr", {},
+      h("td", { class: "mono" }, o.name), h("td", {}, whenShort(o.at)), numTd(fmtMoney(o.total, o.currency || s.currency)), h("td", {}, [o.status, o.paid].filter(Boolean).join(", ")))), [2], true));
+  }
+  function sourcesCard(d) {
+    const label = { ok: "Connected", off: "Not connected", error: "Didn't answer" };
+    return card("Where the numbers come from", h("div", { class: "srcs" }, d.sources.map(x => h("div", { class: "src" },
+      h("b", {}, x.title), h("span", { class: "bst " + (x.state === "ok" ? "on" : x.state === "off" ? "off" : "bad") }, label[x.state]),
+      h("small", {}, x.why || (x.skipped.length ? "Left out: " + x.skipped.join("; ") : ""))))),
+      h("div", { class: "acts", style: "margin-top:12px" }, h("a", { class: "ib sm", href: "#apps/business" }, "Business apps")));
+  }
+  wrap.append(body);
+  if (st.data && st.data.period === st.period) paint();
+  refresh(false);
   return wrap;
 };
 
