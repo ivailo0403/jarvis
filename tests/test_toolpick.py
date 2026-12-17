@@ -188,3 +188,17 @@ def test_window_falls_back_to_the_config_when_the_server_is_quiet():
     b = OpenAICompatBrain("http://127.0.0.1:8080/v1", options={"num_ctx": 12288})
     b._http = httpx.Client(transport=httpx.MockTransport(handler))
     assert b.context_size() == 12288
+
+
+def test_warm_up_reads_the_steady_start_and_knows_when_it_is_out_of_date(env):
+    local = Brain([BrainReply("Hello again, sir.")])
+    warmed = []
+    local.warm = lambda messages, tools: warmed.append((messages[0]["content"], [t.name for t in tools])) or True
+    agent = agent_with(env, local)
+    agent.mode = "local"
+    assert agent.warm_up() and agent.prefix_sig() == agent.warm_sig
+    system, names = warmed[0]
+    agent.ask("hi there, how are you")
+    assert local.tools_seen[0][:len(names)] == names  # the request starts exactly where the warm-up did
+    env["reg"].add(Tool("desktop__Snapshot", "See the window's controls.", params([]), lambda ctx: "ok"))
+    assert agent.prefix_sig() != agent.warm_sig  # Windows-MCP joined late: its line changes the instructions

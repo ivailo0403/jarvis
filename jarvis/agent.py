@@ -79,6 +79,7 @@ class Agent:
         self.last_tools: set[str] = set()  # used for the previous question; shown again for a follow-up
         self.last_request = ""
         self.shown: list[Any] = []  # the tool list the local brain gets in this request
+        self.warm_sig = ""  # what the local model server last read as the start of every request
         if registry.get("more_tools") is None:
             registry.add(Tool(
                 "more_tools",
@@ -246,6 +247,8 @@ class Agent:
         system = {"role": "system", "content": self._system()}
         tools = self.registry.specs()  # Claude gets them all
         self.shown = self._local_tools(text, tools)  # the local brain gets what fits its window
+        if brain is self.brain:
+            self.warm_sig = _sig(system["content"], self._base_tools())  # this request reads (and keeps) it
         shrunk = False  # already sent again smaller once, after "too big for the context"
 
         answer = ""
@@ -387,7 +390,8 @@ class Agent:
         self._trim()
         return answer
 
-    def _local_tools(self, text: str, specs: list[Any], share: float = toolpick.SHARE) -> list[Any]:
+    def _local_tools(self, text: str, specs: list[Any], share: float = toolpick.SHARE,
+                     keep: Any = None, earlier: str | None = None) -> list[Any]:
         """The tools the local brain is shown for this request: the core plus what matches, within
         its window (see toolpick). Unknown window: 16,384 tokens."""
         size = getattr(self.brain, "context_size", None)
@@ -396,7 +400,8 @@ class Agent:
         except Exception:
             window = 16384
         budget = toolpick.budget_for(window, share)
-        return toolpick.pick(specs, text, budget, keep=self.last_tools, earlier=self.last_request)
+        return toolpick.pick(specs, text, budget, keep=self.last_tools if keep is None else keep,
+                             earlier=self.last_request if earlier is None else earlier)
 
     def _more_tools(self, what: str) -> str:
         found = toolpick.find(self.registry.specs(), what, shown=[s.name for s in self.shown])
@@ -457,10 +462,22 @@ class Agent:
         if warm is None:
             return False
         began = time.monotonic()
-        ok = warm([{"role": "system", "content": self._system()}, {"role": "user", "content": "Hello"}],
-                  self._local_tools("", self.registry.specs()))
+        system, tools = self._system(), self._base_tools()
+        ok = warm([{"role": "system", "content": system}, {"role": "user", "content": "Hello"}], tools)
+        if ok:
+            self.warm_sig = _sig(system, tools)
         log.info("brain warm-up %s in %.1f s", "done" if ok else "failed", time.monotonic() - began)
         return ok
+
+    def _base_tools(self) -> list[Any]:
+        """The steady start of the local brain's tool list (toolpick.base): what every request begins with."""
+        return self._local_tools("", self.registry.specs(), keep=(), earlier="")
+
+    def prefix_sig(self) -> str:
+        """Identifies what the local model server should have read and kept: the instructions and the
+        steady tool list. It changes when a plug-in joins late (Windows-MCP adds a line to the
+        instructions) or tools are added; then the warm-up is out of date."""
+        return _sig(self._system(), self._base_tools())
 
     def _warm_cloud(self) -> bool:
         """With Claude as the brain the first answer after a start took ~20 s instead of ~3: the Claude
@@ -565,6 +582,12 @@ def _needs_tool(request: str, answer: str, steps: list[dict[str, Any]]) -> bool:
     if _used_tools(steps):
         return False
     return _claims(answer) or bool(ACT.search(request) or FRESH.search(request))
+
+
+def _sig(system: str, tools: list[Any]) -> str:
+    import hashlib
+
+    return hashlib.sha1((system + "\n" + "\n".join(t.name for t in tools)).encode()).hexdigest()[:16]
 
 
 TOO_BIG = ("That was more than the local brain can read at once, sir, even after I cut it down. Ask me in "

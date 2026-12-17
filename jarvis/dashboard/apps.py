@@ -401,7 +401,7 @@ def files_after(ctx: ToolContext, since: float, text: str = "") -> list[dict[str
         if f["mtime"] >= since - 1:
             seen[f["path"]] = None
     out = []
-    for path in list(seen)[:12]:
+    for path in list(seen)[:40]:  # a Workshop job makes 16 (drawings, lists, STEP, render...)
         p = Path(path)
         try:
             out.append({"path": path, "name": p.name, "size": p.stat().st_size, "kind": kind_of(p)})

@@ -154,6 +154,7 @@ class Core:
         self._pace = float(mcfg.get("learn_check", 15))  # how often to look
         self.settle_wait = float(mcfg.get("learn_wait", 240))  # longest wait for learning to finish
         self._rewarm = False  # learning ran: warm the local brain again once it's done
+        self._warm_asked = ""  # the instructions + tools version a warm-up was last asked for
         self._last_active = time.time()
         self._hold_commits(agent.memory)
         threading.Thread(target=self._learn_when_quiet, name="memory-pace", daemon=True).start()
@@ -176,6 +177,9 @@ class Core:
             if self._rewarm:
                 self._rewarm_after_learning(memory)
                 continue
+            if self._stale_warm():
+                self.warm_up()  # a plug-in joined late or tools changed since the warm-up: read them now
+                continue
             due = getattr(memory, "due", None)
             if due is None:
                 continue
@@ -194,6 +198,20 @@ class Core:
                         log.info("memory commit skipped: %s", e)
 
             self.on_worker(learn, wait=False)
+
+    def _stale_warm(self) -> bool:
+        """True once per change: the local brain's instructions or steady tools differ from what it read."""
+        agent = self.agent
+        if getattr(agent, "mode", "claude") == "claude" or not hasattr(agent, "prefix_sig"):
+            return False
+        try:
+            now = agent.prefix_sig()
+            if not agent.warm_sig or now == agent.warm_sig or now == self._warm_asked:
+                return False
+        except Exception:
+            return False
+        self._warm_asked = now  # asked once for this version, even if that warm-up fails
+        return True
 
     def _rewarm_after_learning(self, memory) -> None:
         settle = getattr(memory, "settle", None)

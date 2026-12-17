@@ -141,3 +141,21 @@ def test_no_warm_up_when_claude_answers():
         assert core.agent.warmed == 0
     finally:
         core.close()
+
+
+def test_a_late_plug_in_gets_the_local_brain_warmed_again_once():
+    mem = Memory()
+    core = core_with(mem, quiet=0.0)
+    agent = core.agent
+    agent.warm_sig = "v1"
+    agent.prefix_sig = lambda: agent.sig_now
+    agent.sig_now = "v1"
+    try:
+        time.sleep(0.3)
+        assert agent.warmed == 0  # nothing changed
+        agent.sig_now = "v2"  # Windows-MCP joined: one more line in the instructions
+        assert wait_for(lambda: agent.warmed == 1)
+        time.sleep(0.3)
+        assert agent.warmed == 1  # once, even though this stand-in warm-up doesn't record it
+    finally:
+        core.close()
