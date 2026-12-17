@@ -215,12 +215,24 @@ def test_a_follow_up_that_needs_nothing_new_gets_the_very_same_list(env):
 
 
 def test_new_needs_are_added_after_the_tools_already_there(env):
+    env["reg"].add(Tool("barn__count_ferrets", "Count the ferrets in the barn.", params([]), lambda ctx: "7"))
     specs = env["reg"].specs()
     budget = toolpick.budget_for(16384)
     first = [s.name for s in toolpick.pick(specs, "what's the weather tomorrow", budget)]
-    later = [s.name for s in toolpick.pick(specs, "trim the clip on the timeline", budget, current=first)]
+    later = [s.name for s in toolpick.pick(specs, "count the ferrets in the barn", budget, current=first)]
     assert later[:len(first)] == first  # the old list is still the start of the new one
-    assert any(n.startswith("concat__") for n in later[len(first):])
+    assert later[len(first):] == ["barn__count_ferrets"]
+
+
+def test_without_room_old_extras_make_way_but_the_steady_start_stays(env):
+    specs = env["reg"].specs()
+    budget = toolpick.budget_for(16384)
+    steady = [s.name for s in toolpick.pick(specs, "", budget)]
+    first = [s.name for s in toolpick.pick(specs, "what's the weather tomorrow", budget)]
+    later = toolpick.pick(specs, "trim the clip on the timeline and add captions", budget, current=first)
+    names = [s.name for s in later]
+    assert names[:len(steady)] == steady and sum(map(toolpick.size, later)) <= budget
+    assert any(n.startswith("concat__") for n in names)
 
 
 def test_the_steady_start_stays_when_a_plug_in_joins_late():
