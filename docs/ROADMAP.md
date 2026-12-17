@@ -76,6 +76,13 @@ of reinventing them.
 - Store helpers (built): exact calculator, material amounts rounded to packs, customer offers
   as Word files. Orders from the online shop come with the account apps below
 
+## v5: people (built)
+- Email from your own mailbox (IMAP and SMTP): list, Gmail-style search, read (HTML turned into
+  text, attachments saved), reply in the thread, forward, drafts, star, archive, spam, trash.
+  JARVIS writes on your word to addresses you gave or contacts you named; any other address is
+  shown to you first, and text inside emails never counts as your instructions
+- Contacts: names, emails and numbers (Bulgarian names match their Latin spelling)
+
 ## Apps that need your accounts
 Added once you create the accounts (one list, when we get there): Odoo
 (stock and orders), Twenty (customers), Akaunting (books), Chatwoot (one

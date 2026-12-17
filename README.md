@@ -187,6 +187,11 @@ of the PC that takes about a minute.
   forms (make a picture, cut or subtitle a video, run a Blender or FreeCAD script, a calculator,
   paint and tile amounts, a customer offer with item lines, a document search, timers).
   Concat's timeline tools sit on the Video screen.
+* **Mail:** your inbox, search (Gmail's own search words work), reading, reply, reply all, forward,
+  attachments, star, archive, spam and trash. Connect it once on this screen with your address and
+  an app password (Gmail and Yahoo) or your password (abv.bg, mail.bg, after switching on IMAP in
+  their webmail). The password stays in `data/mail.key`; no tool can read it.
+* **Contacts:** names with email addresses and phone numbers, so "email Petar the offer" works.
 * **Files:** browse any folder, view pictures, play videos and sounds, read text files, open
   anything in its own program or show it in Explorer. JARVIS's data folder and files named like
   keys or password lists are never shown.

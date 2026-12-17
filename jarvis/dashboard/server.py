@@ -175,6 +175,40 @@ class Dashboard:
             return 200, {"reminders": self.core.reminder_list()}
         if path.startswith("/api/apps") or path == "/api/jobs":
             return self._apps_get(path, {k: v[0] for k, v in query.items() if v})
+        if path.startswith("/api/mail"):
+            return self._mail_get(path, {k: v[0] for k, v in query.items() if v})
+        if path == "/api/contacts":
+            from ..contacts import book
+
+            return 200, {"contacts": book(self.core.agent.ctx).find((query.get("q") or [""])[0])[:500]}
+        return 404, {"error": "not found"}
+
+    # ---- email (the Mail screen reads directly; sending and sorting go through the tools) ----------
+    def _mailbox(self):
+        from ..tools.mail import Mailbox
+
+        return Mailbox(self.core.agent.ctx.data_dir)
+
+    def _mail_get(self, path: str, q: dict[str, str]) -> tuple[int, Any]:
+        import imaplib
+
+        from ..tools.mail import MailError, Mailbox, _why
+
+        mb = self._mailbox()
+        try:
+            if path == "/api/mail":
+                return 200, mb.status()
+            if path == "/api/mail/guess":
+                return 200, Mailbox.guess(q.get("address", ""))
+            if path == "/api/mail/list":
+                return 200, mb.list(q.get("folder", "inbox"), q.get("q", ""), q.get("unread") == "1", int(q.get("n", 30)))
+            if path == "/api/mail/message":
+                return 200, mb.message(q.get("uid", ""), q.get("folder", "inbox"))
+            if path == "/api/mail/folders":
+                with mb.imap() as c:
+                    return 200, {"folders": mb.folders(c)}
+        except (MailError, imaplib.IMAP4.error, OSError) as e:
+            return 400, {"error": str(e) if isinstance(e, MailError) else _why(e)}
         return 404, {"error": "not found"}
 
     # ---- the Apps view -------------------------------------------------------------
@@ -190,7 +224,7 @@ class Dashboard:
             return 200, {"programs": apps.programs(cfg, fresh=q.get("fresh") == "1"), "folders": apps.folders(ctx),
                          "tools": apps.tool_list(core.agent.registry, core.extra_tools),
                          "workspace": str(ctx.workspace), "home": str(Path.home()), "drives": apps.drives(),
-                         "windows": bool(ctx.is_windows),
+                         "windows": bool(ctx.is_windows), "mail": self._mailbox().status(),
                          "examples": {"blender": cad.BLENDER_EXAMPLE, "freecad": cad.FREECAD_EXAMPLE},
                          "video": {"actions": list(video.ACTIONS), "formats": list(video.FORMATS),
                                    "shapes": list(video.SHAPES)}}
@@ -281,6 +315,17 @@ class Dashboard:
             return self._claude_key(str(body.get("key", "")).strip())
         if path == "/api/telegram":  # {"token": "123:AA..."} connects a bot; {"token": ""} disconnects it
             res = self._telegram().set_token(str(body.get("token", "")))
+            return (400 if "error" in res else 200), res
+        if path == "/api/mail":  # connect a mailbox (checks the password first), or {"forget": true}
+            mb = self._mailbox()
+            if body.get("forget"):
+                return 200, mb.forget()
+            try:
+                port = lambda k: int(body.get(k) or 0)  # noqa: E731
+                res = mb.connect(str(body.get("address", "")), str(body.get("password", "")), str(body.get("name", "")),
+                                 str(body.get("imap_host", "")), port("imap_port"), str(body.get("smtp_host", "")), port("smtp_port"))
+            except ValueError:
+                return 400, {"error": "The ports must be numbers."}
             return (400 if "error" in res else 200), res
         if path == "/api/telegram/pair":
             res = self._telegram().new_pair_code()

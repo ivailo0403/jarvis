@@ -10,6 +10,8 @@ const LIST = [
   ["Work", [["store", "STO", "Store", "Sums, materials, offers"],
             ["documents", "DOC", "Documents", "Search everything you wrote"],
             ["files", "FIL", "Files", "Browse and open"]]],
+  ["People", [["mail", "MAI", "Mail", "Read, write and sort email"],
+              ["contacts", "CON", "Contacts", "Names, emails and numbers"]]],
   ["Day", [["weather", "WEA", "Weather", "Forecast and briefing"],
            ["reminders", "REM", "Reminders", "Reminders and timers"]]],
   ["This PC", [["programs", "PRG", "Programs", "Start programs, switch windows"],
@@ -78,6 +80,7 @@ async function run(tool, args, opts) {
   try {
     const job = await api("/api/job", { tool, args: args || {}, app: opts.app || A.app, wait: opts.wait || 0 });
     keep(job);
+    if (!opts.quiet) reveal(job);
     if (job.state === "failed" && opts.quiet) say(job.result.replace(/^ERROR:\s*/, ""), true);
     return job;
   } catch (e) { say(e.message, true); return null; }
@@ -86,12 +89,24 @@ async function openThing(body, label) {
   try {
     const job = await api("/api/apps/open", { app: A.app, ...body });
     keep(job);
+    if (A.refreshWins && job.state !== "failed") [1500, 4000].forEach(ms => setTimeout(() => A.refreshWins && A.refreshWins(), ms));
     if (job.state === "failed") say(job.result.replace(/^ERROR:\s*/, ""), true);
     else if (job.state === "done") say(job.result);
     else say((label || "Opening") + "…");
   } catch (e) { say(e.message, true); }
 }
 const openPath = (path, how) => openThing(how ? { path, with: how } : { path });
+// Bring a new result into view: on long screens it lands below the fold, so it looked as if nothing happened.
+function reveal(job) {
+  if (!job || !job.id) return;
+  requestAnimationFrame(() => {
+    const n = document.querySelector(`.job[data-job="${CSS.escape(job.id)}"]`);
+    if (!n) return;
+    const r = n.getBoundingClientRect();
+    if (r.top < 0 || r.top > innerHeight - 80) n.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    n.classList.add("fresh"); setTimeout(() => n.classList.remove("fresh"), 1600);
+  });
+}
 
 function keep(job) {
   if (!job || !job.id) return;
@@ -322,6 +337,7 @@ SCREENS.programs = tools => {
           btn("Close " + w.program, async () => { await run("close_app", { name: w.program }, { wait: 15 }); setTimeout(fill, 600); }, "sm")))));
     };
     fill();
+    A.refreshWins = () => { if (box.isConnected) fill(); else A.refreshWins = null; };
     wrap.append(card("Open windows", h("div", { class: "cardtools" }, btn("Refresh", fill, "sm")), box));
   }
   wrap.append(jobsBox("programs"));
@@ -464,7 +480,7 @@ SCREENS["3d"] = tools => {
 
 const MAT = {
   paint: [["length", "Room length, m"], ["width", "Room width, m"], ["height", "Wall height, m"], ["openings", "Doors and windows, m²"],
-          ["ceiling", "Ceiling too", "bool"], ["coats", "Coats", "", "2"], ["coverage", "Coverage, m² per litre", "", "10"], ["sizes", "Pack sizes, litres", "text", "15,5,2.5"]],
+          ["ceiling", "Ceiling too", "bool"], ["coats", "Coats", "", "2"], ["coverage", "Coverage, m² per litre", "", "10"], ["sizes", "Pack sizes, litres", "text", "15, 5, 2.5"]],
   tiles: [["area", "Area, m²"], ["length", "or length, m"], ["width", "and width, m"], ["piece", "Tile, cm", "text", "30x60"], ["pack", "m² per box"]],
   flooring: [["area", "Area, m²"], ["length", "or length, m"], ["width", "and width, m"], ["pack", "m² per pack"]],
   wallpaper: [["length", "Room length, m"], ["width", "Room width, m"], ["wall_width", "or one wall's width, m"], ["height", "Wall height, m"],
@@ -659,6 +675,149 @@ SCREENS.reminders = tools => {
   };
   list.refresh();
   wrap.append(two, card("Set now", list), jobsBox("reminders"));
+  return wrap;
+};
+
+/* ---- Mail ---- */
+const MAILBOXES = [["inbox", "Inbox"], ["starred", "Starred"], ["sent", "Sent"], ["drafts", "Drafts"], ["spam", "Spam"], ["trash", "Trash"], ["all", "All mail"]];
+SCREENS.mail = tools => {
+  const wrap = h("div");
+  if (!has("mail_send")) { wrap.append(note("Email is off (tools: disabled has mail in config.yaml).", true)); return wrap; }
+  if (!A.cat.mail || !A.cat.mail.set) { wrap.append(mailConnect()); return wrap; }
+  const M = A.mail = A.mail || { folder: "inbox", q: "", unread: false, open: null };
+  tools.append(btn("Write an email", () => compose({}), "sm go"), btn("Check for new mail", () => list.refresh(), "sm"));
+  const find = h("form", { class: "mailfind", onsubmit: e => { e.preventDefault(); M.q = values(find).q; list.refresh(); } },
+    sel("folder", MAILBOXES, M.folder), inp("q", { value: M.q, placeholder: "Search (on Gmail: from:petar has:attachment)", "aria-label": "Search mail" }),
+    chk("unread", "Unread only", M.unread), h("button", { class: "ib", type: "submit" }, "Find"));
+  find.querySelector("[name=folder]").addEventListener("change", e => { M.folder = e.target.value; M.open = null; list.refresh(); });
+  find.querySelector("[name=unread]").addEventListener("change", e => { M.unread = e.target.checked; list.refresh(); });
+  const list = h("div", { class: "mlist", role: "list" }), pane = h("div", { class: "mpane" });
+  list.refresh = async () => {
+    list.textContent = ""; list.append(note("Reading your " + (MAILBOXES.find(x => x[0] === M.folder) || [, M.folder])[1].toLowerCase() + "…"));
+    let d;
+    try { d = await api(`/api/mail/list?folder=${encodeURIComponent(M.folder)}&q=${encodeURIComponent(M.q)}&unread=${M.unread ? 1 : 0}&n=40`); }
+    catch (e) { list.textContent = ""; list.append(note(e.message, true)); return; }
+    list.textContent = "";
+    list.append(h("small", { class: "mcount" }, `${d.total} ${M.q || M.unread ? "found" : "in " + d.folder}` + (d.total > d.items.length ? `, newest ${d.items.length} shown` : "")));
+    if (!d.items.length) { list.append(note(M.q ? "Nothing matches. Try fewer words." : "Nothing here.")); return; }
+    d.items.forEach(m => list.append(h("button", { class: "mrow" + (m.unread ? " unread" : "") + (M.open === m.uid ? " on" : ""), type: "button", role: "listitem",
+      onclick: e => { list.querySelectorAll(".mrow.on").forEach(n => n.classList.remove("on")); e.currentTarget.classList.add("on"); e.currentTarget.classList.remove("unread"); openMail(m.uid); } },
+      h("span", { class: "mfrom" }, m.from_name || m.from_addr, m.starred ? h("i", { class: "star", title: "Starred" }, "★") : null),
+      h("span", { class: "mwhen" }, m.when), h("span", { class: "msub" }, m.subject, m.attachment ? h("i", { class: "clip", title: "Has attachments" }, " +file") : null))));
+  };
+  async function openMail(uid) {
+    M.open = uid; pane.textContent = ""; pane.append(note("Opening…"));
+    let m; try { m = await api(`/api/mail/message?uid=${encodeURIComponent(uid)}&folder=${encodeURIComponent(M.folder)}`); }
+    catch (e) { pane.textContent = ""; pane.append(note(e.message, true)); return; }
+    pane.textContent = "";
+    const act = (label, action, extra) => btn(label, async () => {
+      const job = await run("mail_manage", { action, uid, folder: M.folder, ...(extra || {}) }, { wait: 20 });
+      if (job && job.state === "done") { if (["archive", "spam", "trash", "move"].includes(action)) { pane.textContent = ""; pane.append(note("Moved.")); } list.refresh(); }
+    }, "sm");
+    pane.append(h("header", { class: "mhead" }, h("h3", {}, m.subject),
+      h("p", {}, h("b", {}, "From "), m.from), h("p", {}, h("b", {}, "To "), m.to), m.cc ? h("p", {}, h("b", {}, "Cc "), m.cc) : null, h("p", { class: "dim" }, m.date),
+      h("div", { class: "acts" }, btn("Reply", () => compose({ reply: m }), "sm go"), btn("Reply all", () => compose({ reply: m, all: true }), "sm"),
+        btn("Forward", () => compose({ forward: m }), "sm"), act(m.starred ? "Unstar" : "Star", m.starred ? "unstar" : "star"), act("Mark unread", "unread"),
+        M.folder === "inbox" ? act("Archive", "archive") : null, M.folder !== "spam" ? act("Spam", "spam") : act("Not spam", "inbox"), M.folder !== "trash" ? act("Trash", "trash") : null)));
+    if (m.attachments.length) pane.append(h("div", { class: "matt" }, m.attachments.map(a => h("span", { class: "chip" }, a.name, h("small", {}, " " + size(a.size)),
+      btn("Save", () => run("mail_read", { uid, folder: M.folder, save: a.name }, { wait: 30 }), "sm")))),
+      m.attachments.length > 1 ? btn("Save all", () => run("mail_read", { uid, folder: M.folder, save: "all" }, { wait: 60 }), "sm") : null);
+    pane.append(h("div", { class: "mtext" }, m.text || "(This email has no text.)"));
+  }
+  function compose(o) {
+    const r = o.reply, f = o.forward;
+    const addr = s => (s.match(/<([^>]+)>/) || [, s])[1].trim();
+    let to = o.to || "", cc = "", subject = "", body = "";
+    if (r) {
+      to = addr(r.reply_to || r.from);
+      if (o.all) cc = [r.to, r.cc].join(",").split(",").map(x => x.trim()).filter(x => x && !x.toLowerCase().includes((A.cat.mail.address || "").toLowerCase())).join(", ");
+      subject = /^\s*re:/i.test(r.subject) ? r.subject : "Re: " + r.subject;
+    }
+    if (f) { subject = "Fwd: " + f.subject; body = `\n\n---------- Forwarded message ----------\nFrom: ${f.from}\nDate: ${f.date}\nSubject: ${f.subject}\nTo: ${f.to}\n\n${f.text}`; }
+    const form = h("form", { class: "form", onsubmit: e => e.preventDefault() },
+      fld("To", inp("to", { value: to, placeholder: "name@example.com, another@example.com", inputmode: "email" }), "Separate addresses with commas.", "wide"),
+      fld("Cc", inp("cc", { value: cc }), "", "wide"), fld("Subject", inp("subject", { value: subject }), "", "wide"),
+      fld("Message", h("textarea", { name: "body", rows: 10 }, body), r ? "The email you're answering is quoted below your text when it's sent." : "", "wide"),
+      fld("Attachments", withBrowse(h("textarea", { name: "attachments", rows: 2, placeholder: "one file per line" }), { lines: true }), "Up to about 20 MB in all.", "wide"),
+      h("div", { class: "acts" }, btn("Send", () => go(false), "go"), btn("Save as draft", () => go(true)), btn("Discard", () => box.remove())));
+    async function go(draft) {
+      const v = values(form);
+      if (!v.to) { say("Who is it to?", true); return; }
+      const args = { to: v.to, cc: v.cc, subject: v.subject, body: v.body, draft, attachments: v.attachments.split("\n").map(x => x.trim()).filter(Boolean) };
+      if (r && !f) { args.reply_to_uid = r.uid; args.folder = M.folder; }
+      const job = await run("mail_send", args, { wait: 45 });
+      if (job && job.state === "done") { box.remove(); say(draft ? "Saved in Drafts." : "Sent."); if (M.folder === "sent" || M.folder === "drafts") list.refresh(); }
+    }
+    document.querySelectorAll(".mcompose").forEach(n => n.remove());
+    const box = card(r ? "Reply" : f ? "Forward" : "New email", form); box.classList.add("mcompose");
+    wrap.prepend(box);
+    box.scrollIntoView({ block: "start" });
+    form.querySelector(r ? "[name=body]" : "[name=to]").focus();
+  }
+  wrap.append(card(null, find), h("div", { class: "mailgrid" }, list, pane));
+  pane.append(note("Pick an email to read it."));
+  list.refresh();
+  if (M.open) openMail(M.open);
+  if (A.mailTo) { const t = A.mailTo; A.mailTo = null; setTimeout(() => compose({ to: t }), 0); }
+  wrap.append(h("details", { class: "card mset" }, h("summary", {}, "Mailbox: " + A.cat.mail.address),
+    h("p", { class: "anote" }, "The password stays on this PC, in JARVIS's private folder. JARVIS sends on your word to addresses you give him or contacts you name; any other address is shown to you first."),
+    btn("Disconnect this mailbox", async () => { try { await api("/api/mail", { forget: true }); A.cat = await api("/api/apps"); A.mail = null; draw(); } catch (e) { say(e.message, true); } }, "sm")),
+    jobsBox("mail"));
+  return wrap;
+};
+function mailConnect() {
+  const hint = h("p", { class: "anote" });
+  const form = h("form", { class: "form", onsubmit: async e => {
+    e.preventDefault(); const v = values(form);
+    say("Checking with your mail provider…");
+    const b = form.querySelector("button[type=submit]"); b.disabled = true;
+    try { await api("/api/mail", v); A.cat = await api("/api/apps"); say("Connected."); draw(); }
+    catch (err) { say(err.message, true); hint.textContent = err.message; hint.className = "anote warn"; }
+    finally { b.disabled = false; }
+  } },
+    fld("Your email address", inp("address", { type: "email", inputmode: "email", placeholder: "you@gmail.com", required: true }), "", "wide"),
+    fld("Password", inp("password", { type: "password", autocomplete: "new-password", required: true }), "For Gmail and Yahoo, an app password (16 letters), not your normal one.", "wide"),
+    fld("Your name on emails", inp("name", { placeholder: "Ivaylo, Hameleon" })),
+    h("details", { class: "wide" }, h("summary", {}, "Server settings (filled in for you)"),
+      h("div", { class: "form sub" }, fld("IMAP server", inp("imap_host")), fld("IMAP port", num("imap_port", { placeholder: "993" })),
+        fld("SMTP server", inp("smtp_host")), fld("SMTP port", num("smtp_port", { placeholder: "465" }), "465 or 587"))),
+    hint, h("div", { class: "acts" }, h("button", { class: "ib go", type: "submit" }, "Connect")));
+  form.querySelector("[name=address]").addEventListener("change", async e => {
+    const a = e.target.value.trim(); if (!a.includes("@")) return;
+    try {
+      const g = await api("/api/mail/guess?address=" + encodeURIComponent(a));
+      hint.textContent = g.error || g.hint || ""; hint.className = "anote" + (g.error ? " warn" : "");
+      ["imap_host", "imap_port", "smtp_host", "smtp_port"].forEach(k => { if (g[k]) form.querySelector(`[name=${k}]`).value = g[k]; });
+    } catch (err) {}
+  });
+  return h("div", {}, card("Connect your mailbox", h("p", { class: "anote" }, "JARVIS reads, sorts and writes email from your own address. Gmail: turn on 2-Step Verification, then make an app password at myaccount.google.com/apppasswords. abv.bg and mail.bg: switch on IMAP in their webmail settings first."), form));
+}
+
+/* ---- Contacts ---- */
+SCREENS.contacts = tools => {
+  const wrap = h("div");
+  const add = h("form", { class: "form", onsubmit: async e => {
+    e.preventDefault(); const v = values(add); if (!v.name) return;
+    const job = await run("contacts", { action: "add", ...v }, { wait: 10 });
+    if (job && job.state === "done") { add.reset(); list.refresh(); }
+  } }, fld("Name", inp("name", { placeholder: "Petar Ivanov", required: true })), fld("Email", inp("email", { type: "email", inputmode: "email" })),
+    fld("Phone", inp("phone", { type: "tel", inputmode: "tel", placeholder: "0888 123 456" })), fld("Note", inp("note", { placeholder: "supplier, paints" })),
+    h("div", { class: "acts" }, h("button", { class: "ib go", type: "submit" }, "Save contact")));
+  const find = inp("q", { placeholder: "Find by name, email or number", "aria-label": "Find a contact" });
+  const list = h("div", { class: "remlist" });
+  list.refresh = async () => {
+    let d; try { d = await api("/api/contacts?q=" + encodeURIComponent(find.value.trim())); } catch (e) { list.textContent = ""; list.append(note(e.message, true)); return; }
+    list.textContent = "";
+    if (!d.contacts.length) { list.append(note(find.value.trim() ? "No one by that name." : "No contacts yet. JARVIS also saves the people you email by name.")); return; }
+    d.contacts.forEach(c => list.append(h("div", { class: "frow" }, h("i", { class: "tag" }, initials(c.name)),
+      h("div", { class: "fn" }, h("span", {}, c.name), h("small", {}, [c.email, c.phone, c.note].filter(Boolean).join(", "))),
+      h("div", { class: "fa" }, c.email && has("mail_send") ? btn("Email", () => { A.mail = A.mail || { folder: "inbox", q: "", unread: false, open: null }; A.mailTo = c.email; go("mail"); }, "sm") : null,
+        c.phone && has("send_whatsapp") ? btn("WhatsApp", () => { A.waTo = c.name; go("messages"); }, "sm") : null,
+        btn("Delete", async () => { const job = await run("contacts", { action: "remove", name: c.name }, { wait: 60 }); if (job && job.state === "done") list.refresh(); }, "sm")))));
+  };
+  let t; find.addEventListener("input", () => { clearTimeout(t); t = setTimeout(list.refresh, 250); });
+  list.refresh();
+  wrap.append(card("New contact", add), card("Contacts", h("div", { class: "row1" }, find), list), jobsBox("contacts"));
   return wrap;
 };
 

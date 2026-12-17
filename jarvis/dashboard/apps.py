@@ -73,6 +73,7 @@ GROUPS = [
     ("Pictures and 3D", {"make_picture", "blender_run", "freecad_run"}),
     ("Video", {"video", "video_download"}),
     ("Store", {"calculate", "materials", "make_offer"}),
+    ("Mail and people", {"mail_list", "mail_read", "mail_send", "mail_manage", "contacts", "send_whatsapp", "phone_call"}),
     ("Documents", {"search_documents", "documents_index"}),
     ("Day", {"weather", "briefing", "remind_me", "set_timer", "reminders", "get_time"}),
     ("PC and memory", {"system_status", "run_shell", "remember", "recall", "rules"}),
@@ -297,7 +298,7 @@ def recent_files(folder: Path, limit: int = 40, exts: set[str] | None = None) ->
     found = []
     try:
         entries = list(folder.iterdir())
-        for sub in [e for e in entries if e.is_dir() and not e.name.startswith(".")][:50]:
+        for sub in [e for e in entries if e.is_dir() and not e.name.startswith((".", "__"))][:50]:
             try:
                 entries += list(sub.iterdir())[:400]
             except OSError:
@@ -306,7 +307,8 @@ def recent_files(folder: Path, limit: int = 40, exts: set[str] | None = None) ->
         return []
     for p in entries[:4000]:
         try:
-            if not p.is_file() or p.name.startswith((".", "~$")) or SECRET.search(p.name) or (exts and p.suffix.lower() not in exts):
+            if (not p.is_file() or p.name.startswith((".", "~$")) or p.suffix.lower() in (".pyc", ".tmp")
+                    or SECRET.search(p.name) or (exts and p.suffix.lower() not in exts)):
                 continue
             st = p.stat()
         except OSError:

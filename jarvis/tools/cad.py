@@ -433,7 +433,8 @@ def _mend(script: str, mends: list) -> str:
     return script
 
 
-HELPER_LINE = ("import os as _jos, sys as _jsys; _jsys.path.insert(0, _jos.environ['JARVIS_OUT_DIR']); "
+HELPER_LINE = ("import os as _jos, sys as _jsys; _jsys.dont_write_bytecode = True; "
+               "_jsys.path.insert(0, _jos.environ['JARVIS_OUT_DIR']); "
                "from {module} import *  # JARVIS helpers\n")
 
 

@@ -385,12 +385,33 @@ class Agent:
         """Let the local brain read the instructions and tool list before the first question (see
         OpenAICompatBrain.warm). Nothing is added to the conversation."""
         warm = getattr(self.brain, "warm", None)
-        if self.mode == "claude" or warm is None:
+        if self.mode == "claude":
+            return self._warm_cloud()
+        if warm is None:
             return False
         began = time.monotonic()
         ok = warm([{"role": "system", "content": self._system()}, {"role": "user", "content": "Hello"}],
                   self.registry.specs())
         log.info("brain warm-up %s in %.1f s", "done" if ok else "failed", time.monotonic() - began)
+        return ok
+
+    def _warm_cloud(self) -> bool:
+        """With Claude as the brain the first answer after a start took ~20 s instead of ~3: the Claude
+        library loads, the connection opens, and memory and skills are read for the first time. Do that
+        now. Claude's token counter is free, so this costs nothing."""
+        began = time.monotonic()
+        for step in (lambda: self.memory.recall("hello", limit=1),
+                     lambda: self.skills.find("hello") if self.skills is not None else None):
+            try:
+                step()
+            except Exception:
+                pass
+        warm = getattr(self.cloud, "warm", None)
+        ok = False
+        if warm is not None and self.cloud.available():
+            ok = bool(warm([{"role": "system", "content": self._system()}, {"role": "user", "content": "Hello"}],
+                           self.registry.specs()))
+        log.info("Claude warm-up %s in %.1f s", "done" if ok else "skipped", time.monotonic() - began)
         return ok
 
     def reset(self) -> None:

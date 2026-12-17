@@ -1294,3 +1294,35 @@ def test_done_after_a_failed_step_is_checked_then_corrected(env):
     answer = agent.ask("close the calculator")
     assert answer == "That didn't work, sir. Calculator (CalculatorApp.exe) is still open: closing it didn't work."
     assert "did not work" in brain.seen[2][-1]["content"]
+
+
+def test_claude_mode_warms_the_connection_with_the_free_token_counter(env):
+    from jarvis.brain.claude import ClaudeBrain
+
+    counted = []
+
+    class FakeMessages:
+        def count_tokens(self, **kw):
+            counted.append(kw)
+            return {"input_tokens": 10}
+
+    class FakeClient:
+        messages = FakeMessages()
+
+    cloud = ClaudeBrain("claude-haiku-5-5")
+    cloud._get = lambda: FakeClient()
+    cloud.available = lambda: True
+    agent = Agent(make_agent(env, [])[1], env["mem"], env["reg"], env["guard"], env["ctx"], DEFAULTS, cloud=cloud)
+    agent.mode = "claude"
+    assert agent.warm_up() is True and agent.history == []
+    kw = counted[0]
+    assert kw["model"] == "claude-haiku-5-5" and kw["messages"][-1]["role"] == "user" and kw["tools"] and kw["system"]
+
+
+def test_pack_sizes_read_commas_as_lists_or_decimals():
+    from jarvis.tools import store as S
+
+    assert S._sizes("15,5,2.5", [1]) == [15, 5, 2.5]
+    assert S._sizes("15; 5; 2,5", [1]) == [15, 5, 2.5]
+    assert S._sizes("2,5", [1]) == [2.5]
+    assert S.best_packs(7.6, S._sizes("15, 5, 2.5", [1])) == [(5, 2)]  # two 5 L cans, not four 2.5 L

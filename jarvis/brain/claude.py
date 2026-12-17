@@ -14,11 +14,14 @@ Credentials, first found wins:
 
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
 from typing import Any
 
 from .base import BrainError, BrainReply, ToolCall, ToolSpec
+
+log = logging.getLogger(__name__)
 
 MODELS = {
     "claude-opus-5-5": "Claude Opus 5.5",
@@ -120,6 +123,22 @@ class ClaudeBrain:
     def available(self) -> bool:
         return bool(self._key() or os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN")
                     or _signed_in())
+
+    def warm(self, messages: list[dict[str, Any]], tools: list[ToolSpec]) -> bool:
+        """Load the library and open the connection before the first question, with the free token
+        counter (no answer is made, nothing is billed)."""
+        try:
+            system, msgs = to_claude(messages)
+            kwargs: dict[str, Any] = {"model": self.model, "messages": msgs}
+            if system:
+                kwargs["system"] = system
+            if tools:
+                kwargs["tools"] = [{"name": t.name, "description": t.description, "input_schema": t.parameters} for t in tools]
+            self._get().messages.count_tokens(**kwargs)
+            return True
+        except Exception as e:
+            log.info("Claude warm-up skipped: %s", _short(e) if not isinstance(e, BrainError) else e)
+            return False
 
     def chat(self, messages: list[dict[str, Any]], tools: list[ToolSpec]) -> BrainReply:
         system, msgs = to_claude(messages)
