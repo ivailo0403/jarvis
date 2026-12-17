@@ -10,7 +10,8 @@ const LIST = [
             ["video", "VID", "Video", "Cut, join, subtitle, download"],
             ["3d", "3D", "3D models", "Blender and FreeCAD"],
             ["openscad", "SCD", "OpenSCAD", "Measured parts as code"],
-            ["sketch", "SKT", "Sketches", "Excalidraw whiteboard"]]],
+            ["sketch", "SKT", "Sketches", "Excalidraw whiteboard"],
+            ["motion", "MOT", "Motion", "Animated video from HTML + GSAP"]]],
   ["Media", [["obs", "OBS", "OBS Studio", "Record, stream, scenes"],
              ["music", "MUS", "Music", "Pear Desktop: play, skip, search"],
              ["audiobooks", "ABK", "Audiobooks", "Ebooks into audiobooks"]]],
@@ -129,7 +130,7 @@ function keep(job) {
   if (old && old.image && !job.image) job.image = old.image;
   A.jobs.set(job.id, job);
   document.querySelectorAll(`.jobs[data-app="${CSS.escape(job.app)}"], .jobs[data-app="*"]`).forEach(box => fillJobs(box));
-  if (job.state === "done" && ["pictures", "video", "3d", "store", "workshop", "upscayl", "openscad", "sketch"].includes(job.app) && job.files && job.files.length) refreshRecent();
+  if (job.state === "done" && ["pictures", "video", "3d", "store", "workshop", "upscayl", "openscad", "sketch", "motion"].includes(job.app) && job.files && job.files.length) refreshRecent();
 }
 window.Apps = { onJob: e => { const { type, ...job } = e; keep(job); }, show: () => route(), reload: () => load(true),
   onPhone: e => { if (A.app === "phone" && A.phoneRefresh) A.phoneRefresh(); if (e.done && e.text) say(e.text); } };
@@ -1617,6 +1618,34 @@ SCREENS.openscad = tools => {
       fld("Save as", sel("export", [["stl", "STL, for printing"], ["3mf", "3MF, for printing (with units)"], ["svg", "SVG (2D)"], ["dxf", "DXF (2D, laser/CNC)"]], "stl")),
       h("div", { class: "acts" }, h("button", { class: "ib go", type: "submit" }, "Run in OpenSCAD")));
     body.append(card("OpenSCAD", f), jobsBox("openscad"), card("Your 3D files", recent("3d", "stl,3mf,scad,png", 24)));
+  });
+};
+
+/* Motion: animated video from HTML + GSAP, rendered by HyperFrames */
+SCREENS.motion = tools => {
+  tools.append(folderBtn("motion"));
+  return xscreen("motion", (body, d) => {
+    if (!d.installed) body.append(note(d.why || "Motion graphics needs Node.js 22+, HyperFrames and FFmpeg (scripts\\media\\install_motion.ps1).", true));
+    const f = h("form", { class: "form", onsubmit: async e => {
+      e.preventDefault(); const v = values(f);
+      if (!v.text && !v.html.trim()) { say("Type a title, or paste a full HTML composition.", true); return; }
+      const wh = (v.size || "1280x720").split("x");
+      await run("motion_make", { html: v.html, text: v.text, subtitle: v.subtitle, bg: v.bg, fg: v.fg,
+        seconds: Number(v.seconds) || 5, width: Number(wh[0]) || 1280, height: Number(wh[1]) || 720,
+        fps: Number(v.fps) || 30, name: v.name });
+      say("Rendering the clip… this runs on the processor, so a few seconds of video takes a little while.");
+    } },
+      fld("Title text", inp("text", { placeholder: "Hameleon" })),
+      fld("Subtitle", inp("subtitle", { placeholder: "everything for your home" })),
+      h("div", { class: "row" }, fld("Seconds", inp("seconds", { type: "number", value: "5", min: "1", max: "60" })),
+        fld("FPS", sel("fps", [["30", "30"], ["24", "24"], ["60", "60"]], "30")),
+        fld("Size", sel("size", [["1280x720", "720p"], ["1920x1080", "1080p"], ["1080x1080", "Square"], ["1080x1920", "Vertical"]], "1280x720"))),
+      h("div", { class: "row" }, fld("Background", inp("bg", { type: "color", value: "#0b1020" })), fld("Text colour", inp("fg", { type: "color", value: "#ffffff" }))),
+      fld("Name", inp("name", { placeholder: "intro" })),
+      fld("Or a full HTML composition (advanced)", h("textarea", { name: "html", rows: 8, class: "code", spellcheck: "false", placeholder: "leave empty to use the title card above" }), "a page with a paused GSAP timeline pushed to window.__timelines", "wide"),
+      h("div", { class: "acts" }, h("button", { class: "ib go", type: "submit" }, "Render video")));
+    body.append(card("Motion graphics", f, note("Title cards, lower-thirds, logo stings, kinetic text. Rendered to MP4 with HyperFrames (headless Chrome + FFmpeg).")),
+      jobsBox("motion"), card("Your clips", recent("motion", "mp4", 18, true)));
   });
 };
 
