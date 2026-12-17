@@ -87,8 +87,10 @@ def test_a_tight_window_keeps_the_core_and_what_the_request_needs(env):
     assert {"open_app", "browser_open", "write_file"} <= set(names)
     assert {"mail_send", "make_offer", "contacts"} <= set(names)
     assert not any("__" in n for n in names)  # plug-ins that don't match stay out
-    order = [s.name for s in specs]
-    assert names == sorted(names, key=order.index)  # registry order, so the model server can reuse its cache
+    steady = [s.name for s in toolpick.pick(specs, "", budget)]  # what the warm-up reads
+    assert names[:len(steady)] == steady  # same start every time: llama-server reuses it
+    other = [s.name for s in toolpick.pick(specs, "what's the weather", budget)]
+    assert other[:len(steady)] == steady
 
 
 def test_plugin_tools_come_when_the_request_is_about_them(env):

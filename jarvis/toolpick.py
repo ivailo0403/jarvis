@@ -4,9 +4,9 @@ Every tool's name, description and parameters go into the prompt. With all modul
 (mail, phone, business, the security lab, Concat's 50 video tools...) that grew past 130 tools and
 about 45,000 tokens, while the local model holds 16,384 in all: llama.cpp refused the request.
 
-So the local brain gets a fixed core (files, programs, keys and mouse, the browser, memory,
-reminders) plus the tools whose words match the request, up to a budget, in the registry's own order
-(a steady order lets the model server reuse what it already read). Plug-in tools (names with "__")
+So the local brain gets a steady base (the core: files, programs, keys and mouse, the browser,
+memory, reminders, then JARVIS's other tools in order, the same every time so the model server can
+reuse what it already read) and after it the tools whose words match the request, up to a budget. Plug-in tools (names with "__")
 only come when they match. Tools used for the previous question stay, so "now send it" still finds
 the mail tool. If the model needs something it wasn't shown, more_tools finds and adds it.
 Claude has a far bigger window and always gets everything.
@@ -120,28 +120,49 @@ def scores(specs: list[ToolSpec], text: str, earlier: str = "") -> list[float]:
     return out
 
 
+BASE = 0.7  # of the budget: the same tools every time, so the model server reuses what it read
+
+
+def base(specs: list[ToolSpec], budget: int) -> list[int]:
+    """The part of the list that never changes between requests: the core, then JARVIS's own tools in
+    registry order, within BASE of the budget. The warm-up reads exactly this."""
+    sizes = [size(s) for s in specs]
+    room = int(budget * BASE)
+    chosen, used = [], 0
+    for i, s in enumerate(specs):
+        if s.name in CORE:
+            chosen.append(i)
+            used += sizes[i]
+    for i, s in enumerate(specs):
+        if i not in chosen and not plugin(s) and used + sizes[i] <= room:
+            chosen.append(i)
+            used += sizes[i]
+    return sorted(chosen)
+
+
 def pick(specs: list[ToolSpec], text: str, budget: int, keep: Iterable[str] = (), earlier: str = "") -> list[ToolSpec]:
-    """The tools to show for this request, within about `budget` characters, in registry order."""
+    """The tools to show for this request, within about `budget` characters.
+
+    First the steady base (same every time), then what this request needs (the last question's tools,
+    then the best matches): the chat template writes the tool list before the conversation, so a
+    steady start lets llama-server reuse it and read only the request's own tools again."""
     sizes = [size(s) for s in specs]
     if sum(sizes) <= budget:
         return list(specs)
+    fixed = base(specs, budget)
+    have = set(fixed)
+    used = sum(sizes[i] for i in fixed)
     keep = set(keep)
-    chosen: set[int] = set()
-    used = 0
-    for i, s in enumerate(specs):  # the core, and what the last question used
-        if s.name in CORE or s.name in keep:
-            chosen.add(i)
-            used += sizes[i]
     sc = scores(specs, text, earlier)
-    for i in sorted((i for i in range(len(specs)) if sc[i] > 0), key=lambda i: -sc[i]):
-        if i not in chosen and used + sizes[i] <= budget:
-            chosen.add(i)
+    want = [i for i, s in enumerate(specs) if s.name in keep and i not in have]
+    want += sorted((i for i in range(len(specs)) if sc[i] > 0 and i not in have and specs[i].name not in keep),
+                   key=lambda i: -sc[i])
+    extra = []
+    for i in want:
+        if used + sizes[i] <= budget:
+            extra.append(i)
             used += sizes[i]
-    for i, s in enumerate(specs):  # room left: JARVIS's own tools, in order (never unmatched plug-ins)
-        if i not in chosen and not plugin(s) and used + sizes[i] <= budget:
-            chosen.add(i)
-            used += sizes[i]
-    return [s for i, s in enumerate(specs) if i in chosen]
+    return [specs[i] for i in fixed] + [specs[i] for i in sorted(extra)]
 
 
 def budget_for(context_tokens: int, share: float = SHARE) -> int:
