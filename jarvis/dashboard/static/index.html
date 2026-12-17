@@ -320,7 +320,7 @@ const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls)
 const S = { state: "idle", services: [], vitals: null, changing: false, speak: false, voice_ready: false, voice_note: "",
             last_seconds: null, pending: [], ptt_key: "", user: "", online: false, booted: false,
             booting: false, boot_note: "", boot_error: "", browser: false, quit: false,
-            memory: "", memory_note: "", memory_warn: false, brain_mode: null, autostart: null, telegram: null };
+            memory: "", memory_note: "", memory_warn: false, brain_mode: null, autostart: null, telegram: null, documents: null };
 const NAMES = { brain: "Brain", embed: "Memory search", memory: "Memory" };
 const WORDS = { idle: "Ready", listening: "Listening", thinking: "Thinking", speaking: "Speaking", asleep: "Asleep",
                 starting: "Starting", fault: "Not started", asking: "Your call" };
@@ -401,6 +401,15 @@ function renderSystems() {
     box.appendChild(row);
   });
   if (!S.services.length) box.appendChild(el("div", "note", "Helper servers are managed outside JARVIS."));
+  const d = S.documents;
+  if (d) {
+    const row = el("div", "row");
+    const n = x => Number(x || 0).toLocaleString("en-GB");
+    const text = d.files ? `${n(d.files)} files` + (d.reading || d.vectors < d.passages ? ", reading" : "") : (d.reading ? "reading" : "not read yet");
+    row.title = `${n(d.passages)} passages, ${n(d.vectors)} searchable by meaning`;
+    row.append(el("i", "dot " + (d.files ? "ok" : "wait")), el("span", "", "Your documents"), el("span", "v", text));
+    box.appendChild(row);
+  }
 }
 function renderVitals() {
   const v = S.vitals, box = $("vitals"); if (!v) return;

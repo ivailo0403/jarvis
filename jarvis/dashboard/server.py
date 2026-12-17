@@ -119,8 +119,20 @@ class Dashboard:
                 "memory_note": core.memory_note, "memory_warn": core.memory_warn,
                 "brain_mode": core.agent.brain_info(),
                 "telegram": self._telegram().status(),
+                "documents": self._documents(),
             })
         return out
+
+    def _documents(self) -> dict[str, Any] | None:
+        """How far the document index has got (Systems panel); None when document search is off."""
+        ix = self.core.docs
+        if ix is None:
+            return None
+        try:
+            c = ix.index.counts()
+        except Exception:
+            return None
+        return {**c, "reading": bool(ix.running)}
 
     def _telegram(self):
         """The phone bridge (made on first use when the dashboard didn't start one)."""

@@ -346,3 +346,34 @@ def test_cloud_only_files_are_not_downloaded_to_be_read(setup, monkeypatch):
     assert ix.refresh()["read"] == 1
     hits, _ = ix.search("paint")
     assert [h["path"].rsplit("/", 1)[-1] for h in hits] == ["local.txt"]
+
+
+def test_dashboard_shows_how_far_the_index_has_got(setup, tmp_path):
+    import httpx
+
+    from jarvis.agent import Agent
+    from jarvis.dashboard.core import Core
+    from jarvis.dashboard.power import Power
+    from jarvis.dashboard.server import Dashboard
+    from jarvis.memory.local import LocalMemory
+
+    ctx, ix, docs = setup
+    (docs / "a.txt").write_text("Paint list.", encoding="utf-8")
+    ix.refresh()
+    ctx.memory = LocalMemory(tmp_path / "m.sqlite3")
+    reg = build_registry(ctx.cfg)
+    agent = Agent(type("B", (), {"name": "f", "model": "m", "available": lambda s: True})(), ctx.memory, reg,
+                  Guard(ctx, lambda s: False, tmp_path / "log.jsonl"), ctx, ctx.cfg)
+    core = Core(agent, ctx.cfg)
+    d = Dashboard(core, Power({"services": []}, {"root": tmp_path, "data": tmp_path, "home": tmp_path}, tmp_path / "l"), port=0)
+    d.start_in_thread()
+    try:
+        c = httpx.Client(base_url=d.url, headers={"X-JARVIS-Token": d.token}, timeout=10)
+        assert c.get("/api/status").json()["documents"] is None  # not started by the dashboard here
+        core.docs = ix
+        assert c.get("/api/status").json()["documents"] == {"files": 1, "with_text": 1, "passages": 1, "vectors": 1,
+                                                            "reading": False}
+        c.close()
+    finally:
+        d.stop()
+        core.close()
