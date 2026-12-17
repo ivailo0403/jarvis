@@ -178,6 +178,26 @@ APPS: dict[str, dict[str, Any]] = {
                   ["Out of stock", "GET", "products?stock_status=outofstock&per_page=30", None]],
         "docs": "https://developer.woocommerce.com/docs/apis/rest-api/",
     },
+    "audiobookshelf": {
+        "title": "audiobookshelf", "what": "Your own audiobook and podcast player (phone app too)", "port": 13378, "auth": "bearer",
+        "api": "/api", "test": ("GET", "libraries", None), "secrets": [],
+        "key_where": "In audiobookshelf: Settings > API Keys > Add API key (older versions: Settings > Users > your user > API token).",
+        "first": "Open it and make the root user; then Libraries > Add your first library, folder /audiobooks "
+                 "(that is Music\\Audiobooks on this PC, where the Audiobooks screen puts new books).",
+        "howto": "GET libraries; GET libraries/<id>/items?limit=20&sort=addedAt&desc=1; POST libraries/<id>/scan finds new "
+                 "books; GET me/items-in-progress; GET libraries/<id>/search?q=...; GET items/<id>.",
+        "looks": [["Libraries", "GET", "libraries", None], ["Listening now", "GET", "me/items-in-progress", None]],
+        "docs": "https://api.audiobookshelf.org/",
+    },
+    "excalidraw": {
+        "title": "Excalidraw", "what": "Whiteboard for sketches and diagrams, on this PC", "port": 3050, "auth": "none",
+        "api": "", "test": ("GET", "/", None), "secrets": [],
+        "key_where": "Nothing to paste: it has no login.",
+        "first": "Open it, then menu > Open to load a .excalidraw file JARVIS made (Sketches or Workshop folders).",
+        "howto": "No API: JARVIS makes .excalidraw files with the sketch tool; you open them here.",
+        "looks": [],
+        "docs": "https://docs.excalidraw.com/",
+    },
     "openhands": {
         "title": "OpenHands", "what": "An AI software engineer that writes and runs code", "port": 3000, "auth": "none",
         "api": "/api", "test": ("GET", "/", None), "secrets": [], "stack": False,

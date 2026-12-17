@@ -2,7 +2,10 @@ from .guard import Guard
 from .registry import Registry, Risk, Tool, ToolContext
 
 
-NEWER = ("contacts", "mail", "messages", "business")
+NEWER = ("contacts", "mail", "messages", "business", "workshop", "upscayl", "obs", "music", "audiobooks", "openscad",
+         "sketch", "sync")
+# Each module with its own Apps screen; status(ctx) feeds the screen (GET /api/x/<name>).
+SCREEN_MODULES = ("workshop", "upscayl", "obs", "music", "audiobooks", "openscad", "sketch", "sync")
 
 
 def build_registry(cfg: dict) -> Registry:
@@ -50,6 +53,11 @@ def build_registry(cfg: dict) -> Registry:
         from . import business
 
         business.register(reg)
+    for name in SCREEN_MODULES:
+        if name in enabled:
+            import importlib
+
+            importlib.import_module(f".{name}", __name__).register(reg)
     if "briefing" in enabled:
         from . import briefing
 

@@ -1,0 +1,19 @@
+# audiobookshelf (audiobooks and podcasts), from the official compose, bound to 127.0.0.1.
+# Books come from Music\Audiobooks in your user folder (where JARVIS's Audiobooks screen saves them).
+# Its phone app reaches it only on this PC unless you change the port line yourself.
+services:
+  app:
+    image: ghcr.io/advplyr/audiobookshelf:latest
+    ports:
+      - "127.0.0.1:${PORT:-13378}:80"
+    volumes:
+      - ${USERPROFILE:-.}/Music/Audiobooks:/audiobooks
+      - ${USERPROFILE:-.}/Music/Podcasts:/podcasts
+      - config:/config
+      - metadata:/metadata
+    environment:
+      TZ: Europe/Sofia
+    restart: on-failure:5
+volumes:
+  config:
+  metadata:

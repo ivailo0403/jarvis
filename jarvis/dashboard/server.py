@@ -198,6 +198,16 @@ class Dashboard:
             except ValueError:
                 low = shop.LOW_STOCK
             return 200, shop.get_report(Business(self.core.agent.ctx.data_dir), period, q.get("fresh") == "1", low)
+        if path.startswith("/api/x/"):  # a module's own screen: what it has and how it stands (tools/<name>.status)
+            from ..tools import SCREEN_MODULES
+
+            name = path[len("/api/x/"):]
+            if name not in SCREEN_MODULES:
+                return 404, {"error": "not found"}
+            import importlib
+
+            mod = importlib.import_module(f"..tools.{name}", __package__)
+            return 200, mod.status(self.core.agent.ctx)
         if path == "/api/contacts":
             from ..contacts import book
 

@@ -268,3 +268,11 @@ button.frow:hover{background:var(--faint)}
 .bst.bad{border-color:var(--red);color:var(--red)}
 @media (max-width:700px){.shnum{font-size:44px}.src{grid-template-columns:1fr auto}.src small{grid-column:1/-1}}
 a.ib{display:inline-flex;align-items:center;text-decoration:none}
+/* module screens (Workshop prices, OBS, music...) */
+.item.prices{grid-template-columns:minmax(0,1fr) 130px 100px}
+.item.prices small{color:var(--dim,#8aa);margin-left:4px}
+.pill{display:inline-block;padding:1px 8px;border:1px solid var(--line);border-radius:10px;font-size:12px}
+.pill.on{border-color:currentColor}
+.pic .fa{padding:0 6px 6px}
+.tile[aria-pressed="true"]{outline:2px solid currentColor}
+@media (max-width:700px){.item.prices{grid-template-columns:minmax(0,1fr) 90px 80px}}
