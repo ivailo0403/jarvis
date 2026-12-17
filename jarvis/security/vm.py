@@ -43,10 +43,10 @@ class VM:
     def from_cfg(cls, ctx) -> "VM":
         sec = (ctx.cfg.get("security") or {}) if hasattr(ctx, "cfg") else {}
         vm = (sec.get("vm") or {})
-        if not sec.get("enabled") or not vm.get("host"):
+        if not vm.get("host"):
             raise VMError(
-                "The Kali lab VM is not set up yet. Run scripts/security_lab to install it, then "
-                "fill in the security: block in config.yaml. Nothing was run.")
+                "The Kali lab VM is not set up yet. Run scripts/security_lab/install_kali_vm.ps1 to "
+                "install it, then fill in security.vm (host, port) in config.yaml. Nothing was run.")
         key = Path(vm.get("key", "data/security/kali_id_ed25519")).expanduser()
         if not key.is_absolute():
             from ..config import PROJECT_DIR

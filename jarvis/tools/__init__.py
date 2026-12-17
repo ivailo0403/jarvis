@@ -2,7 +2,7 @@ from .guard import Guard
 from .registry import Registry, Risk, Tool, ToolContext
 
 
-NEWER = ("contacts", "mail", "messages", "business")
+NEWER = ("contacts", "mail", "messages", "business", "security")
 
 
 def build_registry(cfg: dict) -> Registry:
@@ -62,7 +62,7 @@ def build_registry(cfg: dict) -> Registry:
         from . import cad
 
         cad.register(reg, cfg)
-    if "security" in enabled and (cfg.get("security") or {}).get("enabled"):  # the ethical-hacking lab, once the Kali VM is set up
+    if "security" in enabled:  # the ethical-hacking lab (its own Apps screen). Tools refuse until the Kali VM is set up.
         from . import security
 
         security.register(reg)

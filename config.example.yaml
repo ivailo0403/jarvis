@@ -92,13 +92,13 @@ messages:
 browser:
   channel: chrome       # chrome | msedge. JARVIS uses its own profile (data/browser); log in to sites there once.
 
-# The ethical-hacking lab. Off until you set up the Kali VM (scripts/security_lab) and turn it on.
-# All of its tools run INSIDE the Kali VM, never on this PC, and every scan goes through the
-# authorization gate: a target is touched only after you confirm, in your own words, that it is
-# yours or that you hold written permission, and every attempt is logged (data/security/).
-# To use it: add "security" to tools.enabled above, run the installer, then set enabled: true.
+# The ethical-hacking lab (Apps > Security lab on the dashboard). Its tools are on by default
+# (add "security" to tools.disabled to hide them). All of them run INSIDE the Kali VM, never on
+# this PC, and every scan goes through the authorization gate: a target is touched only after you
+# confirm, in your own words, that it is yours or that you hold written permission, and every
+# attempt is logged (data/security/). The tools politely refuse until the VM is set up: run
+# scripts/security_lab/install_kali_vm.ps1, then fill in the vm: block below.
 security:
-  enabled: false
   vm:
     host: ""                # the Kali VM's address (the installer prints it), e.g. 127.0.0.1 with a forwarded port
     port: 22

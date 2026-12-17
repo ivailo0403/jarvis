@@ -14,6 +14,7 @@ const LIST = [
               ["messages", "MSG", "WhatsApp and calls", "Message or ring a number"],
               ["contacts", "CON", "Contacts", "Names, emails and numbers"]]],
   ["Business", [["business", "BIZ", "Business apps", "ERP, CRM, accounts, inbox, marketing"]]],
+  ["Security", [["security", "SEC", "Security lab", "Scan your own network, test your own apps"]]],
   ["Day", [["weather", "WEA", "Weather", "Forecast and briefing"],
            ["reminders", "REM", "Reminders", "Reminders and timers"]]],
   ["This PC", [["programs", "PRG", "Programs", "Start programs, switch windows"],
@@ -1000,6 +1001,57 @@ SCREENS.runs = tools => {
   tools.append(btn("Clear finished", () => { [...A.jobs.values()].filter(j => !["queued", "running"].includes(j.state)).forEach(j => A.jobs.delete(j.id)); draw(); }, "sm"));
   const box = jobsBox("*");
   return h("div", {}, box.childElementCount ? box : card(null, note("Nothing run from here yet. What you run on any screen is listed here, and under Actions on the Assistant page.")));
+};
+
+/* ---- Security lab (Kali VM: nmap, Metasploit, sqlmap, hashcat, aircrack, reverse engineering) ---- */
+SCREENS.security = tools => {
+  const wrap = h("div");
+  if (!has("lab_status")) { wrap.append(note("The security lab is off (tools.disabled has \"security\" in config.yaml).", true)); return wrap; }
+
+  const statusOut = h("pre", { class: "code", style: "white-space:pre-wrap;margin:.4rem 0 0" }, "Press “Check the lab”.");
+  const check = async () => {
+    statusOut.textContent = "Checking the lab…";
+    const job = await run("lab_status", {}, { app: "security", wait: 25, quiet: true });
+    statusOut.textContent = (job && job.result) || "No answer.";
+  };
+  wrap.append(card("The lab",
+    note("The toolkit runs inside an isolated Kali Linux VM, so nothing touches this PC or your real work. Set it up once, then every tool here works by hand or through JARVIS. Every scan is checked against your authorized targets and written to a log."),
+    h("div", { class: "cardtools" }, btn("Check the lab", check, "sm")), statusOut));
+
+  wrap.append(card("Set up the lab (one time)",
+    note("Not installed yet? Run this on this PC — it installs VirtualBox, downloads and verifies the official Kali image, and installs the whole toolkit:"),
+    h("pre", { class: "code", style: "white-space:pre-wrap" }, "powershell -ExecutionPolicy Bypass -File scripts\\security_lab\\install_kali_vm.ps1"),
+    note("Or ask JARVIS to set up the lab. Full guide: docs/SECURITY_LAB.md. WiFi capture also needs a monitor-mode USB adapter.")));
+
+  const authOut = h("pre", { class: "code", style: "white-space:pre-wrap;margin:.4rem 0 0" }, "Loading…");
+  const refreshAuth = async () => {
+    const job = await run("list_authorizations", {}, { app: "security", wait: 15, quiet: true });
+    authOut.textContent = (job && job.result) || "—";
+  };
+  const authCard = card("Authorized targets",
+    note("A scan runs only against a target you have authorized here: a machine, network, site or file that is yours, or that you hold written permission to test. You say it in your own words; it is saved only on your OK, and every use is logged."),
+    h("div", { class: "cardtools" }, btn("Refresh", refreshAuth, "sm")), authOut);
+  const addTool = A.cat.tools.find(t => t.name === "authorize_target");
+  if (addTool) authCard.append(h("details", {}, h("summary", {}, "Authorize a target"), schemaForm(addTool, "security")));
+  const revTool = A.cat.tools.find(t => t.name === "revoke_authorization");
+  if (revTool) authCard.append(h("details", {}, h("summary", {}, "Remove an authorization"), schemaForm(revTool, "security")));
+  wrap.append(authCard);
+  refreshAuth();
+
+  const SECT = [["Scan and attack", ["nmap_scan", "run_sqlmap", "msf_run", "hashcat_crack"]],
+                ["Your WiFi", ["wifi_scan", "wifi_capture"]],
+                ["Reverse engineering", ["analyze_file", "decompile_apk"]]];
+  const toolCard = card("Tools");
+  SECT.forEach(([title, names]) => {
+    const present = names.map(n => A.cat.tools.find(t => t.name === n)).filter(Boolean);
+    if (!present.length) return;
+    toolCard.append(h("div", { class: "grp" }, title));
+    present.forEach(t => toolCard.append(h("details", {},
+      h("summary", {}, t.name + (t.asks ? " — asks you first" : "")),
+      h("p", { class: "td" }, t.description), schemaForm(t, "security"))));
+  });
+  wrap.append(toolCard, jobsBox("security"));
+  return wrap;
 };
 
 /* Every tool, with a form made from what it accepts. */

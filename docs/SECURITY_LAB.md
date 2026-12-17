@@ -114,9 +114,24 @@ in the VM.)
    official Kali image, imports it isolated, makes JARVIS's SSH key.
 2. Inside the VM once: `sudo bash provision_kali.sh "<paste the .pub key>"` —
    makes the `jarvis` user, installs the toolkit, sets up DVWA.
-3. In `config.yaml`: add `security` to `tools.enabled`, set `security.enabled: true`
-   and fill the `vm:` block (the installer prints the values).
+3. In `config.yaml`: fill the `security.vm:` block (host `127.0.0.1`, port `2222`,
+   user `jarvis`, key `data/security/kali_id_ed25519` — the installer prints these).
+   That's all it takes to turn the lab on; the tools are already on the dashboard.
 4. Say "check the lab" → `lab_status` should list every tool as installed.
+
+## Using it — on the dashboard, or through JARVIS
+
+The lab has its own screen: **Apps → Security lab**. From there, by hand and without
+talking to JARVIS, you can check the lab, see and add your authorized targets, and
+run any tool from a form. The intrusive ones show an **Allow / Refuse** card before
+they run, exactly as when JARVIS runs them, and everything is logged. You can also
+just tell JARVIS ("scan my lab network", "test my site for SQL injection") and it
+uses the same gated tools. And the Kali VM is a full Linux desktop you can open and
+drive yourself — Burp, Wireshark, Metasploit, all of it, hands-on.
+
+The tools appear on the dashboard as soon as the module is on (it is, by default —
+add `security` to `tools.disabled` in config to hide it). Until the VM is set up and
+`security.vm.host` is filled in, each tool politely says the lab isn't installed yet.
 
 ## Out of scope — on purpose, for good
 
