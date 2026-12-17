@@ -69,6 +69,13 @@ class Dashboard:
         self.quitting = False  # set once everything is shut down
         self.tray = None  # the tray icon (tray.py), on Windows
 
+    def static_version(self) -> str:
+        """Changes whenever a page file changes, so the browser never keeps an old copy after an update."""
+        try:
+            return str(int(max(f.stat().st_mtime for f in STATIC.glob("*.*"))))
+        except ValueError:
+            return "0"
+
     def serve_forever(self) -> None:
         self.httpd.serve_forever()
 
@@ -166,7 +173,85 @@ class Dashboard:
             return 200, {"memories": self.core.memories((query.get("q") or [""])[0])}
         if path == "/api/reminders":
             return 200, {"reminders": self.core.reminder_list()}
+        if path.startswith("/api/apps") or path == "/api/jobs":
+            return self._apps_get(path, {k: v[0] for k, v in query.items() if v})
         return 404, {"error": "not found"}
+
+    # ---- the Apps view -------------------------------------------------------------
+    def _apps_get(self, path: str, q: dict[str, str]) -> tuple[int, Any]:
+        from . import apps
+        from ..tools import video
+
+        core = self.core
+        ctx, cfg = core.agent.ctx, core.agent.cfg
+        if path == "/api/apps":
+            from ..tools import cad
+
+            return 200, {"programs": apps.programs(cfg, fresh=q.get("fresh") == "1"), "folders": apps.folders(ctx),
+                         "tools": apps.tool_list(core.agent.registry, core.extra_tools),
+                         "workspace": str(ctx.workspace), "home": str(Path.home()), "drives": apps.drives(),
+                         "windows": bool(ctx.is_windows),
+                         "examples": {"blender": cad.BLENDER_EXAMPLE, "freecad": cad.FREECAD_EXAMPLE},
+                         "video": {"actions": list(video.ACTIONS), "formats": list(video.FORMATS),
+                                   "shapes": list(video.SHAPES)}}
+        if path == "/api/jobs":
+            return 200, {"jobs": core.job_list()}
+        if path == "/api/apps/files":  # the newest files in one of the folders the Apps view knows
+            known = {f["id"]: f["path"] for f in apps.folders(ctx)}
+            if q.get("folder") not in known:
+                return 404, {"error": "no such folder"}
+            exts = {e if e.startswith(".") else "." + e for e in q.get("ext", "").lower().split(",") if e} or None
+            return 200, {"path": known[q["folder"]], "files": apps.recent_files(Path(known[q["folder"]]), int(q.get("n", 40)), exts)}
+        if path == "/api/apps/list":  # the Files screen
+            target = Path(q.get("path") or Path.home())
+            reason = self._off_limits(target)
+            if reason:
+                return 403, {"error": reason}
+            if not target.is_dir():
+                return 404, {"error": f"There is no folder {target}."}
+            return 200, apps.list_folder(target)
+        if path == "/api/apps/text":  # the start of a text file, for the preview on the Files screen
+            found = self.file_target(q.get("path", ""))
+            if not found or not found[1].startswith("text/"):
+                return 404, {"error": "That file can't be shown here."}
+            with found[0].open("r", encoding="utf-8", errors="replace") as f:
+                text = f.read(200_000)
+            return 200, {"text": text, "more": found[0].stat().st_size > 200_000}
+        if path == "/api/apps/windows":
+            try:
+                return 200, {"windows": apps.open_windows()}
+            except Exception as e:
+                return 200, {"windows": [], "note": f"Couldn't list the windows: {e}"}
+        return 404, {"error": "not found"}
+
+    def _off_limits(self, path: Path) -> str | None:
+        """The same line the guard draws for JARVIS's own file tools: his data folder (keys, logins) stays shut."""
+        guard = self.core.agent.guard
+        stand_in = self.core.agent.registry.get("list_dir") or self.core.extra_tools["open_with"]
+        return guard.blocked_reason(stand_in, {"path": str(path)})
+
+    def file_target(self, raw: str) -> tuple[Path, str] | None:
+        """A file the page may show: a picture, clip, sound or text inside your folders or the workspace.
+        Never JARVIS's data folder, and never a file named like a key or a password list."""
+        from . import apps
+
+        if self.core is None or not raw:
+            return None
+        ctx = self.core.agent.ctx
+        try:
+            p = Path(raw).resolve()
+        except OSError:
+            return None
+        ext = p.suffix.lower()
+        ctype = apps.MEDIA.get(ext) or ("text/plain; charset=utf-8" if ext in apps.TEXTS else None)
+        try:
+            p.relative_to(ctx.workspace.resolve())
+            inside = True
+        except ValueError:
+            inside = ctx.inside_roots(p)
+        if not ctype or not inside or apps.SECRET.search(p.name) or self._off_limits(p) or not p.is_file():
+            return None
+        return p, ctype
 
     def post(self, path: str, body: dict[str, Any]) -> tuple[int, Any]:
         core = self.core
@@ -205,6 +290,17 @@ class Dashboard:
 
             note = autostart.set_enabled(bool(body.get("on")))
             return 200, {"autostart": autostart.enabled(), "note": note}
+        if path == "/api/job":  # {"tool": "make_picture", "args": {...}, "app": "pictures", "wait": 20}
+            try:
+                wait = min(60.0, max(0.0, float(body.get("wait") or 0)))
+            except (TypeError, ValueError):
+                wait = 0.0
+            res = core.run_job(str(body.get("tool", "")), body.get("args") or {}, str(body.get("app", "")), wait)
+            return (400 if "error" in res else 200), res
+        if path == "/api/job/cancel":
+            return 200, {"ok": core.cancel_job(str(body.get("id", "")))}
+        if path == "/api/apps/open":  # {"id": "blender"} a program, {"folder": "pictures"}, or {"path": "..."}
+            return self._open(body)
         if path == "/api/reminders/cancel":  # {"id": "..."}
             return 200, {"ok": self.core.cancel_reminder(str(body.get("id", "")))}
         if path == "/api/confirm":
@@ -237,6 +333,33 @@ class Dashboard:
             threading.Thread(target=self._power, args=(path == "/api/wake",), daemon=True).start()
             return 202, {"ok": True}
         return 404, {"error": "not found"}
+
+    def _open(self, body: dict[str, Any]) -> tuple[int, Any]:
+        """Start a program from the Apps list, or open a folder or file in its own program."""
+        from . import apps
+
+        core = self.core
+        if body.get("id"):
+            found = {p["id"]: p for p in apps.programs(core.agent.cfg)}
+            prog = found.get(str(body["id"]))
+            if not prog:
+                return 404, {"error": "That program isn't on this PC."}
+            res = core.run_job("open_app", {"name": prog["target"]}, "programs", wait=15)
+        elif body.get("folder"):
+            known = {f["id"]: f["path"] for f in apps.folders(core.agent.ctx)}
+            if str(body["folder"]) not in known:
+                return 404, {"error": "no such folder"}
+            Path(known[str(body["folder"])]).mkdir(parents=True, exist_ok=True)
+            res = core.run_job("open_app", {"name": known[str(body["folder"])]}, str(body.get("app", "")), wait=15)
+        elif body.get("path"):
+            how = str(body.get("with") or "")
+            if how:
+                res = core.run_job("open_with", {"program": how, "path": str(body["path"])}, str(body.get("app", "")), wait=15)
+            else:
+                res = core.run_job("open_app", {"name": str(body["path"])}, str(body.get("app", "")), wait=15)
+        else:
+            return 400, {"error": "Say what to open."}
+        return (400 if "error" in res else 200), res
 
     def _claude_key(self, key: str) -> tuple[int, Any]:
         """Keep the Claude API key in data/anthropic.key, readable by this Windows user only in
@@ -333,6 +456,7 @@ class Dashboard:
                     return self._json(200, {"status": "quitting" if dash.closing else "ok", "app": "jarvis-dashboard"})
                 if url.path in ("/", "/index.html"):
                     page = (STATIC / "index.html").read_text(encoding="utf-8").replace("__TOKEN__", dash.token)
+                    page = page.replace("__V__", dash.static_version())
                     return self._send(200, page.encode(), "text/html; charset=utf-8")
                 if url.path.startswith("/static/"):
                     return self._static(url.path[len("/static/"):])
@@ -342,6 +466,8 @@ class Dashboard:
                     return self._json(401, {"error": "unauthorized"})
                 if url.path == "/api/events":
                     return self._events()
+                if url.path == "/api/file":
+                    return self._file(query)
                 try:
                     code, obj = dash.get(url.path, query)
                 except Exception as e:
@@ -359,6 +485,63 @@ class Dashboard:
                 if not ctype or not target.is_file():
                     return self._json(404, {"error": "not found"})
                 self._send(200, target.read_bytes(), ctype, {"Cache-Control": "max-age=86400"})
+
+            def _file(self, query: dict) -> None:
+                """A picture, sound, clip or text from your folders. Videos come in ranges, so they can be scrubbed;
+                pictures can come as small previews (thumb=1)."""
+                try:
+                    found = dash.file_target((query.get("path") or [""])[0])
+                except Exception:
+                    found = None
+                if not found:
+                    return self._json(404, {"error": "not found"})
+                p, ctype = found
+                if (query.get("thumb") or [""])[0] and ctype.startswith("image/"):
+                    data = dash.core.thumbs.get(p)
+                    if data:
+                        return self._send(200, data, "image/jpeg", {"Cache-Control": "private, max-age=300"})
+                from .apps import CHUNK
+
+                size = p.stat().st_size
+                start, end = 0, size - 1
+                m = re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range", "").strip())
+                ranged = bool(m and (m.group(1) or m.group(2)))
+                if ranged:
+                    if m.group(1):
+                        start, end = int(m.group(1)), min(int(m.group(2) or size - 1), size - 1)
+                    else:
+                        start = max(0, size - int(m.group(2)))
+                    if start > end or start >= size:
+                        self.send_response(416)
+                        self.send_header("Content-Range", f"bytes */{size}")
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return
+                    end = min(end, start + CHUNK - 1)
+                length = end - start + 1
+                self.send_response(206 if ranged else 200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(length))
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Cache-Control", "private, max-age=300")
+                if ranged:
+                    self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+                for k, v in PAGE_HEADERS.items():
+                    if k != "Cache-Control":
+                        self.send_header(k, v)
+                self.end_headers()
+                try:
+                    with p.open("rb") as f:
+                        f.seek(start)
+                        left = length
+                        while left > 0:
+                            chunk = f.read(min(256 * 1024, left))
+                            if not chunk:
+                                break
+                            self.wfile.write(chunk)
+                            left -= len(chunk)
+                except (BrokenPipeError, ConnectionError, OSError):
+                    pass
 
             def do_POST(self) -> None:
                 url = urlparse(self.path)

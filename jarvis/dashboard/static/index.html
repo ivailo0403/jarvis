@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>JARVIS</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23030608'/%3E%3Ccircle cx='16' cy='16' r='10' fill='none' stroke='%233de5ff' stroke-width='3.5' stroke-dasharray='17 4'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/apps.css?v=__V__">
 <style>
 @font-face{font-family:'Chakra Petch';font-weight:400;font-display:swap;src:url(/static/fonts/ChakraPetch-Regular.woff2) format('woff2')}
 @font-face{font-family:'Chakra Petch';font-weight:500;font-display:swap;src:url(/static/fonts/ChakraPetch-Medium.woff2) format('woff2')}
@@ -208,12 +209,16 @@ main{display:grid;grid-template-columns:300px minmax(0,1fr) 370px;gap:16px;paddi
 <div class="app">
   <header class="top">
     <div class="logo">JARVIS<small id="sub">DESKTOP ASSISTANT</small></div>
+    <nav class="views" aria-label="Views">
+      <a href="#" data-view="talk" aria-current="page">Assistant</a>
+      <a href="#apps" data-view="apps" aria-current="false">Apps</a>
+    </nav>
     <div class="greet" id="greet"></div>
     <div class="link" id="link" title="Connection between this window and JARVIS"><i class="dot" id="linkdot"></i><span id="linktxt">connecting</span></div>
     <div class="clock"><small id="date"></small><span id="clock"></span></div>
   </header>
 
-  <main>
+  <main id="talkview">
     <div class="col">
       <section class="panel core" aria-label="JARVIS status">
         <div class="ph"><h2>Core</h2><small id="took"></small></div>
@@ -308,6 +313,19 @@ main{display:grid;grid-template-columns:300px minmax(0,1fr) 370px;gap:16px;paddi
         <div class="scroll" id="memories"></div>
       </section>
     </div>
+  </main>
+
+  <main class="appsv" id="appsview" hidden>
+    <nav class="panel dock" aria-label="Apps">
+      <div class="ph"><h2>Apps</h2><small>no need to ask</small></div>
+      <div class="scroll" id="applist"></div>
+    </nav>
+    <section class="panel stage" aria-labelledby="apptitle">
+      <div class="ph"><h2 id="apptitle">Programs</h2><small id="appsub"></small><div class="apptools" id="apptools"></div></div>
+      <div class="apphint" id="apphint" role="status" aria-live="polite"></div>
+      <div id="asks2"></div>
+      <div class="scroll" id="appbody"></div>
+    </section>
   </main>
 </div>
 <div class="lost" id="lost" role="status" hidden>Lost contact with JARVIS. Start it again from the desktop shortcut.</div>
@@ -524,18 +542,21 @@ function addMessage(m) {
   if (stick || m.role === "user") $("scroll").scrollTop = $("scroll").scrollHeight;
   if (m.role === "tool") refreshActionsSoon();
 }
-function renderAsks() {
-  const box = $("asks"), have = new Set([...box.children].map(n => n.dataset.id)), want = new Set(S.pending.map(p => p.id));
-  [...box.children].forEach(n => { if (!want.has(n.dataset.id)) n.remove(); });
-  S.pending.forEach(p => {
-    if (have.has(p.id)) return;
-    const a = el("div", "ask"), row = el("div"), yes = el("button", "ib yes", "Allow"), no = el("button", "ib", "Refuse");
-    a.dataset.id = p.id;
-    yes.type = no.type = "button";
-    yes.onclick = () => answer(p.id, true); no.onclick = () => answer(p.id, false);
-    row.append(yes, no);
-    a.append(el("h3", "", "JARVIS wants to"), el("pre", "", p.summary), row);
-    box.appendChild(a);
+function renderAsks() {  // the Conversation and the Apps view each show the open "may I?" questions
+  ["asks", "asks2"].forEach(id => {
+    const box = $(id); if (!box) return;
+    const have = new Set([...box.children].map(n => n.dataset.id)), want = new Set(S.pending.map(p => p.id));
+    [...box.children].forEach(n => { if (!want.has(n.dataset.id)) n.remove(); });
+    S.pending.forEach(p => {
+      if (have.has(p.id)) return;
+      const a = el("div", "ask"), row = el("div"), yes = el("button", "ib yes", "Allow"), no = el("button", "ib", "Refuse");
+      a.dataset.id = p.id;
+      yes.type = no.type = "button";
+      yes.onclick = () => answer(p.id, true); no.onclick = () => answer(p.id, false);
+      row.append(yes, no);
+      a.append(el("h3", "", "JARVIS wants to"), el("pre", "", p.summary), row);
+      box.appendChild(a);
+    });
   });
 }
 async function answer(id, allow) {
@@ -609,7 +630,8 @@ function connect() {
     const e = JSON.parse(ev.data);
     if (e.type === "message") { addMessage(e); if (e.role === "tool" || e.reminder) setTimeout(loadReminders, 400); }
     else if (e.type === "state") { S.state = e.state; renderRing(); renderControls(); }
-    else if (e.type === "ready") boot();
+    else if (e.type === "ready") { boot(); if (window.Apps) Apps.reload(); }
+    else if (e.type === "job") { if (window.Apps) Apps.onJob(e); if (e.state === "done" || e.state === "failed") refreshActionsSoon(); }
     else if (e.type === "memory") { S.memory = e.name || S.memory; S.memory_note = e.note || ""; S.memory_warn = !!e.warn; renderControls(); loadMemories($("memq").value.trim()); }
     else if (e.type === "boot") { S.boot_note = e.note || ""; S.boot_error = e.error || S.boot_error; renderAll(); }
     else if (e.type === "quit") { S.quit = true; $("lost").textContent = "JARVIS is off. Open it again from the desktop shortcut."; $("lost").hidden = false; setTimeout(() => window.close(), 900); }
@@ -725,5 +747,6 @@ mic.addEventListener("pointerup", micUp); mic.addEventListener("pointercancel", 
 setInterval(tick, 1000); setInterval(poll, 3000); setInterval(loadActions, 8000); setInterval(loadReminders, 30000);
 tick(); boot().then(connect);
 </script>
+<script src="/static/apps.js?v=__V__"></script>
 </body>
 </html>

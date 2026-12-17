@@ -1,0 +1,744 @@
+/* The Apps view: every module of JARVIS as its own screen, usable without talking to him.
+   Each button runs one tool through the same safety guard and action log as JARVIS's own steps. */
+"use strict";
+(() => {
+const A = { cat: null, app: "programs", jobs: new Map(), tool: "", tape: [], dir: "", filesFilter: "" };
+const LIST = [
+  ["Make", [["pictures", "PIC", "Pictures", "Make pictures on your graphics card"],
+            ["video", "VID", "Video", "Cut, join, subtitle, download"],
+            ["3d", "3D", "3D models", "Blender and FreeCAD"]]],
+  ["Work", [["store", "STO", "Store", "Sums, materials, offers"],
+            ["documents", "DOC", "Documents", "Search everything you wrote"],
+            ["files", "FIL", "Files", "Browse and open"]]],
+  ["Day", [["weather", "WEA", "Weather", "Forecast and briefing"],
+           ["reminders", "REM", "Reminders", "Reminders and timers"]]],
+  ["This PC", [["programs", "PRG", "Programs", "Start programs, switch windows"],
+               ["tools", "ALL", "Every tool", "All of JARVIS's actions, plug-ins too"],
+               ["runs", "RUN", "Runs", "Everything you ran from here"]]],
+];
+const TITLES = Object.fromEntries(LIST.flatMap(([, items]) => items.map(([id, , name, sub]) => [id, [name, sub]])));
+
+/* ---- small helpers ---- */
+function h(tag, attrs, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === "class") n.className = v;
+    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else if (k === "value") n.value = v;
+    else if (k === "checked") n.checked = !!v;
+    else n.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of kids.flat(3)) if (c != null && c !== false) n.append(c instanceof Node ? c : String(c));
+  return n;
+}
+const btn = (label, onclick, cls, title) => h("button", { class: "ib" + (cls ? " " + cls : ""), type: "button", onclick, title }, label);
+const fld = (label, input, hint, cls) => h("label", { class: "fld" + (cls ? " " + cls : "") }, h("span", {}, label), input, hint ? h("small", {}, hint) : null);
+const inp = (name, attrs) => h("input", { name, autocomplete: "off", spellcheck: "false", ...(attrs || {}) });
+const num = (name, attrs) => inp(name, { type: "number", step: "any", inputmode: "decimal", ...(attrs || {}) });
+const sel = (name, opts, value) => h("select", { name }, opts.map(([v, l]) => h("option", { value: v, selected: v === value }, l)));
+const chk = (name, label, on) => h("label", { class: "chk" }, h("input", { type: "checkbox", name, checked: on }), h("span", {}, label));
+const card = (title, ...kids) => h("section", { class: "card" }, title ? h("h3", {}, title) : null, ...kids);
+const note = (text, warn) => h("p", { class: "anote" + (warn ? " warn" : "") }, text);
+const fileUrl = (path, thumb) => "/api/file?token=" + encodeURIComponent(TOKEN) + "&path=" + encodeURIComponent(path) + (thumb ? "&thumb=1" : "");
+const has = name => !!(A.cat && A.cat.tools.some(t => t.name === name));
+const prog = id => A.cat && A.cat.programs.find(p => p.id === id);
+function size(n) {
+  if (n == null) return "";
+  const u = ["B", "KB", "MB", "GB"]; let i = 0;
+  while (n >= 1024 && i < 3) { n /= 1024; i++; }
+  return (i ? n.toFixed(n < 10 ? 1 : 0) : n) + " " + u[i];
+}
+function ago(ts) {
+  const s = Date.now() / 1000 - ts;
+  if (s < 60) return "just now";
+  if (s < 3600) return Math.round(s / 60) + " min ago";
+  if (s < 86400) return Math.round(s / 3600) + " h ago";
+  return new Date(ts * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: s > 300 * 86400 ? "numeric" : undefined });
+}
+function values(form) {
+  const out = {};
+  form.querySelectorAll("[name]").forEach(n => {
+    if (n.type === "checkbox") out[n.name] = n.checked;
+    else if (n.type === "radio") { if (n.checked) out[n.name] = n.value; }
+    else out[n.name] = n.value.trim();
+  });
+  return out;
+}
+function say(text, warn) {
+  const n = $("apphint"); if (!n) return;
+  clearTimeout(say.t);
+  n.textContent = text || ""; n.className = "apphint" + (warn ? " warn" : "");
+  if (text) say.t = setTimeout(() => { n.textContent = ""; }, 7000);
+}
+
+/* ---- running tools ---- */
+async function run(tool, args, opts) {
+  opts = opts || {};
+  try {
+    const job = await api("/api/job", { tool, args: args || {}, app: opts.app || A.app, wait: opts.wait || 0 });
+    keep(job);
+    if (job.state === "failed" && opts.quiet) say(job.result.replace(/^ERROR:\s*/, ""), true);
+    return job;
+  } catch (e) { say(e.message, true); return null; }
+}
+async function openThing(body, label) {
+  try {
+    const job = await api("/api/apps/open", { app: A.app, ...body });
+    keep(job);
+    if (job.state === "failed") say(job.result.replace(/^ERROR:\s*/, ""), true);
+    else if (job.state === "done") say(job.result);
+    else say((label || "Opening") + "…");
+  } catch (e) { say(e.message, true); }
+}
+const openPath = (path, how) => openThing(how ? { path, with: how } : { path });
+
+function keep(job) {
+  if (!job || !job.id) return;
+  const old = A.jobs.get(job.id), rank = { queued: 0, running: 1 };
+  if (old && (rank[old.state] ?? 2) > (rank[job.state] ?? 2)) return;  // an answer that arrived after the live update is older
+  if (old && old.image && !job.image) job.image = old.image;
+  A.jobs.set(job.id, job);
+  document.querySelectorAll(`.jobs[data-app="${CSS.escape(job.app)}"], .jobs[data-app="*"]`).forEach(box => fillJobs(box));
+  if (job.state === "done" && ["pictures", "video", "3d", "store"].includes(job.app) && job.files && job.files.length) refreshRecent();
+}
+window.Apps = { onJob: e => { const { type, ...job } = e; keep(job); }, show: () => route(), reload: () => load(true) };
+
+function jobsBox(app) { const box = h("div", { class: "jobs", "data-app": app }); fillJobs(box); return box; }
+function fillJobs(box) {
+  const app = box.dataset.app;
+  const list = [...A.jobs.values()].filter(j => app === "*" || j.app === app).sort((a, b) => b.ts - a.ts).slice(0, app === "*" ? 40 : 12);
+  box.textContent = "";
+  if (!list.length) return;
+  box.append(h("h3", { class: "jobsh" }, "Results"), ...list.map(jobCard));
+}
+const STATES = { queued: "Waiting its turn", running: "Working", done: "Done", failed: "Didn't work", cancelled: "Cancelled" };
+function jobCard(j) {
+  const live = j.state === "queued" || j.state === "running";
+  const head = h("div", { class: "jh" },
+    h("b", {}, j.summary),
+    h("span", { class: "st", "data-since": live && j.started ? j.started : null },
+      STATES[j.state] || j.state, j.seconds != null ? `, ${j.seconds} s` : "", live && j.started ? h("i", { class: "el" }) : null),
+    live ? btn("Cancel", async () => { try { await api("/api/job/cancel", { id: j.id }); } catch (e) {} }, "sm") : null);
+  const box = h("article", { class: "job " + j.state, "data-job": j.id }, head);
+  const text = (j.result || "").trim();
+  if (text) {
+    if (text.length > 700) box.append(h("details", {}, h("summary", {}, text.slice(0, 260).trim() + "…"), h("pre", { class: "jr" }, text)));
+    else box.append(h("pre", { class: "jr" }, text));
+  }
+  if (j.image) box.append(h("img", { class: "ji", src: j.image, alt: "What the tool made" }));
+  if (j.files && j.files.length) {
+    const media = j.files.filter(f => f.kind === "video" || f.kind === "audio").slice(0, 2);
+    media.forEach(f => box.append(player(f)));
+    box.append(h("div", { class: "jf" }, j.files.map(f => fileRow(f, true))));
+  }
+  return box;
+}
+setInterval(() => document.querySelectorAll("[data-since] .el").forEach(n => {
+  const s = Math.max(0, Math.round(Date.now() / 1000 - Number(n.parentNode.dataset.since)));
+  n.textContent = ` ${s} s`;
+}), 1000);
+
+function player(f) {
+  return f.kind === "video" ? h("video", { class: "jv", src: fileUrl(f.path), controls: true, preload: "metadata" })
+       : h("audio", { class: "ja", src: fileUrl(f.path), controls: true, preload: "metadata" });
+}
+function fileRow(f, compact) {
+  const acts = [btn("Open", () => openPath(f.path), "sm")];
+  if (A.preview && A.app === "files" && ["image", "video", "audio", "text"].includes(f.kind)) acts.unshift(btn("View", () => A.preview(f), "sm"));
+  if (f.kind === "blender" && prog("blender")) acts.unshift(btn("Open in Blender", () => openPath(f.path, "blender"), "sm"));
+  if (f.kind === "model" && /\.(fcstd|step|stp|stl)$/i.test(f.name) && prog("freecad")) acts.unshift(btn("Open in FreeCAD", () => openPath(f.path, "freecad"), "sm"));
+  if (f.kind === "video" && A.app !== "video") acts.push(btn("Edit", () => { A.videoPath = f.path; go("video"); }, "sm"));
+  if (f.kind === "video" && A.app === "video") acts.push(btn("Edit", () => { const i = document.querySelector("#vform [name=path]"); if (i) { i.value = f.path; i.focus(); } }, "sm"));
+  if (A.cat && A.cat.windows) acts.push(btn("Show in folder", () => openPath(f.path, "explorer"), "sm"));
+  const thumb = f.kind === "image" ? h("img", { class: "th", src: fileUrl(f.path, true), alt: "", loading: "lazy" }) : h("i", { class: "tag" }, tagOf(f));
+  return h("div", { class: "frow" + (compact ? " compact" : "") }, thumb,
+    h("div", { class: "fn" }, h("span", { title: f.path }, f.name), h("small", {}, [size(f.size), f.mtime ? ago(f.mtime) : ""].filter(Boolean).join(", "))),
+    h("div", { class: "fa" }, acts));
+}
+function initials(name) {  // "Visual Studio Code" -> VSC, "Notepad" -> NOT
+  const words = name.replace(/[^A-Za-z0-9 ]+/g, " ").split(/\s+/).filter(w => w && !/^\d/.test(w));
+  const t = words.length > 1 ? words.slice(0, 3).map(w => w[0]).join("") : (words[0] || name).slice(0, 3);
+  return (t || "?").toUpperCase();
+}
+const TAGS = { folder: "DIR", image: "IMG", video: "VID", audio: "SND", blender: "BLD", model: "3D", document: "DOC", file: "FIL" };
+const tagOf = f => TAGS[f.kind] || (f.name.split(".").pop() || "").slice(0, 3).toUpperCase() || "FIL";
+
+/* ---- the file picker behind every Browse button ---- */
+function picker(done, opts) {
+  opts = opts || {};
+  const shade = h("div", { class: "pickshade", role: "dialog", "aria-modal": "true", "aria-label": opts.dirs ? "Choose a folder" : "Choose a file" });
+  const where = h("div", { class: "crumb" }), list = h("div", { class: "flist" }), top = h("div", { class: "acts" });
+  const close = () => { shade.remove(); document.removeEventListener("keydown", esc); };
+  const esc = e => { if (e.key === "Escape") close(); };
+  const box = h("section", { class: "panel pickbox" },
+    h("div", { class: "ph" }, h("h2", {}, opts.dirs ? "Choose a folder" : "Choose a file"), h("small", {}, opts.hint || ""), btn("Cancel", close, "sm")),
+    h("div", { class: "pickbody" }, h("div", { class: "places" }, A.cat.folders.map(f => btn(f.name, () => go(f.path), "sm")), A.cat.drives.map(d => btn(d, () => go(d), "sm"))),
+      where, top, list));
+  shade.append(box);
+  shade.addEventListener("click", e => { if (e.target === shade) close(); });
+  document.addEventListener("keydown", esc);
+  document.body.append(shade);
+  async function go(path) {
+    let d; try { d = await api("/api/apps/list?path=" + encodeURIComponent(path || "")); } catch (e) { where.textContent = e.message; return; }
+    A.pickDir = d.path; where.textContent = d.path; list.textContent = ""; top.textContent = "";
+    if (opts.dirs) top.append(btn("Use this folder", () => { close(); done(d.path); }, "go"));
+    if (d.parent) list.append(h("button", { class: "frow up", type: "button", onclick: () => go(d.parent) }, h("i", { class: "tag" }, ".."), h("div", { class: "fn" }, h("span", {}, "Up one folder"))));
+    const ok = f => !opts.ext || opts.ext.test(f.name);
+    d.items.filter(i => i.dir || (!opts.dirs && ok(i))).forEach(i => list.append(h("button", { class: "frow" + (i.dir ? " dir" : ""), type: "button",
+      onclick: () => i.dir ? go(i.path) : (close(), done(i.path)) }, h("i", { class: "tag" }, tagOf(i)),
+      h("div", { class: "fn" }, h("span", {}, i.name), h("small", {}, i.dir ? "folder" : size(i.size) + ", " + ago(i.mtime))))));
+    if (!list.childElementCount) list.append(note(opts.dirs ? "No folders inside." : "Nothing here to pick."));
+  }
+  go(opts.start || A.pickDir || A.cat.workspace);
+}
+// An input with a Browse button next to it; lines=true adds each pick as a new line.
+function withBrowse(input, opts) {
+  const pick = btn("Browse", () => picker(p => {
+    input.value = opts && opts.lines && input.value.trim() ? input.value.trim() + "\n" + p : p;
+    input.dispatchEvent(new Event("input"));
+  }, opts), "sm");
+  return h("div", { class: "pathin" }, input, pick);
+}
+const VIDEOS = /\.(mp4|mkv|mov|webm|avi|m4v|mp3|wav|m4a|flac|ogg)$/i, SOUNDS = /\.(mp3|wav|m4a|flac|ogg|aac)$/i;
+
+/* ---- views and routing ---- */
+function go(app) { location.hash = "#apps/" + app; }
+function route() {
+  const m = /^#apps(?:\/([\w-]+))?/.exec(location.hash);
+  const apps = !!m;
+  $("talkview").hidden = apps; $("appsview").hidden = !apps;
+  document.querySelectorAll(".views a").forEach(a => a.setAttribute("aria-current", (a.dataset.view === "apps") === apps ? "page" : "false"));
+  if (!apps) return;
+  const want = m[1] && TITLES[m[1]] ? m[1] : A.app;
+  if (want !== A.app || !$("appbody").childElementCount) { A.app = want; draw(); }
+  renderDock();
+  load();
+}
+window.addEventListener("hashchange", route);
+
+function renderDock() {
+  const box = $("applist");
+  if (!box.childElementCount) {
+    LIST.forEach(([group, items]) => {
+      box.append(h("div", { class: "grp" }, group));
+      items.forEach(([id, tag, name, sub]) => box.append(
+        h("a", { class: "dk", href: "#apps/" + id, "data-app": id }, h("i", { class: "tag" }, tag), h("span", {}, h("b", {}, name), h("small", {}, sub)))));
+    });
+  }
+  box.querySelectorAll(".dk").forEach(a => a.setAttribute("aria-current", a.dataset.app === A.app ? "page" : "false"));
+}
+
+async function load(force) {
+  if (A.cat && !force) return;
+  if (load.busy) return;
+  load.busy = true;
+  try {
+    A.cat = await api("/api/apps");
+    const list = await api("/api/jobs");
+    (list.jobs || []).forEach(j => { if (!A.jobs.has(j.id)) A.jobs.set(j.id, j); });
+    if (!$("appsview").hidden) draw();
+  } catch (e) {
+    if (!$("appsview").hidden) { $("appbody").textContent = ""; $("appbody").append(note(S.booting ? "JARVIS is still starting. The apps appear in a moment." : "Couldn't load the apps: " + e.message, !S.booting)); }
+    load.busy = false;
+    if (!$("appsview").hidden) setTimeout(() => load(true), 3000);
+    return;
+  }
+  load.busy = false;
+}
+
+function draw() {
+  const body = $("appbody"), [name, sub] = TITLES[A.app];
+  $("apptitle").textContent = name; $("appsub").textContent = sub;
+  const tools = $("apptools"); tools.textContent = "";
+  body.textContent = ""; say("");
+  if (!A.cat) { body.append(note("Loading…")); return; }
+  const screen = SCREENS[A.app];
+  try { body.append(screen(tools)); } catch (e) { body.append(note("This screen failed to draw: " + e.message, true)); }
+  body.scrollTop = 0;
+}
+
+/* ---- recent files (pictures, videos, 3D, offers) ---- */
+async function recentInto(box, folder, ext, n, gallery) {
+  let data;
+  try { data = await api(`/api/apps/files?folder=${folder}&n=${n || 20}` + (ext ? "&ext=" + ext : "")); } catch (e) { return; }
+  box.textContent = "";
+  if (!data.files.length) { box.append(note("Nothing here yet.")); return; }
+  if (gallery) {
+    box.append(h("div", { class: "gal" }, data.files.map(f => h("button", { class: "pic", type: "button", title: f.name + "\nOpen it", onclick: () => openPath(f.path) },
+      h("img", { src: fileUrl(f.path, true), alt: f.name, loading: "lazy" }), h("small", {}, ago(f.mtime))))));
+  } else box.append(...data.files.map(f => fileRow(f)));
+}
+function refreshRecent() { document.querySelectorAll("[data-recent]").forEach(b => b.refresh && b.refresh()); }
+function recent(folder, ext, n, gallery) {
+  const box = h("div", { class: "recent", "data-recent": folder });
+  box.refresh = () => recentInto(box, folder, ext, n, gallery);
+  box.refresh();
+  return box;
+}
+const folderBtn = (id, label) => btn(label || "Open folder", () => openThing({ folder: id }, "Opening the folder"), "sm");
+const progBtn = (id, label) => prog(id) ? btn(label || "Open " + prog(id).name, () => openThing({ id }, "Starting " + prog(id).name), "sm") : null;
+
+/* ---- the screens ---- */
+const SCREENS = {};
+
+SCREENS.programs = tools => {
+  tools.append(btn("Read the Start menu again", async () => { say("Reading the Start menu…"); try { A.cat = await api("/api/apps?fresh=1"); draw(); say("Up to date."); } catch (e) { say(e.message, true); } }, "sm"));
+  const wrap = h("div");
+  const find = inp("find", { placeholder: "Find a program", "aria-label": "Find a program" });
+  const tiles = h("div", { class: "tiles" });
+  const drawTiles = () => {
+    const q = find.value.trim().toLowerCase();
+    tiles.textContent = "";
+    const groups = {};
+    A.cat.programs.filter(p => !q || p.name.toLowerCase().includes(q)).forEach(p => (groups[p.group] = groups[p.group] || []).push(p));
+    Object.entries(groups).forEach(([g, list]) => {
+      tiles.append(h("div", { class: "tg" }, g + (g === "Start menu" ? ` (${list.length})` : "")));
+      list.forEach(p => tiles.append(h("button", { class: "tile", type: "button", onclick: () => openThing({ id: p.id }, "Starting " + p.name), title: "Open " + p.name },
+        h("i", { class: "tag" }, initials(p.name)), h("b", {}, p.name))));
+    });
+    if (!tiles.childElementCount) tiles.append(note(q ? "No program by that name. Try fewer letters." : "No programs found."));
+  };
+  find.addEventListener("input", drawTiles);
+  find.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); const b = tiles.querySelector(".tile"); if (b) b.click(); } });
+  drawTiles();
+  wrap.append(card("Programs", h("div", { class: "row1" }, find), tiles));
+  wrap.append(card("Folders", h("div", { class: "tiles" }, A.cat.folders.map(f => h("button", { class: "tile", type: "button", title: f.path,
+    onclick: () => openThing({ folder: f.id }, "Opening " + f.name) }, h("i", { class: "tag" }, "DIR"), h("b", {}, f.name))))));
+  const other = h("form", { class: "row2", onsubmit: e => { e.preventDefault(); const v = values(e.target).name; if (v) run("open_app", { name: v }, { wait: 15, quiet: true }); } },
+    fld("Open something else", withBrowse(inp("name", { placeholder: "a program's name, or the path of a file or program" }))), h("button", { class: "ib go", type: "submit" }, "Open"));
+  const web = h("form", { class: "row2", onsubmit: e => { e.preventDefault(); const v = values(e.target).url; if (v) run("open_web", { url: v }, { wait: 10, quiet: true }); } },
+    fld("Go to a website", inp("url", { placeholder: "bbc.com/weather", inputmode: "url" }), "Opens in your own browser"), h("button", { class: "ib go", type: "submit" }, "Go"));
+  wrap.append(card("Open", other, web));
+  if (A.cat.windows) {
+    const box = h("div", { class: "wins" });
+    const fill = async () => {
+      let data; try { data = await api("/api/apps/windows"); } catch (e) { return; }
+      box.textContent = "";
+      if (!data.windows.length) { box.append(note(data.note || "No windows open.")); return; }
+      data.windows.forEach(w => box.append(h("div", { class: "frow" }, h("i", { class: "tag" }, w.program.slice(0, 3).toUpperCase()),
+        h("div", { class: "fn" }, h("span", {}, w.title), h("small", {}, w.program)),
+        h("div", { class: "fa" }, btn("Bring to front", () => run("focus_window", { title: w.title }, { wait: 10, quiet: true }), "sm"),
+          btn("Close " + w.program, async () => { await run("close_app", { name: w.program }, { wait: 15 }); setTimeout(fill, 600); }, "sm")))));
+    };
+    fill();
+    wrap.append(card("Open windows", h("div", { class: "cardtools" }, btn("Refresh", fill, "sm")), box));
+  }
+  wrap.append(jobsBox("programs"));
+  return wrap;
+};
+
+SCREENS.pictures = tools => {
+  tools.append(folderBtn("pictures"));
+  const wrap = h("div");
+  if (!has("make_picture")) wrap.append(note("Picture making isn't set up on this PC yet (pictures: in config.yaml).", true));
+  else {
+    const form = h("form", { class: "form", onsubmit: async e => {
+      e.preventDefault();
+      const v = values(form); if (!v.prompt) { form.prompt.focus(); return; }
+      const [w, hh] = v.size.split("x");
+      const args = { prompt: v.prompt, avoid: v.avoid, width: w, height: hh, seed: v.seed };
+      await run("make_picture", args);
+      say("Making it. About a minute; the result appears below.");
+    } },
+      fld("What to draw", h("textarea", { name: "prompt", rows: 3, placeholder: "A lighthouse on a cliff at dusk, oil painting, warm light, wide view" }), "In English: the subject, the style, the light, the framing.", "wide"),
+      fld("Leave out", inp("avoid", { placeholder: "text, watermark, blur" })),
+      fld("Size", sel("size", [["768x768", "Square, about a minute"], ["1024x1024", "Large square, slower"], ["1024x576", "Wide"], ["576x1024", "Tall, for a phone"]], "768x768")),
+      fld("Seed", num("seed", { placeholder: "random", step: 1 }), "The same seed and words give the same picture."),
+      h("div", { class: "acts" }, h("button", { class: "ib go", type: "submit" }, "Make picture")));
+    wrap.append(card("Make a picture", form, note("Runs on your graphics card. The local brain pauses until the picture is done.")));
+  }
+  wrap.append(jobsBox("pictures"));
+  wrap.append(card("Your pictures", recent("pictures", "png,jpg,jpeg,webp", 24, true)));
+  return wrap;
+};
+
+const VIDEO = {
+  info: ["Show its details", []], cut: ["Keep one part", ["start", "end"]], remove: ["Take a part out", ["start", "end"]],
+  join: ["Join videos", ["paths"]], convert: ["Change the format", ["format"]], shrink: ["Make it smaller", ["size_mb"]],
+  music: ["Add music", ["audio", "volume"]], subtitles: ["Add subtitles", ["language", "burn"]],
+  reshape: ["Reshape for a phone, square or wide", ["shape", "fill"]], speed: ["Change the speed", ["speed"]], frame: ["Save one frame as a picture", ["start"]],
+};
+SCREENS.video = tools => {
+  tools.append(progBtn("concat", "Open Concat editor") || "", folderBtn("videos"));
+  const wrap = h("div");
+  if (!has("video")) { wrap.append(note("Video editing isn't on in this JARVIS (tools: video in config.yaml).", true)); return wrap; }
+  const list = h("datalist", { id: "vidlist" });
+  api("/api/apps/files?folder=videos&n=30&ext=mp4,mkv,mov,webm,avi,mp3,wav,m4a").then(d => d.files.forEach(f => list.append(h("option", { value: f.path }, f.name)))).catch(() => {});
+  const extra = h("div", { class: "form sub" });
+  const fieldFor = k => ({
+    start: fld("From", inp("start", { placeholder: "0:30" }), "minutes:seconds"),
+    end: fld("To", inp("end", { placeholder: "1:45" })),
+    paths: fld("Videos, in order", withBrowse(h("textarea", { name: "paths", rows: 3, placeholder: "one path per line" }), { lines: true, ext: VIDEOS }), "", "wide"),
+    format: fld("New format", sel("format", A.cat.video.formats.map(f => [f, f === "mp3" ? "mp3 (only the sound)" : f]), "mp4")),
+    size_mb: fld("Fit into", num("size_mb", { placeholder: "25" }), "megabytes"),
+    audio: fld("Music file", withBrowse(inp("audio", { placeholder: "path of an mp3" }), { ext: SOUNDS }), "", "wide"),
+    volume: fld("Music volume", num("volume", { min: 0, max: 1, step: 0.05, value: "0.3" }), "0 to 1"),
+    language: fld("Spoken language", sel("language", [["", "Find out by itself"], ["bg", "Bulgarian"], ["en", "English"], ["de", "German"], ["it", "Italian"], ["ru", "Russian"]], "")),
+    burn: chk("burn", "Write the words into the picture (off: a separate .srt file)", true),
+    shape: fld("Shape", sel("shape", A.cat.video.shapes.map(s => [s, { vertical: "Vertical, for phones", square: "Square", wide: "Wide" }[s] || s]), "vertical")),
+    fill: fld("Empty space", sel("fill", [["blur", "Blurred copy behind"], ["crop", "Crop to fill"]], "blur")),
+    speed: fld("Speed", num("speed", { placeholder: "2", step: 0.25 }), "2 is twice as fast, 0.5 half"),
+  })[k];
+  const action = sel("action", Object.entries(VIDEO).map(([k, [label]]) => [k, label]), "cut");
+  const showFields = () => {
+    extra.textContent = "";
+    const keys = VIDEO[action.value][1];
+    keys.forEach(k => extra.append(fieldFor(k)));
+    if (action.value !== "info") extra.append(fld("Name for the new file", inp("output", { placeholder: "optional" })));
+    form.querySelector("[name=path]").closest(".fld").hidden = action.value === "join";
+  };
+  action.addEventListener("change", showFields);
+  const form = h("form", { id: "vform", class: "form", onsubmit: async e => {
+    e.preventDefault();
+    const v = values(form), args = { action: v.action };
+    if (v.action === "join") args.paths = (v.paths || "").split(/\n+/).map(s => s.trim()).filter(Boolean);
+    else { if (!v.path) { form.path.focus(); return; } args.path = v.path; }
+    VIDEO[v.action][1].filter(k => k !== "paths").forEach(k => { args[k] = v[k]; });
+    if (v.output) args.output = v.output;
+    await run("video", args);
+    say("Working on it. The original stays as it is; a new file is made.");
+  } },
+    fld("Video", withBrowse(inp("path", { list: "vidlist", placeholder: "pick a recent one, browse, or paste a path", value: A.videoPath || "" }), { ext: VIDEOS }), "", "wide"),
+    fld("What to do", action), extra, h("div", { class: "acts" }, h("button", { class: "ib go", type: "submit" }, "Run")), list);
+  A.videoPath = "";
+  showFields();
+  wrap.append(card("Edit a video", form));
+  if (has("video_download")) {
+    const dl = h("form", { class: "form", onsubmit: async e => {
+      e.preventDefault(); const v = values(dl); if (!v.url) return;
+      await run("video_download", { url: v.url, sound_only: v.sound_only });
+      say("Downloading into the Videos folder.");
+    } },
+      fld("Web page of the video", inp("url", { placeholder: "https://…", inputmode: "url" }), "", "wide"), chk("sound_only", "Only the sound (mp3)"),
+      h("div", { class: "acts" }, h("button", { class: "ib go", type: "submit" }, "Download")));
+    wrap.append(card("Download a video", dl, note("Only videos you made, have permission for, or that are free to download.")));
+  }
+  const concat = A.cat.tools.filter(t => t.name.startsWith("concat__"));
+  if (concat.length) {
+    const pickT = sel("ctool", concat.map(t => [t.name, t.name.slice(8).replace(/_/g, " ")]), concat[0].name), holder = h("div");
+    const show = () => {
+      holder.textContent = "";
+      const t = concat.find(x => x.name === pickT.value);
+      holder.append(h("p", { class: "td" }, t.description), schemaForm(t, "video"));
+    };
+    pickT.addEventListener("change", show); show();
+    wrap.append(card("Concat timelines", h("div", { class: "row1" }, fld(`${concat.length} tools of the Concat editor`, pickT)), holder,
+      note("Multitrack timelines, captions and export. Open the Concat window with the button at the top to see the timeline.")));
+  }
+  wrap.append(jobsBox("video"));
+  wrap.append(card("Recent videos", recent("videos", "mp4,mkv,mov,webm,avi,mp3,wav,m4a,srt,gif", 20)));
+  return wrap;
+};
+
+SCREENS["3d"] = tools => {
+  tools.append(progBtn("blender") || "", progBtn("freecad") || "", folderBtn("3d"));
+  const wrap = h("div"), two = h("div", { class: "two" });
+  if (has("blender_run")) {
+    const f = h("form", { class: "form", onsubmit: async e => {
+      e.preventDefault(); const v = values(f);
+      await run("blender_run", { script: v.script, name: v.name, export: v.export, render: v.render });
+      say("Blender is working on it. A picture of the result appears below.");
+    } },
+      fld("Script", h("textarea", { name: "script", rows: 9, class: "code", spellcheck: "false" }, A.cat.examples.blender), "Ready to use: cube, cylinder, cone, sphere, torus, plane, paint, material; colours by name.", "wide"),
+      fld("Name", inp("name", { placeholder: "tree" })),
+      fld("Also save as", sel("export", [["", "only .blend"], ["stl", "STL, for 3D printing"], ["glb", "GLB, for web and games"], ["obj", "OBJ"]], "")),
+      chk("render", "Make a picture of it", true),
+      h("div", { class: "acts" }, h("button", { class: "ib go", type: "submit" }, "Run in Blender")));
+    two.append(card("Blender", f));
+  } else two.append(card("Blender", note("Blender isn't installed, or JARVIS can't find it.", true)));
+  if (has("freecad_run")) {
+    const f = h("form", { class: "form", onsubmit: async e => {
+      e.preventDefault(); const v = values(f);
+      await run("freecad_run", { script: v.script, name: v.name });
+      say("FreeCAD is working on it. Sizes and volume appear below.");
+    } },
+      fld("Script, in millimetres", h("textarea", { name: "script", rows: 9, class: "code", spellcheck: "false" }, A.cat.examples.freecad), "Ready to use: box, cylinder, cone, sphere, cut, fuse, hole, fillet, chamfer; end with show(part, 'Name').", "wide"),
+      fld("Name", inp("name", { placeholder: "bracket" })),
+      h("div", { class: "acts" }, h("button", { class: "ib go", type: "submit" }, "Run in FreeCAD")));
+    two.append(card("FreeCAD, precise parts", f, note("Every part is saved as STL for printing and STEP.")));
+  } else two.append(card("FreeCAD", note("FreeCAD isn't installed, or JARVIS can't find it.", true)));
+  wrap.append(two, jobsBox("3d"), card("Your 3D files", recent("3d", "", 24)));
+  return wrap;
+};
+
+const MAT = {
+  paint: [["length", "Room length, m"], ["width", "Room width, m"], ["height", "Wall height, m"], ["openings", "Doors and windows, m²"],
+          ["ceiling", "Ceiling too", "bool"], ["coats", "Coats", "", "2"], ["coverage", "Coverage, m² per litre", "", "10"], ["sizes", "Pack sizes, litres", "text", "15,5,2.5"]],
+  tiles: [["area", "Area, m²"], ["length", "or length, m"], ["width", "and width, m"], ["piece", "Tile, cm", "text", "30x60"], ["pack", "m² per box"]],
+  flooring: [["area", "Area, m²"], ["length", "or length, m"], ["width", "and width, m"], ["pack", "m² per pack"]],
+  wallpaper: [["length", "Room length, m"], ["width", "Room width, m"], ["wall_width", "or one wall's width, m"], ["height", "Wall height, m"],
+              ["roll_width", "Roll width, m", "", "0.53"], ["roll_length", "Roll length, m", "", "10.05"], ["repeat", "Pattern repeat, cm"]],
+  bags: [["area", "Area, m²"], ["rate", "Use, kg per m² (per mm)"], ["thickness", "Thickness, mm"], ["bag", "Bag, kg", "", "25"]],
+  concrete: [["length", "Length, m"], ["width", "Width, m"], ["thickness", "Thickness, cm"]],
+};
+SCREENS.store = tools => {
+  tools.append(folderBtn("offers", "Offers folder"));
+  const wrap = h("div"), two = h("div", { class: "two" });
+  // calculator
+  const tape = h("div", { class: "tape" });
+  const drawTape = () => { tape.textContent = ""; A.tape.slice(-8).reverse().forEach(([q, a]) => tape.append(h("div", {}, h("span", {}, q), h("b", {}, a)))); };
+  const calc = h("form", { class: "row2", onsubmit: async e => {
+    e.preventDefault(); const q = values(calc).expression; if (!q) return;
+    const job = await run("calculate", { expression: q }, { wait: 10, app: "store-calc" });
+    if (job) { A.tape.push([q, job.state === "done" ? job.result.split(" = ").pop() : job.result.replace(/^ERROR:\s*/, "")]); drawTape(); if (job.state === "done") calc.expression.select(); }
+  } }, fld("Sum", inp("expression", { placeholder: "89*3 + 6.5*2   or   120*1.2   or   45/bgn" }), "20% is 0.2; /bgn turns leva into euro"), h("button", { class: "ib go", type: "submit" }, "="));
+  two.append(card("Calculator", calc, tape));
+  drawTape();
+  // materials
+  const kind = sel("kind", Object.keys(MAT).map(k => [k, k[0].toUpperCase() + k.slice(1).replace("Bags", "Bags (adhesive, plaster, screed)")]), "paint");
+  const mf = h("div", { class: "form sub" });
+  const drawMat = () => {
+    mf.textContent = "";
+    MAT[kind.value].forEach(([k, label, type, val]) => mf.append(type === "bool" ? chk(k, label) : fld(label, type === "text" ? inp(k, { value: val || "" }) : num(k, { value: val || "" }))));
+    mf.append(fld("Extra for waste, %", num("waste", { placeholder: "5" })));
+  };
+  kind.addEventListener("change", drawMat);
+  const mat = h("form", { class: "form", onsubmit: async e => {
+    e.preventDefault(); const v = values(mat);
+    await run("materials", v, { wait: 10 });
+  } }, fld("Job", kind), mf, h("div", { class: "acts" }, h("button", { class: "ib go", type: "submit" }, "Work it out")));
+  drawMat();
+  two.append(card("Materials", mat));
+  wrap.append(two);
+  // offer
+  const rows = h("div", { class: "items" });
+  const addRow = (it) => {
+    it = it || {};
+    const r = h("div", { class: "item" }, inp("iname", { placeholder: "Item", value: it.name || "" }), num("iqty", { placeholder: "Qty", value: it.qty || "1" }),
+      inp("iunit", { placeholder: "pcs", value: it.unit || "" }), num("iprice", { placeholder: "Price", value: it.price || "" }),
+      h("button", { class: "ib sm x", type: "button", title: "Remove this line", "aria-label": "Remove this line", onclick: () => { r.remove(); if (!rows.childElementCount) addRow(); } }, "\u00d7"));
+    rows.append(r);
+  };
+  addRow(); addRow();
+  const offer = h("form", { class: "form", onsubmit: async e => {
+    e.preventDefault(); const v = values(offer);
+    const items = [...rows.children].map(r => ({ name: r.querySelector("[name=iname]").value.trim(), qty: Number(r.querySelector("[name=iqty]").value || 1),
+      unit: r.querySelector("[name=iunit]").value.trim(), price: Number(r.querySelector("[name=iprice]").value) })).filter(i => i.name && i.price >= 0);
+    if (!items.length) { say("Add at least one item with a price.", true); return; }
+    await run("make_offer", { customer: v.customer, items, prices: v.prices, discount: v.discount, valid_days: v.valid_days, notes: v.notes, lang: v.lang, show_bgn: v.show_bgn }, { wait: 20 });
+  } },
+    fld("Customer", inp("customer", { placeholder: "name or company" })),
+    fld("Language", sel("lang", [["bg", "Bulgarian"], ["en", "English"]], "bg")),
+    fld("Prices are", sel("prices", [["gross", "with VAT"], ["net", "without VAT (VAT added)"]], "gross")),
+    fld("Discount, %", num("discount", { placeholder: "0" })),
+    fld("Valid for, days", num("valid_days", { placeholder: "14", step: 1 })),
+    chk("show_bgn", "Also show leva"),
+    h("div", { class: "wide" }, h("div", { class: "itemh" }, h("span", {}, "Item"), h("span", {}, "Qty"), h("span", {}, "Unit"), h("span", {}, "Unit price"), h("span", {})), rows,
+      btn("Add a line", () => addRow(), "sm")),
+    fld("Notes", h("textarea", { name: "notes", rows: 2, placeholder: "Delivery, payment terms…" }), "", "wide"),
+    h("div", { class: "acts" }, h("button", { class: "ib go", type: "submit" }, "Make the offer")));
+  wrap.append(card("Offer for a customer", offer, note("A Word file in the Offers folder, with VAT and totals worked out exactly. Not an invoice.")));
+  wrap.append(jobsBox("store"), card("Recent offers", recent("offers", "docx,pdf", 12)));
+  return wrap;
+};
+
+SCREENS.documents = tools => {
+  const wrap = h("div");
+  if (!has("search_documents")) { wrap.append(note("Document search is off (tools: documents in config.yaml).", true)); return wrap; }
+  const f = h("form", { class: "row2", onsubmit: async e => {
+    e.preventDefault(); const v = values(f); if (!v.query) return;
+    await run("search_documents", { query: v.query, folder: v.folder, limit: 8 });
+  } }, fld("Find", inp("query", { placeholder: "the offer for the bathroom tiles in March" }), "Finds the passage even when it's worded differently."),
+    fld("Only in folder", withBrowse(inp("folder", { placeholder: "optional" }), { dirs: true })), h("button", { class: "ib go", type: "submit" }, "Search"));
+  wrap.append(card("Search your documents", f));
+  const d = S.documents, n = x => Number(x || 0).toLocaleString("en-GB");
+  const st = d ? (d.files ? `${n(d.files)} files read, ${n(d.passages)} passages, ${n(d.vectors)} searchable by meaning` + (d.reading ? ". Reading now." : ".") : "Nothing read yet.") : "";
+  const add = h("form", { class: "row2", onsubmit: async e => {
+    e.preventDefault(); const v = values(add); if (!v.folder) return;
+    await run("documents_index", { action: "add", folder: v.folder }, { wait: 15 });
+  } }, fld("Add a folder to search", withBrowse(inp("folder", { placeholder: "a folder's path" }), { dirs: true })), h("button", { class: "ib", type: "submit" }, "Add"));
+  wrap.append(card("What's searched", note(st),
+    h("div", { class: "acts" }, btn("Read changes now", () => run("documents_index", { action: "refresh" }, { wait: 15 })),
+      btn("Show the folders", () => run("documents_index", { action: "status" }, { wait: 15 }))), add));
+  wrap.append(jobsBox("documents"));
+  return wrap;
+};
+
+SCREENS.files = tools => {
+  const wrap = h("div");
+  const where = inp("path", { "aria-label": "Folder" });
+  const filter = inp("filter", { placeholder: "Filter", "aria-label": "Filter by name" });
+  const list = h("div", { class: "flist" }), pv = h("div", { class: "pv" });
+  A.preview = f => {
+    pv.textContent = "";
+    const shut = btn("Close", () => { pv.textContent = ""; }, "sm");
+    let body;
+    if (f.kind === "image") body = h("img", { src: fileUrl(f.path), alt: f.name });
+    else if (f.kind === "video" || f.kind === "audio") body = player(f);
+    else {
+      body = h("pre", {}, "Loading…");
+      api("/api/apps/text?path=" + encodeURIComponent(f.path)).then(r => { body.textContent = r.text + (r.more ? "\n… (only the start is shown)" : ""); })
+        .catch(e => { body.textContent = e.message; });
+    }
+    pv.append(h("div", { class: "pvh" }, h("b", {}, f.name), h("div", { class: "fa" }, btn("Open", () => openPath(f.path), "sm"), shut)), body);
+    pv.scrollIntoView({ block: "nearest" });
+  };
+  const places = h("div", { class: "places" },
+    A.cat.folders.map(f => btn(f.name, () => browse(f.path), "sm")), A.cat.drives.map(d => btn(d, () => browse(d), "sm")));
+  async function browse(path) {
+    let data;
+    try { data = await api("/api/apps/list?path=" + encodeURIComponent(path || "")); }
+    catch (e) { say(e.message, true); return; }
+    A.dir = data.path; where.value = data.path; list.textContent = ""; list.data = data;
+    if (data.error) { list.append(note(data.error, true)); return; }
+    drawList();
+  }
+  function drawList() {
+    const data = list.data; if (!data) return;
+    const q = filter.value.trim().toLowerCase();
+    list.textContent = "";
+    if (data.parent) list.append(h("button", { class: "frow up", type: "button", onclick: () => browse(data.parent) }, h("i", { class: "tag" }, ".."), h("div", { class: "fn" }, h("span", {}, "Up one folder"))));
+    const items = data.items.filter(i => !q || i.name.toLowerCase().includes(q));
+    if (!items.length) list.append(note(q ? "Nothing here matches." : "This folder is empty."));
+    items.forEach(i => {
+      if (i.dir) list.append(h("button", { class: "frow dir", type: "button", onclick: () => browse(i.path) }, h("i", { class: "tag" }, "DIR"),
+        h("div", { class: "fn" }, h("span", {}, i.name), h("small", {}, ago(i.mtime)))));
+      else list.append(fileRow(i));
+    });
+    if (data.more) list.append(note(`${data.more} more not shown. Use the filter.`));
+  }
+  filter.addEventListener("input", drawList);
+  const bar = h("form", { class: "pathbar", onsubmit: e => { e.preventDefault(); browse(where.value.trim()); } },
+    btn("Up", () => list.data && list.data.parent && browse(list.data.parent), "sm"), where, h("button", { class: "ib sm", type: "submit" }, "Go"),
+    A.cat.windows ? btn("Open in Explorer", () => A.dir && run("open_app", { name: A.dir }, { wait: 10, quiet: true }), "sm") : null, filter);
+  wrap.append(card(null, places, bar, pv, list));
+  browse(A.dir || A.cat.workspace);
+  wrap.append(jobsBox("files"));
+  return wrap;
+};
+
+SCREENS.weather = tools => {
+  const wrap = h("div"), two = h("div", { class: "two" });
+  const w = h("form", { class: "form", onsubmit: async e => {
+    e.preventDefault(); const v = values(w);
+    await run("weather", { place: v.place, days: v.days }, { wait: 30 });
+  } }, fld("Place", inp("place", { placeholder: "home, or a town like Sofia, Bulgaria" })),
+    fld("Days", sel("days", [["1", "Today"], ["3", "3 days"], ["5", "5 days"], ["7", "A week"]], "3")),
+    h("div", { class: "acts" }, h("button", { class: "ib go", type: "submit" }, "Get the weather")));
+  two.append(card("Weather", w));
+  const b = h("form", { class: "form", onsubmit: async e => {
+    e.preventDefault(); const v = values(b); if (!v.when) return;
+    await run("briefing", { when: v.when, repeat: v.repeat }, { wait: 15 });
+  } }, h("div", { class: "acts wide" }, btn("Give me the briefing now", () => run("briefing", {}, { wait: 30 }), "go")),
+    fld("Or every morning at", inp("when", { placeholder: "6:30" })),
+    fld("Days", sel("repeat", [["daily", "Every day"], ["weekdays", "Weekdays"], ["weekly", "Once a week"]], "weekdays")),
+    h("div", { class: "acts" }, h("button", { class: "ib", type: "submit" }, "Set it")));
+  if (has("briefing")) two.append(card("Briefing", b, note("Date, weather at home and today's reminders. Set your town under briefing: in config.yaml.")));
+  wrap.append(two, jobsBox("weather"));
+  return wrap;
+};
+
+SCREENS.reminders = tools => {
+  const wrap = h("div"), two = h("div", { class: "two" });
+  if (!has("remind_me")) { wrap.append(note("Reminders are off (tools: reminders in config.yaml).", true)); return wrap; }
+  const r = h("form", { class: "form", onsubmit: async e => {
+    e.preventDefault(); const v = values(r); if (!v.when || !v.text) return;
+    const job = await run("remind_me", v, { wait: 10 });
+    if (job && job.state === "done") { r.reset(); list.refresh(); }
+  } }, fld("When", inp("when", { placeholder: "18:30, in 20 minutes, tomorrow 9:00, friday 17:00" }), "", "wide"),
+    fld("What", inp("text", { placeholder: "call the supplier" }), "", "wide"),
+    fld("Repeat", sel("repeat", [["", "Once"], ["daily", "Every day"], ["weekdays", "Weekdays"], ["weekly", "Every week"]], "")),
+    h("div", { class: "acts" }, h("button", { class: "ib go", type: "submit" }, "Set reminder")));
+  const t = h("form", { class: "form", onsubmit: async e => {
+    e.preventDefault(); const v = values(t); if (!v.duration) return;
+    const job = await run("set_timer", v, { wait: 10 });
+    if (job && job.state === "done") { t.reset(); list.refresh(); }
+  } }, fld("How long", inp("duration", { placeholder: "10 minutes" })), fld("For", inp("label", { placeholder: "tea" })),
+    h("div", { class: "acts" }, h("button", { class: "ib go", type: "submit" }, "Start timer")),
+    h("div", { class: "acts wide" }, ["5 minutes", "10 minutes", "25 minutes", "1 hour"].map(d => btn(d, async () => { await run("set_timer", { duration: d }, { wait: 10 }); list.refresh(); }, "sm"))));
+  two.append(card("Reminder", r), card("Timer", t));
+  const list = h("div", { class: "remlist" });
+  list.refresh = async () => {
+    let data; try { data = await api("/api/reminders"); } catch (e) { return; }
+    list.textContent = "";
+    if (!data.reminders.length) { list.append(note("Nothing set.")); return; }
+    data.reminders.forEach(x => list.append(h("div", { class: "frow" }, h("i", { class: "tag" }, x.timer ? "TMR" : "REM"),
+      h("div", { class: "fn" }, h("span", {}, x.text), h("small", {}, x.when + (x.repeat ? `, repeats ${x.repeat}` : ""))),
+      h("div", { class: "fa" }, btn("Cancel", async () => { try { await api("/api/reminders/cancel", { id: x.id }); } catch (e) {} list.refresh(); if (window.loadReminders) loadReminders(); }, "sm")))));
+  };
+  list.refresh();
+  wrap.append(two, card("Set now", list), jobsBox("reminders"));
+  return wrap;
+};
+
+SCREENS.runs = tools => {
+  tools.append(btn("Clear finished", () => { [...A.jobs.values()].filter(j => !["queued", "running"].includes(j.state)).forEach(j => A.jobs.delete(j.id)); draw(); }, "sm"));
+  const box = jobsBox("*");
+  return h("div", {}, box.childElementCount ? box : card(null, note("Nothing run from here yet. What you run on any screen is listed here, and under Actions on the Assistant page.")));
+};
+
+/* Every tool, with a form made from what it accepts. */
+const BIG = new Set(["script", "text", "content", "prompt", "code", "body", "notes", "command", "query"]);
+const PATHY = /(^|_)(path|paths|src|dst|file|files|folder|dir|audio|image|picture|video|input|output_dir)$/i;
+function schemaForm(t, app) {
+  const props = (t.parameters && t.parameters.properties) || {}, req = new Set((t.parameters && t.parameters.required) || []);
+  const form = h("form", { class: "form" });
+  const keys = Object.keys(props);
+  if (!keys.length) form.append(note("Nothing to fill in."));
+  keys.forEach(k => {
+    const p = props[k] || {};
+    const type = Array.isArray(p.type) ? p.type.find(x => x !== "null") : p.type;
+    const label = k.replace(/_/g, " ") + (req.has(k) ? "" : " (optional)");
+    const hint = (p.description || "").slice(0, 220);
+    let input, wide = false, kind = type;
+    if (p.enum) input = sel(k, [...(req.has(k) ? [] : [["", "(leave out)"]]), ...p.enum.map(v => [String(v), String(v)])], req.has(k) ? String(p.enum[0]) : "");
+    else if (type === "boolean") { form.append(h("div", { class: "fld" }, chk(k, label, p.default === true), hint ? h("small", {}, hint) : null)); return; }
+    else if (type === "integer" || type === "number") input = num(k, { step: type === "integer" ? 1 : "any" });
+    else if (type === "array" && p.items && ["string", "number", "integer"].includes(p.items.type)) { input = h("textarea", { name: k, rows: 3, placeholder: "one per line" }); wide = true; kind = "lines"; if (PATHY.test(k)) { input.dataset.kind = kind; form.append(fld(label, withBrowse(input, { lines: true }), hint, "wide")); return; } }
+    else if (type === "array" || type === "object") { input = h("textarea", { name: k, rows: 4, class: "code", placeholder: type === "array" ? "[ ]  (JSON)" : "{ }  (JSON)" }); wide = true; kind = "json"; }
+    else if (BIG.has(k) || /script|code/.test(k)) { input = h("textarea", { name: k, rows: k === "script" ? 9 : 3, class: /script|code/.test(k) ? "code" : "" }); wide = true; }
+    else if (PATHY.test(k)) { input = inp(k); input.dataset.kind = "string"; form.append(fld(label, withBrowse(input, { dirs: /folder|dir/.test(k) }), hint, "wide")); return; }
+    else input = inp(k);
+    input.dataset.kind = kind || "string";
+    form.append(fld(label, input, hint, wide ? "wide" : ""));
+  });
+  form.append(h("div", { class: "acts" }, h("button", { class: "ib go", type: "submit" }, "Run")));
+  form.addEventListener("submit", async e => {
+    e.preventDefault();
+    const args = {};
+    for (const n of form.querySelectorAll("[name]")) {
+      const k = n.name, kind = n.dataset.kind;
+      if (n.type === "checkbox") { args[k] = n.checked; continue; }
+      const v = n.value.trim(); if (!v) continue;
+      if (kind === "lines") args[k] = v.split(/\n+/).map(s => s.trim()).filter(Boolean).map(s => /^(number|integer)$/.test((props[k].items || {}).type) ? Number(s) : s);
+      else if (kind === "json") { try { args[k] = JSON.parse(v); } catch (err) { say(`${k} isn't valid JSON: ${err.message}`, true); n.focus(); return; } }
+      else args[k] = v;
+    }
+    const missing = [...req].filter(k => args[k] === undefined || args[k] === "");
+    if (missing.length) { say("Fill in: " + missing.join(", "), true); return; }
+    await run(t.name, args, { app: app || "tools" });
+  });
+  return form;
+}
+SCREENS.tools = tools => {
+  const wrap = h("div", { class: "toolsv" });
+  const q = inp("q", { placeholder: "Find a tool", "aria-label": "Find a tool" });
+  const list = h("div", { class: "tlist" }), pane = h("div", { class: "tpane" });
+  const drawList = () => {
+    const s = q.value.trim().toLowerCase();
+    list.textContent = "";
+    let group = "";
+    A.cat.tools.filter(t => !s || (t.name + " " + t.description + " " + t.group).toLowerCase().includes(s)).forEach(t => {
+      if (t.group !== group) { group = t.group; list.append(h("div", { class: "grp" }, group)); }
+      list.append(h("button", { class: "tn", type: "button", "aria-current": t.name === A.tool ? "true" : "false", onclick: () => { A.tool = t.name; drawList(); drawPane(); } }, t.name));
+    });
+  };
+  const drawPane = () => {
+    pane.textContent = "";
+    const t = A.cat.tools.find(x => x.name === A.tool);
+    if (!t) { pane.append(note("Pick a tool on the left. Each one runs through the same safety checks as when JARVIS uses it, and shows up under Actions.")); return; }
+    pane.append(h("h3", { class: "tt" }, t.name, h("small", {}, t.group + (t.asks ? ", asks you first" : ""))), h("p", { class: "td" }, t.description), schemaForm(t));
+  };
+  q.addEventListener("input", drawList);
+  drawList(); drawPane();
+  wrap.append(h("div", { class: "tside" }, q, list), h("div", {}, pane, jobsBox("tools")));
+  return wrap;
+};
+
+/* Nav tabs in the top bar */
+document.querySelectorAll(".views a").forEach(a => a.addEventListener("click", e => {
+  if (a.dataset.view === "talk") { e.preventDefault(); history.pushState(null, "", location.pathname); route(); }
+}));
+route();
+})();

@@ -9,7 +9,7 @@ import re
 import threading
 import time
 import uuid
-from collections import deque
+from collections import OrderedDict, deque
 from typing import Any, Callable
 
 from ..agent import steps_summary
@@ -134,6 +134,14 @@ class Core:
         self.docs = None  # the document indexer (tools/documents.py), started by the dashboard
         self.telegram = None  # the phone bridge (telegram.py), started by the dashboard
         self.source = ""  # where the request being answered came from: text, voice, telegram
+        # The Apps view: tools the user runs from a form, without asking JARVIS (apps.py).
+        from . import apps
+
+        self.extra_tools = apps.extra_tools()
+        self.thumbs = apps.Thumbs()
+        self.app_jobs: OrderedDict[str, dict[str, Any]] = OrderedDict()
+        self.jobs_running = 0
+        self._jobs_lock = threading.Lock()
         if agent.registry.get("remind_me") is not None:  # reminders and timers are given while the dashboard runs
             from .. import reminders
 
@@ -151,7 +159,7 @@ class Core:
 
     def busy(self) -> bool:
         """JARVIS is answering, listening or speaking (background work waits for this to end)."""
-        return self._chat_lock.locked() or self.state != "idle"
+        return self._chat_lock.locked() or self.state != "idle" or self.jobs_running > 0
 
     def _heal_brain(self) -> None:
         """The local brain's server stopped while the others run (it crashed, or something else held its
@@ -542,6 +550,135 @@ class Core:
         except Exception:
             pass
         self._jobs.put(None)
+
+    # ---- the Apps view: tools run from a form ----------------------------------------
+    def tool_for(self, name: str):
+        from .apps import HIDDEN_TOOLS
+
+        if name in HIDDEN_TOOLS:
+            return None
+        return self.agent.registry.get(name) or self.extra_tools.get(name)
+
+    @staticmethod
+    def _clean_args(tool, args: dict[str, Any]) -> dict[str, Any]:
+        """Form values as the tool expects them: empty fields left out, numbers and yes/no as such."""
+        props = (tool.parameters or {}).get("properties") or {}
+        out: dict[str, Any] = {}
+        for k, v in (args or {}).items():
+            if v is None or v == "" or v == []:
+                continue
+            kind = (props.get(k) or {}).get("type")
+            try:
+                if kind == "integer" and not isinstance(v, bool):
+                    v = int(float(v))
+                elif kind == "number" and not isinstance(v, bool):
+                    v = float(v)
+                elif kind == "boolean" and isinstance(v, str):
+                    v = v.strip().lower() in ("1", "true", "yes", "on")
+            except (TypeError, ValueError):
+                pass  # the tool says what's wrong with it
+            out[str(k)] = v
+        return out
+
+    def _public_job(self, job: dict[str, Any]) -> dict[str, Any]:
+        return {k: v for k, v in job.items() if not k.startswith("_")}
+
+    def _job_event(self, job: dict[str, Any]) -> None:
+        self.hub.publish({"type": "job", **self._public_job(job)})
+
+    def run_job(self, name: str, args: dict[str, Any] | None = None, app: str = "", wait: float = 0.0) -> dict[str, Any]:
+        """Run one tool for the Apps view, through the safety guard like any of JARVIS's own steps.
+        Quick ones (open a program, a sum) start at once; the rest wait their turn on JARVIS's thread.
+        With wait, returns the finished job when it ends within that many seconds."""
+        from . import apps
+
+        tool = self.tool_for(name)
+        if tool is None:
+            return {"error": f"There is no tool called {name}."}
+        if not isinstance(args, dict):
+            return {"error": "The tool's details must be a set of named values."}
+        args = self._clean_args(tool, args)
+        job = {"id": uuid.uuid4().hex[:10], "tool": name, "app": str(app or "")[:40], "summary": tool.summary(args),
+               "state": "queued", "ts": time.time(), "seconds": None, "result": "", "image": None, "files": [],
+               "_done": threading.Event()}
+        with self._jobs_lock:
+            self.app_jobs[job["id"]] = job
+            while len(self.app_jobs) > 60:
+                self.app_jobs.popitem(last=False)
+            for old in list(self.app_jobs.values())[:-8]:  # pictures only for the latest few
+                old["image"] = None
+        self._job_event(job)
+
+        def run() -> None:
+            if job["state"] == "cancelled":
+                job["_done"].set()
+                return
+            job["state"], job["started"] = "running", time.time()
+            self._job_event(job)
+            with self._jobs_lock:
+                self.jobs_running += 1
+            on_worker = threading.current_thread() is self._worker
+            ctx, before = self.agent.ctx, self.agent.ctx.request
+            if on_worker:
+                ctx.image = None
+                # What he typed into the form is his own words (a standing rule is saved only from those).
+                ctx.request = " ".join(str(v) for v in args.values() if isinstance(v, (str, int, float)))
+            try:
+                result = self.agent.guard.run(tool, args)
+            except Exception as e:  # the guard logs and catches tool errors; this is the guard itself failing
+                result = f"ERROR: {type(e).__name__}: {e}"
+            finally:
+                if on_worker:
+                    ctx.request = before
+                with self._jobs_lock:
+                    self.jobs_running -= 1
+            pic = None
+            if on_worker:
+                pic, self.agent.ctx.image = self.agent.ctx.image, None
+            if job.get("_cancel") and not self._chat_lock.locked():
+                self._stop.clear()
+            failed = str(result).startswith(("ERROR", "BLOCKED", "DENIED"))
+            job.update(state="failed" if failed else "done", result=str(result)[:8000],
+                       seconds=round(time.time() - job["started"], 1),
+                       files=apps.files_after(self.agent.ctx, job["started"], str(result)))
+            if pic and pic.get("data"):
+                job["image"] = f"data:{pic.get('media_type', 'image/jpeg')};base64,{pic['data']}"
+            self._job_event(job)
+            job["_done"].set()
+            if not str(result).startswith("DENIED"):
+                note = apps.note_for_brain(job["summary"], result)
+
+                def tell() -> None:
+                    self.agent.last_steps = f"{self.agent.last_steps}\n{note}".strip()[-3000:]
+
+                self.on_worker(tell, wait=False)
+
+        if name in apps.INSTANT:
+            threading.Thread(target=run, name=f"app-{name}", daemon=True).start()
+        else:
+            self.on_worker(run, wait=False)
+        if wait > 0:
+            job["_done"].wait(wait)
+        return self._public_job(job)
+
+    def cancel_job(self, jid: str) -> bool:
+        """Cancel a job that hasn't started, or ask a running one to stop (long ones check often)."""
+        job = self.app_jobs.get(str(jid))
+        if not job or job["state"] not in ("queued", "running"):
+            return False
+        if job["state"] == "queued":
+            job["state"] = "cancelled"
+            self._job_event(job)
+            return True
+        job["_cancel"] = True
+        self._stop.set()  # the tool sees ctx.stopped(); a "may I?" it waits on counts as no
+        for cid in list(self._pending):
+            self.answer_confirm(cid, False)
+        return True
+
+    def job_list(self) -> list[dict[str, Any]]:
+        with self._jobs_lock:
+            return [self._public_job(j) for j in reversed(self.app_jobs.values())]
 
     # ---- read-only views -------------------------------------------------------
     def actions(self, n: int = 60) -> list[dict[str, Any]]:
