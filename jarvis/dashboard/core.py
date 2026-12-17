@@ -152,6 +152,8 @@ class Core:
         mcfg = cfg.get("memory") or {}
         self.quiet_after = float(mcfg.get("learn_after_idle", 90))  # seconds without a question
         self._pace = float(mcfg.get("learn_check", 15))  # how often to look
+        self.settle_wait = float(mcfg.get("learn_wait", 240))  # longest wait for learning to finish
+        self._rewarm = False  # learning ran: warm the local brain again once it's done
         self._last_active = time.time()
         self._hold_commits(agent.memory)
         threading.Thread(target=self._learn_when_quiet, name="memory-pace", daemon=True).start()
@@ -162,11 +164,20 @@ class Core:
             memory.auto_commit = False
 
     def _learn_when_quiet(self) -> None:
+        """Commit the talk to memory once JARVIS has been quiet a while. Learning runs the local model
+        over a long prompt, which pushes JARVIS's warmed instructions and tool list out of llama-server
+        (one slot): when it's done, warm them again, so the next question starts in about a second
+        instead of ~45 (measured on the home PC)."""
         while not self._closed:
             time.sleep(self._pace)
             memory = self.agent.memory
+            if self._closed or self.busy() or time.time() - self._last_active < self.quiet_after:
+                continue
+            if self._rewarm:
+                self._rewarm_after_learning(memory)
+                continue
             due = getattr(memory, "due", None)
-            if self._closed or due is None or self.busy() or time.time() - self._last_active < self.quiet_after:
+            if due is None:
                 continue
             try:
                 if not due():
@@ -178,10 +189,24 @@ class Core:
                 if not self.busy():
                     try:
                         self.agent.memory.commit()
+                        self._rewarm = True
                     except Exception as e:  # memory down: the lines wait for the next quiet moment
                         log.info("memory commit skipped: %s", e)
 
             self.on_worker(learn, wait=False)
+
+    def _rewarm_after_learning(self, memory) -> None:
+        settle = getattr(memory, "settle", None)
+        if settle is not None:
+            try:
+                settle(self.settle_wait)  # until the memory server has finished with the model
+            except Exception:
+                pass
+        if self._closed or self.busy():
+            return  # a question came in meanwhile: it warms things itself; try again when quiet
+        self._rewarm = False
+        if getattr(self.agent, "mode", "local") != "claude":
+            self.warm_up()
 
     def warm_up(self) -> None:
         """Warm the local brain on the agent's thread, so a question asked meanwhile simply waits for it."""
@@ -531,6 +556,7 @@ class Core:
             self._hold_commits(new)
             self.agent.memory = new
             self.agent.ctx.memory = new
+            self._rewarm = True  # it may still be learning from the last session: warm again after
             try:
                 old.close()
             except Exception:

@@ -27,6 +27,9 @@ class Memory:
         self.commits += 1
         self.lines = 0
 
+    def settle(self, timeout):
+        self.settled = getattr(self, "settled", 0) + 1
+
     def close(self):
         pass
 
@@ -40,6 +43,11 @@ class Agent:
         self.on_tool = None
         self.answered_by = "local"
         self.last_meter = None
+        self.mode = "auto"
+        self.warmed = 0
+
+    def warm_up(self):
+        self.warmed += 1
 
     def ask(self, text, use_cloud=False):
         self.memory.record("user", text)
@@ -104,5 +112,32 @@ def test_nothing_is_learned_while_busy():
         assert mem.commits == 0
         core._chat_lock.release()
         assert wait_for(lambda: mem.commits == 1)
+    finally:
+        core.close()
+
+
+def test_after_learning_the_local_brain_is_warmed_again():
+    mem = Memory()
+    mem.lines = 5
+    core = core_with(mem, quiet=0.0)
+    try:
+        assert wait_for(lambda: mem.commits == 1)
+        assert wait_for(lambda: core.agent.warmed == 1)  # its instructions and tools, read again
+        assert getattr(mem, "settled", 0) >= 1  # only after the memory server had finished
+        time.sleep(0.3)
+        assert core.agent.warmed == 1
+    finally:
+        core.close()
+
+
+def test_no_warm_up_when_claude_answers():
+    mem = Memory()
+    mem.lines = 5
+    core = core_with(mem, quiet=0.0)
+    core.agent.mode = "claude"
+    try:
+        assert wait_for(lambda: mem.commits == 1)
+        time.sleep(0.3)
+        assert core.agent.warmed == 0
     finally:
         core.close()
