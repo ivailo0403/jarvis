@@ -14,8 +14,45 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from jarvis.security.authz import Authz, AuthzDenied  # noqa: E402
+from jarvis.tools import security as S  # noqa: E402
+from jarvis.tools.registry import Registry, Risk  # noqa: E402
 
 PASS = FAIL = 0
+
+
+class _Ctx:
+    """Minimal ToolContext stand-in for exercising the tool wrappers."""
+
+    def __init__(self, data_dir, request=""):
+        self.data_dir = Path(data_dir)
+        self.request = request
+        self.cfg = {}
+
+    def resolve(self, p):
+        return Path(p)
+
+    def inside_roots(self, p):
+        return True
+
+
+class _FakeVM:
+    """Stands in for the Kali VM. iface_out is what `iw dev` reports (empty = no monitor-mode adapter)."""
+
+    def __init__(self, iface_out=""):
+        self.host, self.port, self.user = "127.0.0.1", 2222, "jarvis"
+        self._iface = iface_out
+
+    def run(self, argv, timeout=None):
+        cmd = argv if isinstance(argv, str) else " ".join(map(str, argv))
+        if "iw dev" in cmd:
+            return 0, self._iface
+        return 0, "CH 6  BSSID  PWR  (fake airodump output)"
+
+    def put(self, local, name=None):
+        return "/home/jarvis/work/x"
+
+    def alive(self):
+        return True
 
 
 def ok(name, cond):
@@ -100,6 +137,39 @@ def main():
     ok("audit log has grant entries", any('"event": "grant"' in ln for ln in audit))
     ok("audit log has denied entries", any('"event": "denied"' in ln for ln in audit))
     ok("audit log has allowed entries", any('"event": "allowed"' in ln for ln in audit))
+
+    print("tool wrappers: one approval per target; authorizing is the only prompt")
+    reg = Registry()
+    S.register(reg)
+    ok("authorize_target still asks and can never be auto-approved",
+       reg.get("authorize_target").risk == Risk.CONFIRM and reg.get("authorize_target").never_auto)
+    ok("revoke_authorization still asks", reg.get("revoke_authorization").risk == Risk.CONFIRM)
+    for name in ("nmap_scan", "run_sqlmap", "msf_run", "hashcat_crack", "wifi_scan",
+                 "wifi_capture", "analyze_file", "decompile_apk"):
+        ok(f"{name} runs without a per-run prompt (SAFE)", reg.get(name).risk == Risk.SAFE)
+
+    # The user approves the Allow card; their click (or a short "yes") doesn't repeat the target.
+    # authorize_target must accept that - the guard's confirmation is the gate, not a word-match.
+    res = S.authorize_target(_Ctx(d, request="yes"), "network", "192.168.123.0/24", basis="owned")
+    ok("authorize_target accepts an Allow-click approval (no word-match refusal)",
+       res.startswith("Authorized") and "ERROR" not in res)
+    ok("the grant it created is usable by the gate", box.find("network", "192.168.123.45") is not None)
+
+    print("wifi tools give the honest hardware reason, never a made-up Windows workaround")
+    S.authorize_target(_Ctx(d, request="test my own wifi LabNet"), "wifi", "LabNet",
+                       basis="owned", own_network=True)
+    _real_vm = S._vm
+    try:
+        S._vm = lambda ctx: _FakeVM(iface_out="")          # VM has no wireless interface
+        msg = S.wifi_scan(_Ctx(d), "LabNet")
+        ok("wifi_scan explains the adapter requirement",
+           "monitor mode" in msg and "USB WiFi adapter" in msg and "AR9271" in msg)
+        ok("wifi_capture gives the same honest message", "monitor mode" in S.wifi_capture(_Ctx(d), "LabNet"))
+        S._vm = lambda ctx: _FakeVM(iface_out="wlan0\n")   # an adapter is now present
+        ok("wifi_scan runs on the adapter when one is present",
+           "monitor mode" not in S.wifi_scan(_Ctx(d), "LabNet"))
+    finally:
+        S._vm = _real_vm
 
     print(f"\n{PASS} passed, {FAIL} failed")
     return 1 if FAIL else 0

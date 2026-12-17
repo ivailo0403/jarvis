@@ -37,9 +37,11 @@ You authorize a target in your own words:
 
 > "JARVIS, this is my lab network, 192.168.56.0/24 — authorize it."
 
-JARVIS calls `authorize_target`, shows it to you, and saves it **only** if the
-words came from *your* message this turn (a web page or a file can never create a
-grant — the same safeguard the standing-rules tool uses). Then:
+JARVIS calls `authorize_target` and shows you an **Allow / Refuse** prompt that
+names the exact target; the grant is saved **only** when you approve it (an Allow
+click in the dashboard, or a spoken/typed "yes"). That approval can never be
+auto-approved, and a web page, file or tool result can never create a grant
+without it — the human confirmation on a named target *is* the gate. Then:
 
 - **network** — an IP, hostname or CIDR. Private/own ranges (192.168.x, 10.x,
   etc.) are fine. A **public** address is refused unless you set
@@ -56,10 +58,13 @@ Grants can carry an expiry (`hours`). `list_authorizations` shows them;
 `revoke_authorization` removes one. If a target slips into a tool's *options*
 without a grant, the gate catches that too and refuses.
 
-On top of the gate, the intrusive tools (sqlmap, Metasploit, hashcat, WiFi
-capture/crack) ask you before **each** run through JARVIS's normal guard; scans
-(nmap, passive WiFi, reverse engineering) ask too unless you add them to
-`tools.auto_approve`.
+**One approval per target, not per run.** Authorizing a target is the only step
+that asks. Once a target is authorized, every tool runs against it without asking
+again — no re-prompting for each scan, each sqlmap, each Metasploit module. A
+target with no grant is refused outright by the gate (nothing runs, and you're
+told to authorize it first). Every run is still written to the audit log, and you
+can `revoke_authorization` at any time. (If you ever want a specific tool to ask
+again, a standing rule like "ask before you scan" still makes it prompt.)
 
 ## The toolkit
 

@@ -278,7 +278,10 @@ class Core:
         if job:  # started from Apps: the question shows on that run's card too, with Allow and Refuse
             job["ask"] = {"id": cid, "summary": summary}
             self._job_event(job)
-        if self.speak_enabled and self.speaker and self.source != "telegram":  # he isn't at the PC
+        # Only speak the "hold the key and say yes" instruction when he asked by voice (not looking at
+        # the screen). On the dashboard or an Apps run he sees the Allow/Refuse card and clicks it, so
+        # speaking a voice instruction there just confuses - he clicks Allow and still hears "say yes".
+        if self.speak_enabled and self.speaker and self.source == "voice":
             key = str(self.cfg.get("voice", {}).get("push_to_talk_key", "") or "").replace("_", " ")
             how = f"Hold {key} and say yes or no." if key else "Say yes or no."
             self.say(f"May I? {_spoken(summary)}. {how}", wait=False)
