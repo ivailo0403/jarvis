@@ -1,0 +1,160 @@
+# The ethical-hacking lab
+
+A real pentester's toolkit, built into JARVIS as a module, run inside an isolated
+Kali Linux virtual machine, with one rule standing in front of every action: you
+only ever touch targets that are **yours**, or that you hold **written permission**
+to test. The code enforces that; it is not a motto.
+
+This is for learning to defend and to test properly: your own network, your own
+devices, your own programs, and the legal practice labs made for this. Used that
+way it is powerful and completely above board.
+
+---
+
+## How it is put together
+
+```
+You  ─►  JARVIS (Windows)  ─►  authorization gate  ─►  Kali VM (isolated)  ─►  target
+                                   │                        │
+                            grants + audit log         nmap, sqlmap, msf,
+                          (data/security/)             hashcat, aircrack,
+                                                        r2, jadx, ghidra …
+```
+
+- **Everything runs inside the Kali VM.** JARVIS on Windows never runs an attack
+  tool itself; it reaches the VM over SSH (`jarvis/security/vm.py`). The VM is
+  isolated (its own host-only network plus NAT), so the host and your real work
+  are never in the blast radius.
+- **The authorization gate** (`jarvis/security/authz.py`) sits in front of every
+  tool. No grant for a target → nothing runs, and the refusal is logged.
+- **The audit log** `data/security/audit.jsonl` records every grant, every scan,
+  and every refusal, append-only. `data/security/grants.json` holds the active
+  authorizations.
+
+## The authorization gate (rules of engagement, in code)
+
+You authorize a target in your own words:
+
+> "JARVIS, this is my lab network, 192.168.56.0/24 — authorize it."
+
+JARVIS calls `authorize_target` and shows you an **Allow / Refuse** prompt that
+names the exact target; the grant is saved **only** when you approve it (an Allow
+click in the dashboard, or a spoken/typed "yes"). That approval can never be
+auto-approved, and a web page, file or tool result can never create a grant
+without it — the human confirmation on a named target *is* the gate. Then:
+
+- **network** — an IP, hostname or CIDR. Private/own ranges (192.168.x, 10.x,
+  etc.) are fine. A **public** address is refused unless you set
+  `basis = written-permission` and give a `permission_ref` (where the signed
+  authorization is kept). A public range wider than a `/24` is refused outright —
+  the lab is for named hosts and small owned ranges, never internet-wide sweeps.
+- **web** — a URL you own or are permitted to test (e.g. your own site, or DVWA).
+- **wifi** — must be marked `own_network`. Radio tools never run against a network
+  that is not yours.
+- **file** — a file on your PC (a program, firmware, APK) to reverse-engineer. The
+  path must be a real file inside your allowed folders.
+
+Grants can carry an expiry (`hours`). `list_authorizations` shows them;
+`revoke_authorization` removes one. If a target slips into a tool's *options*
+without a grant, the gate catches that too and refuses.
+
+**One approval per target, not per run.** Authorizing a target is the only step
+that asks. Once a target is authorized, every tool runs against it without asking
+again — no re-prompting for each scan, each sqlmap, each Metasploit module. A
+target with no grant is refused outright by the gate (nothing runs, and you're
+told to authorize it first). Every run is still written to the audit log, and you
+can `revoke_authorization` at any time. (If you ever want a specific tool to ask
+again, a standing rule like "ask before you scan" still makes it prompt.)
+
+## The toolkit
+
+| Tool | What it's for | JARVIS tool |
+|------|---------------|-------------|
+| **nmap** | Map a host/network: open ports, services, versions | `nmap_scan` |
+| **Metasploit** | Exploitation framework; run modules/resource scripts | `msf_run` |
+| **sqlmap** | Find and exploit SQL injection in a web app | `run_sqlmap` |
+| **hashcat** | Crack *your own* password hashes (test their strength) | `hashcat_crack` |
+| **aircrack-ng** | Test *your own* WiFi: capture a handshake, check the key | `wifi_scan`, `wifi_capture` |
+| **Wireshark / tshark** | Watch traffic on your own network | (in VM; GUI + `tshark`) |
+| **Burp Suite** | Web proxy for testing your own apps | (in VM, GUI) |
+| **radare2 / Cutter** | Reverse-engineer binaries | `analyze_file` |
+| **Ghidra** | Decompiler for your own programs/firmware | (in VM; `ghidra`) |
+| **jadx** | Decompile your own Android APKs | `decompile_apk` |
+
+Burp Suite, Wireshark's GUI, Cutter and Ghidra's GUI are driven inside the VM's
+desktop (open the VM window); the command-line tools are driven by JARVIS.
+
+**x64dbg** is a Windows debugger, so it lives on the Windows host, not in Kali —
+for stepping through your own `.exe` files. (Ghidra/radare2 cover static analysis
+in the VM.)
+
+## A learning track (start small, build up)
+
+1. **Foundations** — how TCP/IP, DNS, HTTP and TLS actually work; the Linux
+   command line. Scan your *own* lab network with nmap and read what it tells you.
+2. **Web** — the OWASP Top 10 on **DVWA** (installed in the VM) and the free
+   **PortSwigger Web Security Academy** labs. Then `run_sqlmap` against DVWA.
+3. **Exploitation** — Metasploitable / HackTheBox / TryHackMe boxes: enumerate,
+   find a weakness, get a shell, understand *why* it worked and how to fix it.
+4. **Passwords** — make your own hashes, crack them with hashcat, learn what makes
+   a password actually strong.
+5. **Your own WiFi** — capture your own handshake, test your passphrase (needs a
+   monitor-mode USB adapter — see below).
+6. **Reverse engineering** — your own small programs and CrackMe challenges with
+   radare2, Ghidra and jadx.
+7. **Defense** — read the logs, spot the scans you just ran, learn to harden.
+
+### Legal practice targets (point the tools here, not at strangers)
+
+- **DVWA** — installed in your VM by the provisioner (`http://127.0.0.1:8080`).
+- **PortSwigger Web Security Academy** — free, in-browser, made to be attacked.
+- **TryHackMe**, **Hack The Box**, **VulnHub** — purpose-built vulnerable machines
+  and guided rooms. These are yours to attack by design.
+- **OverTheWire**, **PicoCTF**, **Root-Me** — wargames and CTFs.
+
+## Setup (the one-time steps you run)
+
+1. `powershell -ExecutionPolicy Bypass -File scripts\security_lab\install_kali_vm.ps1`
+   — installs VirtualBox if needed, downloads and **checksum-verifies** the
+   official Kali image, imports it isolated, makes JARVIS's SSH key.
+2. Inside the VM once: `sudo bash provision_kali.sh "<paste the .pub key>"` —
+   makes the `jarvis` user, installs the toolkit, sets up DVWA.
+3. In `config.yaml`: fill the `security.vm:` block (host `127.0.0.1`, port `2222`,
+   user `jarvis`, key `data/security/kali_id_ed25519` — the installer prints these).
+   That's all it takes to turn the lab on; the tools are already on the dashboard.
+4. Say "check the lab" → `lab_status` should list every tool as installed.
+
+## Using it — on the dashboard, or through JARVIS
+
+The lab has its own screen: **Apps → Security lab**. From there, by hand and without
+talking to JARVIS, you can check the lab, see and add your authorized targets, and
+run any tool from a form. The intrusive ones show an **Allow / Refuse** card before
+they run, exactly as when JARVIS runs them, and everything is logged. You can also
+just tell JARVIS ("scan my lab network", "test my site for SQL injection") and it
+uses the same gated tools. And the Kali VM is a full Linux desktop you can open and
+drive yourself — Burp, Wireshark, Metasploit, all of it, hands-on.
+
+The tools appear on the dashboard as soon as the module is on (it is, by default —
+add `security` to `tools.disabled` in config to hide it). Until the VM is set up and
+`security.vm.host` is filled in, each tool politely says the lab isn't installed yet.
+
+## Out of scope — on purpose, for good
+
+These act on **other people** or on **the airwaves**, so "your own use" doesn't
+exist for them. The module never builds or runs them:
+
+- **RF / WiFi jammers** or any deauth-as-denial-of-service.
+- **People-OSINT / tracking** (holehe, toutatis, username/people scanners) — profiling a person.
+- **Remote-access trojans / backdoors** (Stitch and the like).
+- **Keystroke or screen eavesdropping / TEMPEST**.
+
+WiFi tools are for *your own network only*, and the gate enforces it.
+
+## WiFi hardware note
+
+`airodump-ng`/`aircrack-ng` need a USB WiFi adapter that supports **monitor mode**
+(e.g. an Atheros AR9271 or a Realtek RTL8812AU adapter), passed through to the VM
+(VirtualBox Extension Pack + a USB filter). A built-in PC/laptop WiFi card usually
+cannot do monitor mode inside a VM. The `wifi_*` tools exist and are gated; they
+need that adapter to actually capture. This is the one piece of extra hardware the
+lab wants — everything else is software.

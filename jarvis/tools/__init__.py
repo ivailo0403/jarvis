@@ -3,7 +3,7 @@ from .registry import Registry, Risk, Tool, ToolContext
 
 
 NEWER = ("contacts", "mail", "messages", "business", "phone", "workshop", "upscayl", "obs", "music", "audiobooks", "openscad",
-         "sketch", "sync")
+         "sketch", "sync", "security")
 # Each module with its own Apps screen; status(ctx) feeds the screen (GET /api/x/<name>).
 SCREEN_MODULES = ("workshop", "upscayl", "obs", "music", "audiobooks", "openscad", "sketch", "sync")
 
@@ -74,6 +74,10 @@ def build_registry(cfg: dict) -> Registry:
         from . import cad
 
         cad.register(reg, cfg)
+    if "security" in enabled:  # the ethical-hacking lab (its own Apps screen). Tools refuse until the Kali VM is set up.
+        from . import security
+
+        security.register(reg)
     if (cfg.get("mcp") or {}).get("servers"):  # plug-ins from MCP servers
         from . import mcp_client
 

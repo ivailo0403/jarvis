@@ -31,6 +31,12 @@ DEFAULTS: dict = {
               "auto_approve": ["open_app", "close_app", "type_text", "press_keys", "mouse_click", "list_dir",
                                "read_file", "search_files", "write_file", "make_dir", "move_path"]},
     "browser": {"channel": "chrome", "headless": False},  # channel: chrome | msedge
+    # The ethical-hacking lab (jarvis/tools/security.py). Its tools show on the dashboard but
+    # refuse to run until the Kali VM is set up (scripts/security_lab) and security.vm.host is
+    # filled in. Every scan is gated by the authorization gate and logged (data/security/).
+    "security": {"vm": {"host": "", "port": 22, "user": "jarvis",
+                        "key": "data/security/kali_id_ed25519",
+                        "workspace": "/home/jarvis/work", "connect_timeout": 10}},
     "apps": {"aliases": {}},
     "voice": {
         "stt": {"model": "large-v3-turbo", "device": "auto", "language": "en"},
