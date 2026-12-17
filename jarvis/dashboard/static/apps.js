@@ -891,7 +891,7 @@ SCREENS.business = tools => {
         h("div", { class: "bchips" }, h("span", { class: "bst " + cls }, st), h("span", { class: "bst " + (a.connected ? "on" : "") }, a.connected ? "Connected" : "Not connected")),
         h("div", { class: "acts" },
           btn(B.open === a.id ? "Close" : "Open screen", () => { B.open = B.open === a.id ? null : a.id; paint(); if (B.open) detail.scrollIntoView({ block: "start" }); }, "sm go"),
-          a.running || !a.stack ? btn("Open in browser", () => run("open_web", { url: a.url }, { wait: 10, quiet: true }), "sm") : null,
+          (a.running || !a.stack) && a.url ? btn("Open in browser", () => run("open_web", { url: a.id === "shopify" ? a.url + "/admin" : a.url }, { wait: 10, quiet: true }), "sm") : null,
           a.stack && a.running ? btn("Stop", () => server(a, "stop"), "sm") : null,
           a.stack && !a.running && (a.installed || a.id !== "akaunting") ? btn(a.installed ? "Start" : "Install and start", () => server(a, "start"), "sm") : null,
           a.id === "akaunting" && !a.installed ? btn("Set up", () => { B.open = a.id; paint(); detail.scrollIntoView({ block: "start" }); }, "sm") : null));
@@ -922,7 +922,7 @@ SCREENS.business = tools => {
     box.append(card(a.title + ": first steps", note(a.first), h("p", { class: "anote" }, "Docs: ", h("span", { class: "mono" }, a.docs))));
     const keyIn = inp("key", { type: "password", autocomplete: "new-password", placeholder: a.connected ? "saved: paste a new one to change it" : "paste it here" });
     const extra = [];
-    if (a.fields.includes("user")) extra.push(fld(a.auth === "token" ? "API user name" : "User (your login)", inp("user", { value: a.user })));
+    if (a.fields.includes("user")) extra.push(fld(a.auth === "token" ? "API user name" : a.auth === "shopify" ? "Client ID" : "User (your login)", inp("user", { value: a.user })));
     if (a.fields.includes("db")) extra.push(fld("Database name", inp("db", { value: a.db, placeholder: "the one you made in Odoo" })));
     if (a.fields.includes("account_id")) extra.push(fld("Account number", inp("account_id", { value: a.account_id, inputmode: "numeric" }), "Fills itself in"));
     if (a.fields.includes("company_id")) extra.push(fld("Company number", inp("company_id", { value: a.company_id || "1", inputmode: "numeric" })));
@@ -931,8 +931,8 @@ SCREENS.business = tools => {
       say(`Checking ${a.title}…`);
       try { await api("/api/business", { app: a.id, ...v }); keyIn.value = ""; say(`${a.title} is connected. JARVIS can use it now.`); refresh(); }
       catch (err) { say(err.message, true); }
-    } }, fld("Address", inp("url", { value: a.url, inputmode: "url" }), a.stack ? "This PC's copy, or the app's cloud address" : ""),
-      a.auth !== "none" ? fld(a.auth === "basic" ? "Password" : "API key", keyIn) : null, ...extra,
+    } }, fld("Address", inp("url", { value: a.url, inputmode: "url", placeholder: a.id === "shopify" ? "https://your-shop.myshopify.com" : "" }), a.stack ? "This PC's copy, or the app's cloud address" : ""),
+      a.auth !== "none" ? fld(a.auth === "basic" ? "Password" : a.auth === "shopify" ? "Client secret (or shpat_ token)" : "API key", keyIn) : null, ...extra,
       h("div", { class: "acts" }, h("button", { class: "ib go", type: "submit" }, a.connected ? "Save and check" : "Connect"),
         a.connected ? btn("Forget the key", async () => { try { await api("/api/business", { app: a.id, forget: true }); say(`${a.title}'s key is gone.`); refresh(); } catch (err) { say(err.message, true); } }, "sm") : null));
     box.append(card("Connect " + a.title, note(a.key_where), conn));

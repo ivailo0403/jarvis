@@ -1,6 +1,6 @@
 # Business apps
 
-JARVIS works with nine open-source business apps. Each one runs on this PC in Docker (only this PC can
+JARVIS works with nine open-source business apps and your Shopify shop. Each one runs on this PC in Docker (only this PC can
 reach it, on 127.0.0.1) or in the app's own cloud. **Apps > Business** in the dashboard starts and stops
 them, connects them, shows what's inside, and runs any API call by hand. JARVIS uses them through three
 tools: `business_apps`, `business_call` and `business_server`.
@@ -16,6 +16,7 @@ tools: `business_apps`, `business_call` and `business_server`.
 | Postiz | Plan and publish social media posts | http://localhost:4007 | Public API key (Settings) |
 | n8n | Automations | http://localhost:5678 | API key (Settings > n8n API) |
 | OpenHands | AI software engineer | http://localhost:3000 | none (installed with `uv tool install openhands`) |
+| Shopify | Your online shop: orders, products, customers | https://your-shop.myshopify.com (cloud) | Dev Dashboard app: Client ID + Client secret (JARVIS buys a 24-hour token itself), or an older `shpat_` token |
 
 ## Your steps (accounts and logins)
 
@@ -29,7 +30,8 @@ tools: `business_apps`, `business_call` and `business_server`.
 ## How JARVIS decides
 
 - Reading, creating and changing records run at once.
-- Deleting (DELETE, Odoo `unlink`, listmonk `.../delete`) always asks first.
+- Deleting (DELETE, Odoo `unlink`, listmonk `.../delete`, Shopify `...Delete`) always asks first.
+- In Shopify, refunds, captures, payments and cancellations always ask, whatever you said.
 - Sending to customers or the public (Chatwoot replies, listmonk campaigns, Postiz posts, Mautic emails,
   Odoo mails/quotes) runs at once when you asked for it ("reply to Maria...", "publish the post"),
   otherwise it asks.

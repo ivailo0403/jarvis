@@ -144,6 +144,23 @@ APPS: dict[str, dict[str, Any]] = {
         "looks": [["Workflows", "GET", "workflows", None], ["Recent runs", "GET", "executions?limit=20", None]],
         "docs": "https://docs.n8n.io/api/",
     },
+    "shopify": {
+        "title": "Shopify", "what": "Your online shop: orders, products, customers", "port": 0, "auth": "shopify",
+        "api": "/admin/api/2026-10", "fields": ["user"], "stack": False,
+        "test": ("POST", "graphql.json", {"query": "query { shop { name currencyCode } }"}), "secrets": [],
+        "key_where": "Address: https://<your-shop>.myshopify.com. In Shopify's Dev Dashboard (dev.shopify.com): create an app, "
+                     "pick the scopes (read_orders, read_products, read_customers; write_ ones to change things), release it, "
+                     "install it on your shop, then copy its Client ID (user) and Client secret (key). An older shpat_ token works too.",
+        "first": "Nothing to install: it's Shopify's cloud. Make the app in the Dev Dashboard (your login).",
+        "howto": "GraphQL only: POST graphql.json {\"query\": \"query { orders(first: 20, reverse: true) { nodes { name createdAt "
+                 "displayFinancialStatus totalPriceSet { shopMoney { amount currencyCode } } } } }\"}. Products: products(first: 20) "
+                 "{ nodes { title totalInventory status } }. Customers: customers(first: 20) { nodes { displayName email } }. "
+                 "Changes are mutations (productUpdate, inventoryAdjustQuantities...). Refunds, captures and cancellations always ask.",
+        "looks": [["Latest orders", "POST", "graphql.json", {"query": "query { orders(first: 20, sortKey: CREATED_AT, reverse: true) { nodes { name createdAt displayFinancialStatus displayFulfillmentStatus totalPriceSet { shopMoney { amount currencyCode } } customer { displayName } } } }"}],
+                  ["Products", "POST", "graphql.json", {"query": "query { products(first: 30, sortKey: UPDATED_AT, reverse: true) { nodes { title status totalInventory vendor } } }"}],
+                  ["Customers", "POST", "graphql.json", {"query": "query { customers(first: 30, sortKey: UPDATED_AT, reverse: true) { nodes { displayName email phone numberOfOrders } } }"}]],
+        "docs": "https://shopify.dev/docs/api/admin-graphql",
+    },
     "openhands": {
         "title": "OpenHands", "what": "An AI software engineer that writes and runs code", "port": 3000, "auth": "none",
         "api": "/api", "test": ("GET", "/", None), "secrets": [], "stack": False,
@@ -164,6 +181,7 @@ DESTRUCTIVE = re.compile(r"(^|[/.])(delete|unlink|destroy|purge|remove|blocklist
 # Values for an app's first start that came from the Business screen (Akaunting's admin login): held in
 # memory for that one start, never written to disk or shown to the model.
 FIRST_ENV: dict[str, dict[str, str]] = {}
+SHOPIFY_TOKENS: dict[str, tuple[str, float]] = {}  # shop address -> (24-hour token, when it ends), memory only
 
 
 class BusinessError(Exception):
@@ -203,10 +221,21 @@ def outward(app: str, method: str, path: str, body: Any) -> bool:
         return bool(re.search(r"(message_post|send|mail)", meth))
     if app == "akaunting":
         return bool(re.search(r"(^|/)(send|emails?)(/|$)", p))
+    if app == "shopify":
+        q = str(b.get("query", ""))
+        return bool(re.search(r"^\s*mutation\b", q, re.I)) and bool(
+            re.search(r"notifyCustomer\s*:\s*true|InvoiceSend|SendInvite|sendAccountInvite|emailSend|\bsend\w*\s*\(", q, re.I))
     return False
 
 
-def destructive(app: str, method: str, path: str) -> bool:
+SHOPIFY_ASK = re.compile(r"\b\w*(delete|cancel|refund|capture|charge|payment|transaction|close|void)\w*\s*\(", re.I)
+
+
+def destructive(app: str, method: str, path: str, body: Any = None) -> bool:
+    if app == "shopify" and isinstance(body, dict):
+        q = str(body.get("query", ""))
+        if re.search(r"^\s*mutation\b", q, re.I) and SHOPIFY_ASK.search(q):
+            return True  # deleting, cancelling and anything that moves money always asks
     return method.upper() == "DELETE" or bool(DESTRUCTIVE.search(path.split("?", 1)[0]))
 
 
@@ -250,7 +279,8 @@ class Business:
         return bool(s.get("url")) and (APPS[app]["auth"] == "none" or bool(self._key(app)))
 
     def default_url(self, app: str) -> str:
-        return f"http://localhost:{APPS[app]['port']}"
+        port = APPS[app]["port"]
+        return f"http://localhost:{port}" if port else ""  # cloud-only apps (Shopify) have no address until connected
 
     def url(self, app: str) -> str:
         return (self.settings(app).get("url") or self.default_url(app)).rstrip("/")
@@ -281,6 +311,8 @@ class Business:
             return {"error": "Paste the API key. " + spec["key_where"]}
         if spec["auth"] in ("basic", "token") and not user.strip():
             return {"error": "Fill in the user too. " + spec["key_where"]}
+        if spec["auth"] == "shopify" and not key.startswith("shp") and not user.strip():
+            return {"error": "Fill in the app's Client ID too (the key is its Client secret)."}
         s = {"url": url, "user": user.strip(), "account_id": str(account_id).strip(), "db": db.strip(),
              "company_id": str(company_id).strip() or ("1" if app == "akaunting" else "")}
         if check:
@@ -336,9 +368,39 @@ class Business:
             h["Authorization"] = key
         elif auth.startswith("header:"):
             h[auth.split(":", 1)[1]] = key
+        elif auth == "shopify":
+            h["X-Shopify-Access-Token"] = self._shopify_token(s, key)
         if app == "odoo" and s.get("db"):
             h["X-Odoo-Database"] = s["db"]
         return h
+
+    def _shopify_token(self, s: dict[str, Any], key: str) -> str:
+        """A Dev Dashboard app's Client ID + secret buy a 24-hour token (client credentials grant); an old
+        custom app's shpat_ token is used as it is. Tokens are kept in memory only."""
+        import httpx
+
+        if key.startswith("shp") or not s.get("user"):
+            return key
+        shop = s["url"].rstrip("/")
+        token, until = SHOPIFY_TOKENS.get(shop, ("", 0.0))
+        if token and time.time() < until - 300:
+            return token
+        try:
+            with httpx.Client(timeout=self.timeout, transport=self.transport, follow_redirects=False) as c:
+                r = c.post(shop + "/admin/oauth/access_token",
+                           data={"grant_type": "client_credentials", "client_id": s["user"], "client_secret": key})
+        except httpx.HTTPError as e:
+            raise BusinessError(f"Couldn't reach Shopify for a token: {type(e).__name__}.")
+        try:
+            d = r.json()
+        except ValueError:
+            d = {}
+        if r.status_code >= 400 or not d.get("access_token"):
+            why = d.get("error_description") or d.get("error") or f"status {r.status_code}"
+            raise BusinessError(f"Shopify didn't give a token ({why}). Check the Client ID and secret, and that the app "
+                                "is installed on this shop (same organization).")
+        SHOPIFY_TOKENS[shop] = (d["access_token"], time.time() + float(d.get("expires_in") or 86399))
+        return d["access_token"]
 
     def _full_url(self, app: str, s: dict[str, Any], path: str) -> str:
         spec, base = APPS[app], s["url"].rstrip("/")
@@ -394,7 +456,7 @@ class Business:
     def call(self, app: str, method: str, path: str, body: Any = None, query: dict | None = None) -> tuple[int, Any]:
         if app not in APPS:
             raise BusinessError(f"There's no business app called {app}. The apps: {', '.join(APPS)}.")
-        if not self.connected(app):
+        if not self.connected(app) or not self.settings(app).get("url"):
             raise BusinessError(f"{APPS[app]['title']} isn't connected yet: open Apps > Business > {APPS[app]['title']} "
                                 "and paste its API key. " + APPS[app]["key_where"])
         return self._request(app, self.settings(app), self._key(app), method, path, body, query)
@@ -700,7 +762,7 @@ def _call_risk(args: dict, ctx: ToolContext) -> Risk:
         body = _body(args.get("body"))
     except BusinessError:
         body = None
-    if destructive(app, method, path):
+    if destructive(app, method, path, body):
         return Risk.CONFIRM
     if outward(app, method, path, body):
         return Risk.SAFE if OUTWARD_WORDS.search(getattr(ctx, "request", "") or "") else Risk.CONFIRM

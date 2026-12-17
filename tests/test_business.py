@@ -266,6 +266,7 @@ def test_no_docker_says_how_to_get_it(world, monkeypatch):
         biz.server("twenty", "start")
     st = biz.status()
     assert st["docker"] is False and {a["id"] for a in st["apps"]} == set(B.APPS)
+    assert "isn't run by" in biz.server("shopify", "start")
     assert "isn't run by" in biz.server("openhands", "start")
 
 
@@ -318,3 +319,38 @@ def test_the_shell_cant_read_the_business_secrets():
     for cmd in (r"type data\business\n8n.env", "cat data/business.json", r"Get-Content data\connections\odoo.key"):
         assert re.search(SECRET_SHELL, cmd, re.I), cmd
     assert not re.search(SECRET_SHELL, "docker compose -p jarvis-n8n ps", re.I)
+
+
+def test_shopify_buys_a_day_token_and_money_moves_always_ask(tmp_path):
+    seen = []
+
+    def shop(req: httpx.Request) -> httpx.Response:
+        seen.append(req)
+        if req.url.path == "/admin/oauth/access_token":
+            form = dict(x.split("=", 1) for x in req.content.decode().split("&"))
+            if form == {"grant_type": "client_credentials", "client_id": "cid", "client_secret": "csecret"}:
+                return httpx.Response(200, json={"access_token": "day-token", "scope": "read_orders", "expires_in": 86399})
+            return httpx.Response(400, json={"error": "invalid_client"})
+        if req.headers.get("x-shopify-access-token") != "day-token":
+            return httpx.Response(401, json={"errors": "[API] Invalid API key or access token"})
+        return httpx.Response(200, json={"data": {"orders": {"nodes": [{"name": "#1001", "displayFinancialStatus": "PAID"}]}}})
+
+    B.SHOPIFY_TOKENS.clear()
+    biz = B.Business(tmp_path / "data", transport=httpx.MockTransport(shop), is_windows=False)
+    assert "Client ID" in biz.connect("shopify", "https://hameleon-test.myshopify.com", "csecret")["error"]
+    assert "invalid_client" in biz.connect("shopify", "https://hameleon-test.myshopify.com", "wrong", user="cid")["error"]
+    assert biz.connect("shopify", "https://hameleon-test.myshopify.com", "csecret", user="cid")["connected"]
+    code, data = biz.call("shopify", "POST", "graphql.json", {"query": "query { orders(first: 1) { nodes { name } } }"})
+    assert code == 200 and data["data"]["orders"]["nodes"][0]["name"] == "#1001"
+    assert seen[-1].url.path == "/admin/api/2026-10/graphql.json"
+    assert sum(r.url.path.endswith("access_token") for r in seen) == 2  # the token is reused, not bought per call
+    reg = build_registry({})
+    risk = lambda q, words="": reg.get("business_call").risk_for(  # noqa: E731
+        {"app": "shopify", "method": "POST", "path": "graphql.json", "body": {"query": q}}, ctx_for(tmp_path, words))
+    assert risk("query { orders(first: 5) { nodes { name } } }") == Risk.SAFE
+    assert risk("mutation { productUpdate(product: {id: \"gid://shopify/Product/1\", title: \"Paint 5 L\"}) { product { id } } }") == Risk.SAFE
+    assert risk("mutation { refundCreate(input: {orderId: \"gid://shopify/Order/1\"}) { refund { id } } }", "refund order 1001") == Risk.CONFIRM
+    assert risk("mutation { orderCancel(orderId: \"gid://shopify/Order/1\", reason: OTHER, refund: false, restock: true) { job { id } } }") == Risk.CONFIRM
+    assert risk("mutation { productDelete(input: {id: \"gid://shopify/Product/1\"}) { deletedProductId } }") == Risk.CONFIRM
+    assert risk("mutation { draftOrderInvoiceSend(id: \"gid://shopify/DraftOrder/1\") { draftOrder { id } } }") == Risk.CONFIRM
+    assert risk("mutation { draftOrderInvoiceSend(id: \"gid://shopify/DraftOrder/1\") { draftOrder { id } } }", "send Petar the invoice") == Risk.SAFE

@@ -74,7 +74,7 @@ of reinventing them.
 - Daily briefing (built): date, weather at home, today's reminders; spoken by itself at a set time
 - Links to Agent OS (your tracking platform): on hold, you asked to leave it for now
 - Store helpers (built): exact calculator, material amounts rounded to packs, customer offers
-  as Word files. Orders from the online shop come with the account apps below
+  as Word files. Orders from the online shop: Shopify on the Business screen (v6)
 
 ## v5: people (built)
 - Email from your own mailbox (IMAP and SMTP): list, Gmail-style search, read (HTML turned into
@@ -87,7 +87,8 @@ of reinventing them.
 
 ## v6: business apps (built)
 - Odoo (stock and orders), Twenty (customers), Akaunting (books), Chatwoot (one inbox), Mautic and
-  listmonk (marketing, newsletters), Postiz (social posts), n8n (automations), OpenHands (coding jobs)
+  listmonk (marketing, newsletters), Postiz (social posts), n8n (automations), OpenHands (coding jobs),
+  and the Shopify shop (orders, products, customers; refunds and cancellations always ask)
 - Each runs on this PC in Docker from its official compose file (127.0.0.1 only, no start at boot)
   or in its own cloud; Apps > Business starts, stops, connects and looks inside; JARVIS calls their
   APIs with business_call. Deleting asks; sending to customers runs when you asked for it
