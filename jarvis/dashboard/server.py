@@ -114,6 +114,7 @@ class Dashboard:
             "booting": core is None, "boot_note": self.boot_note, "boot_error": self.boot_error,
             "state": "idle", "speak": False, "voice_ready": False, "voice_note": "", "last_seconds": None,
             "pending": [], "started": self.started, "memory": "", "memory_note": "", "memory_warn": False,
+            "page": self.static_version(),  # an open page from an older build sees this and reloads itself
         }
         from .. import autostart
 

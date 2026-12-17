@@ -94,6 +94,14 @@ def test_page_carries_the_token_and_safe_headers(dash):
     assert r.headers["X-Frame-Options"] == "DENY" and "default-src 'self'" in r.headers["Content-Security-Policy"]
 
 
+def test_an_open_page_knows_its_build_and_sees_a_newer_one(dash):
+    page = httpx.get(dash.url).text
+    built = dash.static_version()
+    assert f'const PAGE_V = "{built}"' in page and "__V__" not in page
+    assert dash.client.get("/api/status").json()["page"] == built
+    assert dash.client.get("/api/state").json()["page"] == built
+
+
 def test_api_needs_the_token(dash):
     assert httpx.get(dash.url + "api/state").status_code == 401
     assert httpx.post(dash.url + "api/chat", json={"text": "hi"}).status_code == 401

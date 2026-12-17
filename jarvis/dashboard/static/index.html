@@ -333,6 +333,7 @@ main{display:grid;grid-template-columns:300px minmax(0,1fr) 370px;gap:16px;paddi
 <script>
 "use strict";
 const TOKEN = "__TOKEN__";
+const PAGE_V = "__V__";  // the build this page came from
 const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
 const S = { state: "idle", services: [], vitals: null, changing: false, speak: false, voice_ready: false, voice_note: "",
@@ -660,6 +661,10 @@ async function poll() {
 async function boot() {
   try {
     const st = await api("/api/state");
+    if (st.page && st.page !== PAGE_V && sessionStorage.getItem("jarvisPage") !== st.page) {
+      // JARVIS came back with newer screens (an update and a restart): load them, once.
+      sessionStorage.setItem("jarvisPage", st.page); location.reload(); return;
+    }
     Object.assign(S, st);
     $("log").textContent = "";
     (st.transcript || []).forEach(addMessage);
