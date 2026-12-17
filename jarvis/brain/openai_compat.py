@@ -93,6 +93,23 @@ class OpenAICompatBrain:
         self.think = think
         self.vision = vision  # the server was started with the model's vision part (--mmproj)
         self._http = httpx.Client(timeout=timeout, headers={"Authorization": f"Bearer {api_key}"})
+        self._ctx: int | None = None  # the server's window in tokens, once known
+
+    def context_size(self) -> int:
+        """How many tokens one request may hold: llama-server says so at /props (its -c, per slot).
+        Until it answers, the configured num_ctx, else 16384."""
+        if self._ctx is None:
+            root = self.base_url[:-3] if self.base_url.endswith("/v1") else self.base_url
+            try:
+                r = self._http.get(f"{root}/props", timeout=3)
+                if r.status_code == 200:
+                    d = r.json()
+                    n = int((d.get("default_generation_settings") or {}).get("n_ctx") or d.get("n_ctx") or 0)
+                    if n > 0:
+                        self._ctx = n
+            except Exception:
+                pass
+        return self._ctx or int(self.options.get("num_ctx") or 0) or 16384
 
     def available(self) -> bool:
         try:
@@ -142,5 +159,8 @@ class OpenAICompatBrain:
         except httpx.HTTPError as e:
             raise BrainError(f"Can't reach the model server at {self.base_url}. Restart JARVIS, or see data/logs/brain.log ({e})") from e
         if r.status_code >= 400:
+            m = re.search(r'"n_ctx"\s*:\s*(\d+)', r.text)
+            if m:  # "request exceeds the available context size": now we know the window for sure
+                self._ctx = int(m.group(1))
             raise BrainError(f"Model server error {r.status_code}: {r.text[:300]}")
         return r.json()

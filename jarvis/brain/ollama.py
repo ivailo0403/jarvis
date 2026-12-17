@@ -77,6 +77,9 @@ class OllamaBrain:
         self.think = think
         self._http = httpx.Client(timeout=timeout)
 
+    def context_size(self) -> int:
+        return int(self.options.get("num_ctx") or 0) or 8192
+
     def available(self) -> bool:
         try:
             r = self._http.get(f"{self.host}/api/tags", timeout=3)

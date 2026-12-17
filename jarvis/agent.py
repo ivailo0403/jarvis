@@ -10,12 +10,13 @@ import re
 import time
 from typing import Any, Callable
 
-from . import journal, settings, usage
+from . import journal, settings, toolpick, usage
 from .journal import Diary, Skills, worked_steps
 from .shrink import noisy, shrink
 from .brain import Brain, BrainError
 from .memory import Memory
 from .tools import Guard, Registry, ToolContext
+from .tools.registry import Tool, params
 from .tools.browser import BROWSER, STUB
 
 log = logging.getLogger(__name__)
@@ -74,6 +75,18 @@ class Agent:
         self.last_meter: dict[str, Any] | None = None
         if self.usage is not None and registry.get("usage_report") is None:
             usage.register(registry, self.usage)
+        # The local brain sees only the tools that fit this request (see toolpick): these say which.
+        self.last_tools: set[str] = set()  # used for the previous question; shown again for a follow-up
+        self.last_request = ""
+        self.shown: list[Any] = []  # the tool list the local brain gets in this request
+        if registry.get("more_tools") is None:
+            registry.add(Tool(
+                "more_tools",
+                "Find tools you weren't shown for this request (mail, calls, WhatsApp, video editing, pictures, "
+                "3D, the shop, business apps, the security lab, plug-ins...). Say what you need to do; the "
+                "matching tools are added for your next step.",
+                params(["what"], what={"type": "string", "description": "what you need to do, in a few words"}),
+                lambda ctx, what: self._more_tools(what)))
 
     def set_brain(self, mode: str | None = None, model: str | None = None) -> dict[str, Any]:
         """Switch brains (from the dashboard or /brain). Remembered across restarts."""
@@ -231,7 +244,9 @@ class Agent:
         self.history.append({"role": "user", "content": self._context(text) + text})
         self.memory.record("user", text)
         system = {"role": "system", "content": self._system()}
-        tools = self.registry.specs()
+        tools = self.registry.specs()  # Claude gets them all
+        self.shown = self._local_tools(text, tools)  # the local brain gets what fits its window
+        shrunk = False  # already sent again smaller once, after "too big for the context"
 
         answer = ""
         worked = False  # True only when the brain gave a final answer (not stuck, offline or out of steps)
@@ -251,16 +266,27 @@ class Agent:
             force = nudged and not _used_tools(self.history[start + 1:]) and getattr(brain, "can_require_tool", False)
             asked = time.monotonic()
             try:
+                showing = tools if brain is self.cloud else self.shown
                 with _thinking(brain, loops.idle >= THINK_AFTER):
-                    reply = (brain.chat([system, *self.history], tools, require_tool=True) if force
-                             else brain.chat([system, *self.history], tools))
+                    reply = (brain.chat([system, *self.history], showing, require_tool=True) if force
+                             else brain.chat([system, *self.history], showing))
                 meter.brain(time.monotonic() - asked, reply.usage, getattr(brain, "model", "") or getattr(brain, "label", ""))
             except BrainError as e:
+                if brain is self.brain and not shrunk and _too_big(e):
+                    # Over the local model's window: send it again with fewer tools and only this question.
+                    shrunk = True
+                    log.warning("local request too big, sending it smaller: %s", e)
+                    self.shown = self._local_tools(text, tools, share=toolpick.SHARE / 2)
+                    if start > 0:
+                        self.history = self.history[start:]
+                        start = 0
+                    self._trim(final=False)
+                    continue
                 if mode == "auto" and brain is self.brain and cloud_ready:
                     brain = self.cloud
                     self.on_tool("brain", f"Local brain unavailable, using {self.cloud.label}")
                     continue
-                answer = f"My brain is offline: {e}"
+                answer = (TOO_BIG if brain is self.brain and _too_big(e) else f"My brain is offline: {e}")
                 break
             self.answered_by = getattr(brain, "label", "") or "local"
             if not reply.tool_calls:
@@ -355,8 +381,29 @@ class Agent:
         except Exception as e:  # the meter never costs an answer
             log.warning("usage meter: %s", e)
         self._note(text, answer, self.history[start:], worked, time.monotonic() - began)
+        self.last_tools = {c.name for m in self.history[start:] for c in (m.get("tool_calls") or [])
+                           if c.name != "more_tools"}
+        self.last_request = text
         self._trim()
         return answer
+
+    def _local_tools(self, text: str, specs: list[Any], share: float = toolpick.SHARE) -> list[Any]:
+        """The tools the local brain is shown for this request: the core plus what matches, within
+        its window (see toolpick). Unknown window: 16,384 tokens."""
+        size = getattr(self.brain, "context_size", None)
+        try:
+            window = int(size()) if size else 16384
+        except Exception:
+            window = 16384
+        budget = toolpick.budget_for(window, share)
+        return toolpick.pick(specs, text, budget, keep=self.last_tools, earlier=self.last_request)
+
+    def _more_tools(self, what: str) -> str:
+        found = toolpick.find(self.registry.specs(), what, shown=[s.name for s in self.shown])
+        if not found:
+            return "No other tools match that. Use the ones you have, or tell the user it can't be done."
+        self.shown = self.shown + found  # Claude already has everything; the local brain gets these next step
+        return "Added for your next step: " + "; ".join(f"{s.name}: {s.description[:120]}" for s in found)
 
     def _note(self, ask: str, answer: str, steps: list[dict[str, Any]], worked: bool, seconds: float) -> None:
         """Write the request in the diary, and keep its method if it worked. Never fails the answer."""
@@ -411,7 +458,7 @@ class Agent:
             return False
         began = time.monotonic()
         ok = warm([{"role": "system", "content": self._system()}, {"role": "user", "content": "Hello"}],
-                  self.registry.specs())
+                  self._local_tools("", self.registry.specs()))
         log.info("brain warm-up %s in %.1f s", "done" if ok else "failed", time.monotonic() - began)
         return ok
 
@@ -518,6 +565,16 @@ def _needs_tool(request: str, answer: str, steps: list[dict[str, Any]]) -> bool:
     if _used_tools(steps):
         return False
     return _claims(answer) or bool(ACT.search(request) or FRESH.search(request))
+
+
+TOO_BIG = ("That was more than the local brain can read at once, sir, even after I cut it down. Ask me in "
+           "smaller steps, or switch the brain to Auto, where Claude takes over when this happens.")
+
+
+def _too_big(e: Exception) -> bool:
+    """The local model server refused the request as longer than its window."""
+    t = str(e).lower()
+    return "exceed_context_size" in t or "context size" in t or "context length" in t or "n_ctx" in t
 
 
 def _used_tools(steps: list[dict[str, Any]]) -> bool:

@@ -105,6 +105,11 @@ of reinventing them.
 - Tool output is shrunk before the brain reads it: progress bars and redrawn lines dropped, "already
   installed" lines counted, repeats collapsed, pretty JSON made compact, and only very long output cut
   in the middle (the start and the end stay)
+- The local brain is shown only the tools a request needs (a fixed core plus the best matches, within
+  its window as llama-server reports it); plug-ins such as Concat's 50 video tools come only when the
+  request is about them, and more_tools fetches anything missed. A request still too big is sent again
+  with fewer tools and only the current question; in Auto mode Claude then takes over. Claude always
+  sees every tool
 
 ## Apps that need your accounts
 Email, WhatsApp and calls are built (above), and so are the business apps: each needs your account
