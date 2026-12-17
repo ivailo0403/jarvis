@@ -238,7 +238,7 @@ services:
     health: http://127.0.0.1:8080/health
     startup_timeout: 300
     command: ["{root}/tools/llama.cpp/llama-server.exe", "-m", "{root}/$chatRel", "--host", "127.0.0.1",
-              "--port", "8080", "-ngl", "99", "-c", "16384", "-np", "2", "--kv-unified", "--cache-ram", "1024",
+              "--port", "8080", "-ngl", "99", "-c", "16384", "-np", "1", "--cache-ram", "1024",
               "--load-mode", "none", "--jinja", "--alias", "jarvis", "--api-key-file", "{data}/llm.key"]
   - name: embed
     health: http://127.0.0.1:8081/health

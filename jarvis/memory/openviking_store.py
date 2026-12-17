@@ -65,6 +65,11 @@ class OpenVikingMemory:
         self.client.create_session(session_id=self.session_id)
         self._pending = 0
         self._unsent: list[tuple[str, str]] = []
+        # Learning (a commit) makes OpenViking run the local model over the talk so far. Mid-request
+        # that fights the question for the graphics card and the model's window (on 17 Dec a 50-line
+        # extraction plus a question overflowed llama-server's shared 16,384 tokens). The dashboard
+        # turns this off and commits in quiet moments instead (Core._learn_when_quiet).
+        self.auto_commit = True
 
     def _session(self):
         return self.client.session(session_id=self.session_id)
@@ -87,10 +92,14 @@ class OpenVikingMemory:
         self._unsent = [*self._unsent, ("user" if role == "user" else "assistant", text)][-200:]
         try:
             self._flush()
-            if self._pending >= self.commit_every:
+            if self.auto_commit and self.due():
                 self.commit()
         except Exception:
             pass
+
+    def due(self) -> bool:
+        """Enough has been said since the last commit to learn from it."""
+        return self._pending + len(self._unsent) >= self.commit_every
 
     def _flush(self) -> None:
         while self._unsent:

@@ -147,6 +147,41 @@ class Core:
             from .. import reminders
 
             self.clock = reminders.Clock(reminders.store(agent.ctx), self.remind).start()
+        # Memory learns in quiet moments only, never while a question is being answered: both use the
+        # local model, and together they overflowed its window and slowed the answer to minutes.
+        mcfg = cfg.get("memory") or {}
+        self.quiet_after = float(mcfg.get("learn_after_idle", 90))  # seconds without a question
+        self._pace = float(mcfg.get("learn_check", 15))  # how often to look
+        self._last_active = time.time()
+        self._hold_commits(agent.memory)
+        threading.Thread(target=self._learn_when_quiet, name="memory-pace", daemon=True).start()
+
+    @staticmethod
+    def _hold_commits(memory) -> None:
+        if hasattr(memory, "auto_commit"):
+            memory.auto_commit = False
+
+    def _learn_when_quiet(self) -> None:
+        while not self._closed:
+            time.sleep(self._pace)
+            memory = self.agent.memory
+            due = getattr(memory, "due", None)
+            if self._closed or due is None or self.busy() or time.time() - self._last_active < self.quiet_after:
+                continue
+            try:
+                if not due():
+                    continue
+            except Exception:
+                continue
+
+            def learn() -> None:
+                if not self.busy():
+                    try:
+                        self.agent.memory.commit()
+                    except Exception as e:  # memory down: the lines wait for the next quiet moment
+                        log.info("memory commit skipped: %s", e)
+
+            self.on_worker(learn, wait=False)
 
     def warm_up(self) -> None:
         """Warm the local brain on the agent's thread, so a question asked meanwhile simply waits for it."""
@@ -426,6 +461,7 @@ class Core:
             return {"answer": answer, "seconds": self.last_seconds, "stopped": stopped}
         finally:
             self.source = ""
+            self._last_active = time.time()
             self._stop.clear()
             self._chat_lock.release()
             if self.state == "thinking":
@@ -492,6 +528,7 @@ class Core:
                         new.record(role, text)
                 except Exception:
                     pass  # a lost line of small talk must not block the switch
+            self._hold_commits(new)
             self.agent.memory = new
             self.agent.ctx.memory = new
             try:

@@ -60,7 +60,8 @@ memory:
   backend: openviking     # openviking | local
   url: http://127.0.0.1:1933
   # api_key: put it in the OPENVIKING_API_KEY environment variable instead of here
-  commit_every: 20        # after this many messages, OpenViking distils them into memories
+  commit_every: 20        # after this many messages, OpenViking distils them into memories...
+  learn_after_idle: 90    # ...once JARVIS has had no question for this many seconds (never mid-answer)
   recall_limit: 5
 
 paths:
@@ -132,8 +133,10 @@ history_chars: 24000      # rough size limit for the remembered conversation (~4
 #     health: http://127.0.0.1:8080/health
 #     startup_timeout: 300
 #     command: ["{root}/tools/llama.cpp/llama-server.exe", "-m", "{root}/models/Qwen3.5-9B-Q4_K_M.gguf",
-#               "--host", "127.0.0.1", "--port", "8080", "-ngl", "99", "-c", "16384", "-np", "2",
-#               "--kv-unified", "--jinja", "--alias", "jarvis", "--api-key-file", "{data}/llm.key"]
+#               "--host", "127.0.0.1", "--port", "8080", "-ngl", "99", "-c", "16384", "-np", "1",
+#               "--cache-ram", "1024", "--jinja", "--alias", "jarvis", "--api-key-file", "{data}/llm.key"]
+#     One slot (-np 1): a question and the memory's learning take turns instead of sharing (and
+#     overflowing) the 16,384-token window; --cache-ram keeps each one's start in RAM between turns.
 #   - name: memory
 #     health: http://127.0.0.1:1933/health
 #     command: ["openviking-server", "--config", "{home}/.openviking/ov.conf"]
