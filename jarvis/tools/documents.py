@@ -42,6 +42,8 @@ SKIP_DIRS = {"node_modules", "__pycache__", "venv", ".venv", "site-packages", "a
 # Files that look like they hold passwords or keys are never read.
 SECRET_NAME = re.compile(r"(^\.env|\.(key|pem|pfx|p12|kdbx|ppk)$|id_rsa|id_ed25519|credential|password|passwd|парол"
                          r"|secret|token|wallet|recovery|backup.?codes|2fa)", re.I)
+# Windows: a cloud-only file (OneDrive "files on demand") would be downloaded just to be read. Skip those.
+CLOUD_ONLY = 0x1000 | 0x40000 | 0x400000  # OFFLINE, RECALL_ON_OPEN, RECALL_ON_DATA_ACCESS
 MAX_TEXT_FILE = 5 * 1024 * 1024
 MAX_BINARY_FILE = 60 * 1024 * 1024
 MAX_MEMBER = 40 * 1024 * 1024  # bytes read from one part of a .docx/.xlsx/... (zip bombs)
@@ -568,6 +570,9 @@ class Indexer:
                 try:
                     st = f.stat()
                 except OSError:
+                    continue
+                if getattr(st, "st_file_attributes", 0) & CLOUD_ONLY:
+                    seen.discard(k)
                     continue
                 if known.get(k) == (st.st_mtime, st.st_size):
                     continue

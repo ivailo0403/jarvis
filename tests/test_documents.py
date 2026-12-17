@@ -326,3 +326,23 @@ def test_read_file_opens_word_and_pdf(setup):
     assert "Contract text" in reg.get("read_file").func(ctx, path=str(docs / "c.pdf"))
     (docs / "bad.pdf").write_bytes(b"%PDF-1.4 nonsense")
     assert reg.get("read_file").func(ctx, path=str(docs / "bad.pdf")).startswith(("Can't read bad.pdf", "No readable text"))
+
+
+def test_cloud_only_files_are_not_downloaded_to_be_read(setup, monkeypatch):
+    ctx, ix, docs = setup
+    (docs / "local.txt").write_text("Paint on the shelf.", encoding="utf-8")
+    (docs / "cloud.txt").write_text("Paint in the cloud.", encoding="utf-8")
+    real = Path.stat
+
+    class Cloud:
+        def __init__(self, st):
+            self._st = st
+            self.st_file_attributes = 0x400000
+
+        def __getattr__(self, name):
+            return getattr(self._st, name)
+
+    monkeypatch.setattr(Path, "stat", lambda self, **k: Cloud(real(self, **k)) if self.name == "cloud.txt" else real(self, **k))
+    assert ix.refresh()["read"] == 1
+    hits, _ = ix.search("paint")
+    assert [h["path"].rsplit("/", 1)[-1] for h in hits] == ["local.txt"]
