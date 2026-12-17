@@ -78,7 +78,8 @@ def describe(where: dict[str, Any], f: dict[str, Any], days: int = 3) -> str:
         out.append(f"{name} now: {now['temperature_2m']:.0f}°C{feel}, {SKY.get(now.get('weather_code'), 'unknown sky')}, "
                    f"wind {now.get('wind_speed_10m', 0):.0f} km/h.")
     for i, day in enumerate((d.get("time") or [])[:days]):
-        label = "Today" if i == 0 else "Tomorrow" if i == 1 else dt.date.fromisoformat(day).strftime("%A")
+        date = dt.date.fromisoformat(day)
+        label = ("Today" if i == 0 else "Tomorrow" if i == 1 else date.strftime("%A")) + f" ({date:%a} {date.day} {date:%b})"
         rain = (d.get("precipitation_probability_max") or [None] * 8)[i]
         out.append(f"{label}: {d['temperature_2m_min'][i]:.0f} to {d['temperature_2m_max'][i]:.0f}°C, "
                    f"{SKY.get(d['weather_code'][i], 'mixed')}" + (f", {rain}% chance of rain" if rain else "") + ".")

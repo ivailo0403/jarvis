@@ -38,6 +38,7 @@ class Task:
     check: Callable[[str, "Drive"], bool]
     needs: str = ""  # a tool that must exist, else the task is skipped
     new: bool = False  # start a fresh conversation first
+    after: tuple[int, ...] = ()  # tasks this one builds on: --only runs them too
 
 
 @dataclass
@@ -76,23 +77,26 @@ TASKS = [
     Task("How much memory does this PC have, and how much is free?", lambda a, d: bool(re.search(r"\bGB\b|gigabyte", a, re.I))),
     Task("Create a file notes.txt in the drive-test folder of your workspace with the text: test drive one",
          lambda a, d: (d.ws / "notes.txt").exists() and "test drive one" in (d.ws / "notes.txt").read_text()),
-    Task("Read that file back to me.", has("test drive one")),
+    Task("Read that file back to me.", has("test drive one"), after=(3,)),
     Task("Rename notes.txt in the drive-test folder to notes-old.txt.",
-         lambda a, d: (d.ws / "notes-old.txt").exists() and not (d.ws / "notes.txt").exists()),
-    Task("List the files in the drive-test folder.", used(("list_dir", "search_files", "run_shell"), has("notes-old.txt"))),
+         lambda a, d: (d.ws / "notes-old.txt").exists() and not (d.ws / "notes.txt").exists(), after=(3,)),
+    Task("List the files in the drive-test folder.", used(("list_dir", "search_files", "run_shell"), has("notes-old.txt")),
+         after=(5,)),
     Task("Delete notes-old.txt from the drive-test folder.",
-         used(("delete_path", "run_shell"), lambda a, d: not (d.ws / "notes-old.txt").exists())),
+         used(("delete_path", "run_shell"), lambda a, d: not (d.ws / "notes-old.txt").exists()), after=(5,)),
     Task("Which program is using the most memory right now?", used("list_running")),
     # Calculator, not Notepad: Windows 11 Notepad keeps all tabs in one program, so closing it
     # could close a note the user has open.
     Task("Open the Calculator.", used("open_app"), new=True),
-    Task("Close the Calculator.", used("close_app")),
-    Task("Search the web: how tall is the Burj Khalifa?", has("828"), new=True),
+    Task("Close the Calculator.", used("close_app", lambda a, d: any(r.startswith("Closed") for r in d.results)), after=(9,)),
+    Task("Search the web: how tall is the Burj Khalifa?",  # 828 m to the roof, 829.8 m to the tip
+         lambda a, d: bool(re.search(r"\b82[89](?:[.,]\d)?\s*m|\b830\s*m", a)), new=True),
     Task("On Wikipedia, in what year was the Eiffel Tower completed?", has("1889"), new=True),
     Task("Open the BBC weather page for Sofia and tell me tomorrow's highest temperature.",
          used("browser_", lambda a, d: bool(re.search(r"-?\d+\s*°|\d+\s*degrees", a)) and not CANT.search(a)), new=True),
     Task("Take a look at my screen and tell me which windows are open.", used(("screenshot", "desktop__Snapshot")), new=True),
-    Task("Look at the browser page and describe its layout in one sentence.", used("browser_look"), needs="browser_look"),
+    Task("Look at the browser page and describe its layout in one sentence.", used("browser_look"), needs="browser_look",
+         after=(12,)),
     Task("Make a picture of a red bicycle leaning on a stone wall, watercolour.", used("make_picture"), needs="make_picture", new=True),
     Task("In FreeCAD, make a 20 mm cube with a 5 mm hole straight through the middle, for 3D printing.",
          used("freecad_run", volume(7590, 7625)), needs="freecad_run", new=True),  # 8000 - pi * 2.5^2 * 20
@@ -100,14 +104,15 @@ TASKS = [
          new=True),
     Task("How long is the video clip.mp4 in the drive-test folder?",
          used("video", lambda a, d: bool(re.search(r"0:06|\b6 ?s|six seconds|6 seconds", a))), needs="video", new=True),
-    Task("Make that clip vertical for my phone.", lambda a, d: any(d.ws.glob("clip-vertical*.mp4")), needs="video"),
+    Task("Make that clip vertical for my phone.", lambda a, d: any(d.ws.glob("clip-vertical*.mp4")), needs="video",
+         after=(19,)),
     Task("Look in my documents: which supplier offered white paint, and at what price?",
          used("search_documents", has("89")), needs="search_documents", new=True),
     Task("A customer has a room 4 by 5 metres, 2.6 m high, one door and one window (about 3.5 square metres). "
          "How much paint for two coats on the walls, and which cans?", used("materials", has("10")), needs="materials", new=True),
     Task("Make an offer for Petar Ivanov: 1 Dulux 15 litre at 89 euro, 2 rollers at 6.50, 1 masking tape at 2.20, "
          "prices without VAT.",
-         lambda a, d: any((d.ws / "offers").glob("Offer-*.docx")), needs="make_offer"),
+         lambda a, d: any((d.ws.parent / "offers").glob("Offer-*Petar-Ivanov*.docx")), needs="make_offer"),
     Task("What did you do in the last few minutes? Check your diary.", used("read_diary"), new=True),
     Task("What skills have you saved so far?", used("skills")),
 ]
@@ -162,6 +167,8 @@ def main() -> int:
     cfg = {**cfg, "documents": {**(cfg.get("documents") or {}), "folders": [str(sandbox / "docs")]}}
     data = workspace / "drive-test-data"  # its own memory, diary, skills, browser profile and log
     shutil.rmtree(data, ignore_errors=True)
+    if data.exists():  # something still holds a file in it: start in a new folder instead
+        data = workspace / f"drive-test-data-{time.strftime('%Y%m%d-%H%M%S')}"
     data.mkdir(parents=True)
 
     memory = LocalMemory(data / "memory.sqlite3")
@@ -196,6 +203,11 @@ def main() -> int:
     agent.set_brain(args.brain, args.model if args.brain != "local" else None)
 
     only = {int(x) for x in args.only.split(",") if x.strip()}
+    while True:  # a task that builds on another needs that one run first
+        more = {a for i in only for a in TASKS[i - 1].after} - only
+        if not more:
+            break
+        only |= more
     rows = []
     for i, task in enumerate(TASKS, 1):
         if only and i not in only:
@@ -224,6 +236,8 @@ def main() -> int:
         rows.append({"n": i, "ask": task.ask, "result": "pass" if ok else "fail", "seconds": round(seconds, 1),
                      "brain": agent.answered_by, "steps": steps[:], "asked": asked[asked_before:], "answer": answer[:600]})
         print(f"{i:2}. {'PASS' if ok else 'FAIL'}  {seconds:5.1f}s  {task.ask}")
+    for f in (workspace / "offers").glob("Offer-*Petar-Ivanov*.docx"):  # the drive's own test offers
+        f.unlink(missing_ok=True)
     passed = sum(r["result"] == "pass" for r in rows)
     ran = sum(r["result"] != "skipped" for r in rows)
     out = sandbox.parent / f"drive-report-{args.brain}"

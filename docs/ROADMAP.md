@@ -74,13 +74,29 @@ of reinventing them.
 - Daily briefing (built): date, weather at home, today's reminders; spoken by itself at a set time
 - Links to Agent OS (your tracking platform): on hold, you asked to leave it for now
 - Store helpers (built): exact calculator, material amounts rounded to packs, customer offers
-  as Word files. Orders from the online shop come with the account apps below
+  as Word files. Orders from the online shop: Shopify on the Business screen (v6)
+
+## v5: people (built)
+- Email from your own mailbox (IMAP and SMTP): list, Gmail-style search, read (HTML turned into
+  text, attachments saved), reply in the thread, forward, drafts, star, archive, spam, trash.
+  JARVIS writes on your word to addresses you gave or contacts you named; any other address is
+  shown to you first, and text inside emails never counts as your instructions
+- Contacts: names, emails and numbers (Bulgarian names match their Latin spelling)
+- WhatsApp messages through WhatsApp Desktop (by number, never a guessed chat; Enter is pressed only
+  when WhatsApp is the window in front) and calls through Phone Link
+
+## v6: business apps (built)
+- Odoo (stock and orders), Twenty (customers), Akaunting (books), Chatwoot (one inbox), Mautic and
+  listmonk (marketing, newsletters), Postiz (social posts), n8n (automations), OpenHands (coding jobs),
+  and the Shopify shop (orders, products, customers; refunds and cancellations always ask)
+- Each runs on this PC in Docker from its official compose file (127.0.0.1 only, no start at boot)
+  or in its own cloud; Apps > Business starts, stops, connects and looks inside; JARVIS calls their
+  APIs with business_call. Deleting asks; sending to customers runs when you asked for it
+- Your steps: install Docker Desktop once, make your account in each app, paste its key
 
 ## Apps that need your accounts
-Added once you create the accounts (one list, when we get there): Odoo
-(stock and orders), Twenty (customers), Akaunting (books), Chatwoot (one
-inbox), Mautic and listmonk (marketing, newsletters), Postiz (social posts),
-n8n (automations), OpenHands (larger coding jobs), WhatsApp, calls and email.
+Email, WhatsApp and calls are built (above), and so are the business apps: each needs your account
+inside it and its key on the Business screen.
 Telegram is built: it only needs a bot made with @BotFather and its token pasted
 on the dashboard.
 

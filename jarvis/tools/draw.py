@@ -63,7 +63,7 @@ def make_picture(ctx: ToolContext, prompt: str, width: int = 768, height: int = 
     if pcfg.get("pause_brain", True):
         from ..dashboard.power import Power
 
-        power = Power(ctx.cfg, places, ctx.data_dir / "logs")
+        power = Power(ctx.cfg, places, places["data"] / "logs")  # the live brain's own log, never a sandbox's
         names = {s["name"] for s in power.service_status(max_age=0) if s["up"] and s["name"] in set(pcfg.get("pause", ["brain"]))}
         paused = {n for n, stopped in power.sleep(only=names).items() if stopped} if names else set()
     began = time.monotonic()
@@ -86,7 +86,8 @@ def make_picture(ctx: ToolContext, prompt: str, width: int = 768, height: int = 
 
     with Image.open(out) as img:
         ctx.image = picture(img)
-    return f"Made a {w}x{h} picture in {seconds:.0f} s, saved to {out}. It is attached so you can check it."
+    return (f"Made a {w}x{h} picture in {seconds:.0f} s, saved to {out} (tell the user this exact folder: "
+            f"{out.parent}). It is attached so you can check it.")
 
 
 def register(reg: Registry) -> None:

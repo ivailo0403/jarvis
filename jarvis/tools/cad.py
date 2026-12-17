@@ -193,25 +193,48 @@ def _made(name, color, rotation):
     return obj
 
 
-def cube(size=1.0, at=(0, 0, 0), color=None, name=None, rotation=None):
+def _pick(kw, names, default):
+    # Small models use other names for the same thing (location for at, height for depth...): take any.
+    for n in names:
+        if n in kw:
+            return kw.pop(n)
+    return default
+
+
+def cube(size=1.0, at=(0, 0, 0), color=None, name=None, rotation=None, **kw):
     # A box: size is one number or (x, y, z). at is its centre. rotation in degrees (x, y, z).
+    at = _pick(kw, ("location", "position", "pos", "center"), at)
+    if "radius" in kw:
+        size = 2 * kw.pop("radius")
+    size = _pick(kw, ("scale", "dimensions", "dims"), size)
     bpy.ops.mesh.primitive_cube_add(size=1, location=at)
     obj = bpy.context.active_object
     obj.scale = (size, size, size) if isinstance(size, (int, float)) else tuple(size)
     return _made(name, color, rotation)
 
 
-def cylinder(radius=0.5, depth=1.0, at=(0, 0, 0), vertices=32, color=None, name=None, rotation=None):
+def cylinder(radius=0.5, depth=1.0, at=(0, 0, 0), vertices=32, color=None, name=None, rotation=None, **kw):
+    at = _pick(kw, ("location", "position", "pos", "center"), at)
+    depth = _pick(kw, ("height", "length", "h"), depth)
+    vertices = _pick(kw, ("segments", "sides"), vertices)
+    radius = _pick(kw, ("r", "radius1"), radius)
     bpy.ops.mesh.primitive_cylinder_add(vertices=vertices, radius=radius, depth=depth, location=at)
     return _made(name, color, rotation)
 
 
-def cone(radius=0.5, depth=1.0, at=(0, 0, 0), top=0.0, vertices=32, color=None, name=None, rotation=None):
+def cone(radius=0.5, depth=1.0, at=(0, 0, 0), top=0.0, vertices=32, color=None, name=None, rotation=None, **kw):
+    at = _pick(kw, ("location", "position", "pos", "center"), at)
+    depth = _pick(kw, ("height", "length", "h"), depth)
+    vertices = _pick(kw, ("segments", "sides"), vertices)
+    radius = _pick(kw, ("radius1", "r", "bottom", "base"), radius)
+    top = _pick(kw, ("radius2", "top_radius"), top)
     bpy.ops.mesh.primitive_cone_add(vertices=vertices, radius1=radius, radius2=top, depth=depth, location=at)
     return _made(name, color, rotation)
 
 
-def sphere(radius=0.5, at=(0, 0, 0), detail=2, low_poly=False, color=None, name=None):
+def sphere(radius=0.5, at=(0, 0, 0), detail=2, low_poly=False, color=None, name=None, **kw):
+    at = _pick(kw, ("location", "position", "pos", "center"), at)
+    radius = _pick(kw, ("r", "size"), radius)
     if low_poly:
         bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=max(1, detail), radius=radius, location=at)
     else:
@@ -219,12 +242,16 @@ def sphere(radius=0.5, at=(0, 0, 0), detail=2, low_poly=False, color=None, name=
     return _made(name, color, None)
 
 
-def torus(major=1.0, minor=0.25, at=(0, 0, 0), color=None, name=None, rotation=None):
+def torus(major=1.0, minor=0.25, at=(0, 0, 0), color=None, name=None, rotation=None, **kw):
+    at = _pick(kw, ("location", "position", "pos", "center"), at)
+    major = _pick(kw, ("major_radius", "radius"), major)
+    minor = _pick(kw, ("minor_radius", "thickness"), minor)
     bpy.ops.mesh.primitive_torus_add(major_radius=major, minor_radius=minor, location=at)
     return _made(name, color, rotation)
 
 
-def plane(size=10.0, at=(0, 0, 0), color=None, name=None):
+def plane(size=10.0, at=(0, 0, 0), color=None, name=None, **kw):
+    at = _pick(kw, ("location", "position", "pos", "center"), at)
     bpy.ops.mesh.primitive_plane_add(size=size, location=at)
     return _made(name, color, None)
 
@@ -240,6 +267,17 @@ def clear():
         bpy.data.objects.remove(obj, do_unlink=True)
 
 
+def render_later(*args, **kwargs):
+    # Rendering happens after the script, once a camera and lights are in place: calls in the script wait for it.
+    print("JARVIS: the render is made after the script")
+    return {"FINISHED"}
+
+
+def show(*objects, **kwargs):
+    # Nothing to do in Blender: everything in the scene is saved and rendered.
+    return objects[0] if objects else None
+
+
 clear()  # every script starts from an empty scene (no default cube, camera or light)
 """
 
@@ -250,29 +288,51 @@ import FreeCAD as App
 import Part
 from FreeCAD import Vector
 
+if not hasattr(Part, "Vector"):
+    Part.Vector = Vector  # a common slip
 AXES = {"x": (1, 0, 0), "y": (0, 1, 0), "z": (0, 0, 1)}
 
 
 def _axis(axis):
-    return Vector(*AXES[axis]) if isinstance(axis, str) else Vector(*axis)
+    if isinstance(axis, str) and axis.lower() in AXES:
+        return Vector(*AXES[axis.lower()])
+    if isinstance(axis, (list, tuple)) or isinstance(axis, Vector):
+        return Vector(*axis)
+    return Vector(0, 0, 1)  # True, None or a slip: straight up
 
 
-def box(x, y, z, at=(0, 0, 0), center=False):
-    # A box x by y by z mm. at is its corner, or its centre with center=True.
-    p = Vector(*at) - (Vector(x / 2, y / 2, z / 2) if center else Vector(0, 0, 0))
+def _v(at):
+    if isinstance(at, Vector):
+        return at
+    at = list(at or (0, 0, 0)) + [0, 0, 0]
+    return Vector(at[0], at[1], at[2])
+
+
+def box(x, y=None, z=None, at=(0, 0, 0), center=False, **kw):
+    # A box x by y by z mm (one number: a cube). at is its corner, or its centre with center=True.
+    at = kw.pop("location", kw.pop("position", kw.pop("pos", at)))
+    y = x if y is None else y
+    z = x if z is None else z
+    p = _v(at) - (Vector(x / 2, y / 2, z / 2) if center else Vector(0, 0, 0))
     return Part.makeBox(x, y, z, p)
 
 
-def cylinder(radius, height, at=(0, 0, 0), axis="z"):
-    return Part.makeCylinder(radius, height, Vector(*at), _axis(axis))
+def cylinder(radius, height, at=(0, 0, 0), axis="z", center=False, **kw):
+    # center=True: at is the middle of the cylinder, not the middle of its base.
+    at = kw.pop("location", kw.pop("position", kw.pop("pos", at)))
+    d = _axis(axis)
+    p = _v(at) - (Vector(d.x * height / 2, d.y * height / 2, d.z * height / 2) if center else Vector(0, 0, 0))
+    return Part.makeCylinder(radius, height, p, d)
 
 
-def cone(radius1, radius2, height, at=(0, 0, 0), axis="z"):
-    return Part.makeCone(radius1, radius2, height, Vector(*at), _axis(axis))
+def cone(radius1, radius2, height, at=(0, 0, 0), axis="z", **kw):
+    at = kw.pop("location", kw.pop("position", kw.pop("pos", at)))
+    return Part.makeCone(radius1, radius2, height, _v(at), _axis(axis))
 
 
-def sphere(radius, at=(0, 0, 0)):
-    return Part.makeSphere(radius, Vector(*at))
+def sphere(radius, at=(0, 0, 0), **kw):
+    at = kw.pop("location", kw.pop("position", kw.pop("pos", at)))
+    return Part.makeSphere(radius, _v(at))
 
 
 def cut(shape, *tools):
@@ -362,7 +422,19 @@ def _risk(a: dict, ctx: ToolContext) -> Risk:
     return Risk.CONFIRM if RISKY.search(str(a.get("script", ""))) else Risk.SAFE
 
 
-HELPER_LINE = ("import os as _jos, sys as _jsys; _jsys.path.insert(0, _jos.environ['JARVIS_OUT_DIR']); "
+# Common slips in scripts from small models, mended before the script runs.
+BLENDER_MENDS = [(re.compile(r"\bbpy\.ops\.render\.render\s*\("), "render_later("),
+                 (re.compile(r"select_all\(\s*action\s*=\s*(['\"])DELETE\1\s*\)"), "select_all(action='SELECT')")]
+
+
+def _mend(script: str, mends: list) -> str:
+    for pattern, repl in mends:
+        script = pattern.sub(repl, script)
+    return script
+
+
+HELPER_LINE = ("import os as _jos, sys as _jsys; _jsys.dont_write_bytecode = True; "
+               "_jsys.path.insert(0, _jos.environ['JARVIS_OUT_DIR']); "
                "from {module} import *  # JARVIS helpers\n")
 
 
@@ -395,6 +467,7 @@ def _errors(log: str) -> str:
 
 def blender_run(ctx: ToolContext, script: str, name: str = "model", export: str = "", render: bool = True) -> str:
     fmts = [f for f in re.split(r"[,\s]+", (export or "").lower()) if f in ("stl", "glb", "obj")]
+    script = _mend(script, BLENDER_MENDS)
     try:
         log, folder, stem = _run(
             ctx, blender_exe(ctx.cfg), lambda exe, p: [exe, "--background", "--factory-startup", "--python-exit-code", "1",
@@ -408,7 +481,10 @@ def blender_run(ctx: ToolContext, script: str, name: str = "model", export: str 
     made = sorted(p.name for p in folder.glob(stem + ".*") if p.suffix != ".py")
     if not any(m.endswith(".blend") for m in made):
         return (f"ERROR: the script failed in Blender: {_errors(log) or log.strip()[-600:]}\n"
-                f"Use the ready-made helpers instead of raw bpy where you can. A script that works:\n{BLENDER_EXAMPLE}")
+                "Rewrite the whole script with the ready-made helpers (already loaded) instead of raw bpy: shapes "
+                "with cube/cylinder/cone/sphere/plane, colours with color='name' or paint(obj, color). Don't add a "
+                "camera, lights or a render call: they're done for you. A complete script that works:\n"
+                f"{BLENDER_EXAMPLE}")
     note = f"Blender ran the script. Files in {folder}: {', '.join(made)}."
     png = folder / f"{stem}.png"
     if png.exists():

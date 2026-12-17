@@ -89,7 +89,17 @@ def _f(x, default: float = 0.0) -> float:
 
 
 def _sizes(text, default: list[float]) -> list[float]:
-    found = [_f(s) for s in re.findall(r"\d+(?:[.,]\d+)?", str(text or ""))]
+    """'15, 5, 2.5', '15;5;2,5', '15 5 2,5' and '15,5,2.5' are lists; a lone '2,5' is two and a half."""
+    t = str(text or "").strip()
+    if "." in t or re.search(r",\s", t) or (t.count(",") > 1 and not re.search(r"[;\s/]", t)):
+        parts = re.split(r"[,;\s/]+", t)  # a dot marks decimals, so every comma separates
+    elif re.search(r"[;\s/]", t):
+        parts = re.split(r"[;\s/]+", t)  # spaces or semicolons separate, a comma is a decimal comma
+    elif re.fullmatch(r"\d+,\d", t):
+        parts = [t]
+    else:
+        parts = t.split(",")
+    found = [_f(x) for x in parts if re.fullmatch(r"\d+(?:[.,]\d+)?", x.strip())]
     return sorted({s for s in found if s > 0}, reverse=True) or default
 
 

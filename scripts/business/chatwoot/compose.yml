@@ -1,0 +1,68 @@
+# Chatwoot (one inbox for website chat, email and social messages), from the official compose,
+# bound to 127.0.0.1. The first start prepares the database (JARVIS runs db:chatwoot_prepare once).
+x-base: &base
+  image: chatwoot/chatwoot:latest
+  volumes:
+    - storage_data:/app/storage
+  environment: &env
+    NODE_ENV: production
+    RAILS_ENV: production
+    INSTALLATION_ENV: docker
+    SECRET_KEY_BASE: ${SECRET_KEY_BASE:?run it from JARVIS}
+    FRONTEND_URL: http://localhost:${PORT:-3030}
+    POSTGRES_HOST: postgres
+    POSTGRES_USERNAME: postgres
+    POSTGRES_PASSWORD: ${DB_PASSWORD:?run it from JARVIS}
+    POSTGRES_DATABASE: chatwoot
+    REDIS_URL: redis://:${REDIS_PASSWORD:?run it from JARVIS}@redis:6379
+    REDIS_PASSWORD: ${REDIS_PASSWORD:?run it from JARVIS}
+    ACTIVE_STORAGE_SERVICE: local
+    ENABLE_ACCOUNT_SIGNUP: "false"
+  restart: on-failure:5
+services:
+  rails:
+    <<: *base
+    depends_on: &deps
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${PORT:-3030}:3000"
+    entrypoint: docker/entrypoints/rails.sh
+    command: ["bundle", "exec", "rails", "s", "-p", "3000", "-b", "0.0.0.0"]
+  sidekiq:
+    <<: *base
+    depends_on: *deps
+    command: ["bundle", "exec", "sidekiq", "-C", "config/sidekiq.yml"]
+  postgres:
+    image: pgvector/pgvector:pg16
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    environment:
+      POSTGRES_DB: chatwoot
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?run it from JARVIS}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d chatwoot"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: on-failure:5
+  redis:
+    image: redis:alpine
+    command: ["sh", "-c", "redis-server --requirepass \"$$REDIS_PASSWORD\""]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?run it from JARVIS}
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: on-failure:5
+volumes:
+  storage_data:
+  postgres_data:
+  redis_data:

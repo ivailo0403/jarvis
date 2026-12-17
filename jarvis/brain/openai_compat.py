@@ -105,7 +105,16 @@ class OpenAICompatBrain:
         except BrainError:
             return False
 
-    def chat(self, messages: list[dict[str, Any]], tools: list[ToolSpec]) -> BrainReply:
+    can_require_tool = True  # tool_choice "required" (llama.cpp forces a tool call with a grammar)
+
+    def chat(self, messages: list[dict[str, Any]], tools: list[ToolSpec], require_tool: bool = False) -> BrainReply:
+        if require_tool and tools:
+            try:
+                return parse_openai_reply(self._post(messages, tools, {"tool_choice": "required"}))
+            except BrainError as e:
+                if "Can't reach" in str(e):
+                    raise
+                # A server that doesn't know "required": ask the normal way.
         return parse_openai_reply(self._post(messages, tools))
 
     def _post(self, messages: list[dict[str, Any]], tools: list[ToolSpec], extra: dict | None = None) -> dict:

@@ -238,9 +238,13 @@ class Agent:
             if mode == "auto" and brain is self.brain and cloud_ready and loops.idle >= THINK_AFTER:
                 brain, loops.idle = self.cloud, 0  # stuck: Claude takes over, with everything tried so far
                 self.on_tool("brain", f"Handing this over to {self.cloud.label}")
+            # Right after being sent back for answering without a tool, a brain that can be made to
+            # call one is (llama.cpp: tool_choice "required").
+            force = nudged and not _used_tools(self.history[start + 1:]) and getattr(brain, "can_require_tool", False)
             try:
                 with _thinking(brain, loops.idle >= THINK_AFTER):
-                    reply = brain.chat([system, *self.history], tools)
+                    reply = (brain.chat([system, *self.history], tools, require_tool=True) if force
+                             else brain.chat([system, *self.history], tools))
             except BrainError as e:
                 if mode == "auto" and brain is self.brain and cloud_ready:
                     brain = self.cloud
@@ -250,6 +254,28 @@ class Agent:
                 break
             self.answered_by = getattr(brain, "label", "") or "local"
             if not reply.tool_calls:
+                failure = _last_failure(self.history[start + 1:])
+                if failure and _claims(reply.text):
+                    # Its last step failed, yet it says the job is done (seen: "Calculator is now closed").
+                    if not nudged:
+                        nudged = True
+                        self.history.append({"role": "assistant", "content": reply.text})
+                        self.history.append({"role": "user", "nudge": True, "content": (
+                            f"[check] Your last step did not work: {failure} So it has not happened. Try a different "
+                            "way, or tell the user plainly that it didn't work.")})
+                        self.on_tool("brain", "Checking that it really did it")
+                        continue
+                    answer = f"That didn't work, sir. {failure}"
+                    self.history.append({"role": "assistant", "content": answer})
+                    break
+                if nudged and not _used_tools(self.history[start + 1:]):
+                    # Sent back once and still no step taken. A claimed deed, or an answer to something that
+                    # had to be looked at, would be made up: say so plainly instead.
+                    looking = bool(FRESH.search(text) or (ACT.search(text) and LOOK_ASK.search(text)))
+                    if _claims(reply.text) or looking:
+                        answer = HONEST if _claims(reply.text) else HONEST_LOOK
+                        self.history.append({"role": "assistant", "content": answer})
+                        break
                 if not nudged and _needs_tool(text, reply.text, self.history[start + 1:]):
                     # It says it did something (or was asked to do something) without one tool call:
                     # small models do this a lot. Send it back once, before the user hears a false "done".
@@ -268,12 +294,15 @@ class Agent:
             if reply.raw:
                 step["raw"] = reply.raw
             self.history.append(step)
+            earlier = self.history[start + 1:-1]  # this request's steps before this round
             results = []
             for call in reply.tool_calls:
                 tool = self.registry.get(call.name)
                 result = loops.refuse(call)
                 if result:
                     pass
+                elif _blind_click(call.name, call.arguments or {}, earlier):
+                    result = BLIND
                 elif tool is None:
                     result = f"ERROR: there is no tool called {call.name}."
                 else:
@@ -356,12 +385,33 @@ class Agent:
         """Let the local brain read the instructions and tool list before the first question (see
         OpenAICompatBrain.warm). Nothing is added to the conversation."""
         warm = getattr(self.brain, "warm", None)
-        if self.mode == "claude" or warm is None:
+        if self.mode == "claude":
+            return self._warm_cloud()
+        if warm is None:
             return False
         began = time.monotonic()
         ok = warm([{"role": "system", "content": self._system()}, {"role": "user", "content": "Hello"}],
                   self.registry.specs())
         log.info("brain warm-up %s in %.1f s", "done" if ok else "failed", time.monotonic() - began)
+        return ok
+
+    def _warm_cloud(self) -> bool:
+        """With Claude as the brain the first answer after a start took ~20 s instead of ~3: the Claude
+        library loads, the connection opens, and memory and skills are read for the first time. Do that
+        now. Claude's token counter is free, so this costs nothing."""
+        began = time.monotonic()
+        for step in (lambda: self.memory.recall("hello", limit=1),
+                     lambda: self.skills.find("hello") if self.skills is not None else None):
+            try:
+                step()
+            except Exception:
+                pass
+        warm = getattr(self.cloud, "warm", None)
+        ok = False
+        if warm is not None and self.cloud.available():
+            ok = bool(warm([{"role": "system", "content": self._system()}, {"role": "user", "content": "Hello"}],
+                           self.registry.specs()))
+        log.info("Claude warm-up %s in %.1f s", "done" if ok else "skipped", time.monotonic() - began)
         return ok
 
     def reset(self) -> None:
@@ -404,17 +454,74 @@ ACT = re.compile(r"^\W*(?:(?:hey\s+)?jarvis\W+)?(?:(?:please|can you|could you|w
                  r"take a screenshot|set (?:a |an )?(?:reminder|timer|alarm)|remind me|turn (?:on|off|up|down)|"
                  r"mute|unmute|empty|organi[sz]e|go to|navigate|browse|visit|save|make (?:a |an )?(?:file|folder|"
                  r"picture|image|offer|model|video)|draw|convert|cut|trim|compress|extract|unzip|zip|print|"
-                 r"show me (?:my|the) (?:files|folder|screen|downloads|desktop|documents))\b", re.I)
+                 r"show me (?:my|the) (?:files|folder|screen|downloads|desktop|documents)|look at|look in|"
+                 r"check (?:my|the|if|whether|what|how)|read (?:the|my|this|that) (?:page|file|screen|email|document)|"
+                 r"describe (?:the|my|this|that) (?:page|screen|window|site|picture|image))\b", re.I)
 FRESH = re.compile(r"\b(?:weather|forecast|news|headlines?|price of|exchange rate|stock price|on my screen|"
-                   r"on the screen|in my (?:folder|downloads|documents|desktop)|on my (?:desktop|pc|computer))\b",
-                   re.I)
+                   r"on the screen|in my (?:folder|downloads|documents|desktop)|on my (?:desktop|pc|computer)|"
+                   r"(?:the|this|that) (?:browser|web ?page|page|website|site|tab) (?:shows|says|has)|"
+                   r"on (?:the|this|that) (?:page|web ?page|website|site|tab)|right now|at the moment|currently|"
+                   r"how much (?:memory|ram|disk|space|storage|battery|cpu)|free space|(?:which|what) (?:programs?|apps?|"
+                   r"process(?:es)?|windows?) (?:is|are)|is \w+ (?:running|open|installed)|"
+                   r"(?:my|this) (?:pc|computer|laptop|system|disk|drive|gpu|graphics card)\b)", re.I)
+LOOK_ASK = re.compile(r"\b(?:look|describe|check|read|what(?:'s| is) on|show)\b", re.I)
+NEGATED = re.compile(r"\b(?:not|never|n't|haven't|hasn't|didn't|couldn't|can't|cannot|unable|wasn't|weren't|"
+                     r"won't|without|yet to|failed)\b|n't\b", re.I)
+HONEST = ("I haven't actually done that, sir: I answered without taking a single step. Ask me again, "
+          "or switch me to Claude for this one.")
+FAILED = re.compile(r"^(?:ERROR|REFUSED|DENIED|BLOCKED|Couldn't|Could not|Failed)\b|\bstill open\b|didn't work", re.I)
+
+
+def _last_failure(steps: list[dict[str, Any]]) -> str:
+    """The last tool result of this request, if it says the step failed (first sentence only)."""
+    last = next((m for m in reversed(steps) if m["role"] == "tool"), None)
+    text = str(last.get("content", "")) if last else ""
+    if not FAILED.search(text):
+        return ""
+    return re.split(r"(?<=[.!?])\s", text.strip().splitlines()[0])[0][:200]
+
+
+HONEST_LOOK = ("I didn't actually check that, sir, so I'd only be guessing. Ask me again, or switch me to Claude "
+               "for this one.")
+
+
+def _claims(answer: str) -> bool:
+    """A sentence of the answer says something was done (and isn't saying it wasn't)."""
+    for sentence in re.split(r"(?<=[.!?])\s+|\n+", answer or ""):
+        if CLAIM.search(sentence) and not NEGATED.search(sentence):
+            return True
+    return False
 
 
 def _needs_tool(request: str, answer: str, steps: list[dict[str, Any]]) -> bool:
     """True when the answer should have come after a tool call but none was made for this request."""
-    if any(m["role"] == "tool" or m.get("tool_calls") for m in steps):
+    if _used_tools(steps):
         return False
-    return bool(CLAIM.search(answer or "") or ACT.search(request) or FRESH.search(request))
+    return _claims(answer) or bool(ACT.search(request) or FRESH.search(request))
+
+
+def _used_tools(steps: list[dict[str, Any]]) -> bool:
+    return any(m["role"] == "tool" or m.get("tool_calls") for m in steps)
+
+
+# ---------------- no clicking blind ----------------
+# On the home PC the local brain clicked screen coordinates it had never seen (a cookie box it
+# couldn't close). A click at coordinates on the real desktop is refused until the screen was looked at.
+LOOKS = ("screenshot", "browser_look")
+BLIND = ("REFUSED (not run): you haven't looked at the screen during this request, so these coordinates are a "
+         "guess. In the browser, use the browser tools (click by number). On the desktop, take a screenshot or "
+         "a desktop Snapshot first, then click what you saw.")
+
+
+def _blind_click(name: str, args: dict[str, Any], steps: list[dict[str, Any]]) -> bool:
+    action = name.rsplit("__", 1)[-1]
+    by_place = name == "mouse_click" or ("__" in name and action in ("Click", "Type", "Drag", "Move", "Scroll")
+                                         and isinstance(args.get("loc"), (list, tuple)))
+    if not by_place:
+        return False
+    looked = any(tc.name in LOOKS or tc.name.endswith("__Snapshot")
+                 for m in steps for tc in (m.get("tool_calls") or []))
+    return not looked
 
 
 def _with_asides(aside: list[str], answer: str) -> str:

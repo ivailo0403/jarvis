@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
 from pathlib import Path
 
 import pytest
@@ -50,8 +51,10 @@ def ctx(tmp_path: Path):
 def test_weather_for_a_place_and_for_home(service, ctx):
     out = B.weather(ctx, "Sofia, BG")
     assert out.startswith("Sofia, Bulgaria now: 3°C, feels like -1°C, overcast, wind 11 km/h.")
-    assert "Today: -2 to 5°C, light rain, 40% chance of rain." in out and "Tomorrow: -1 to 6°C, mostly clear." in out
-    assert "Saturday: 0 to 4°C, light snow, 85% chance of rain." in out and "Sunrise 07:48, sunset 16:52." in out
+    assert re.search(r"Today \(\w{3} \d+ \w{3}\): -2 to 5°C, light rain, 40% chance of rain\.", out)
+    assert re.search(r"Tomorrow \(\w{3} \d+ \w{3}\): -1 to 6°C, mostly clear\.", out)
+    assert re.search(r"Saturday \(Sat \d+ \w{3}\): 0 to 4°C, light snow, 85% chance of rain\.", out)
+    assert "Sunrise 07:48, sunset 16:52." in out
     assert B.weather(ctx).startswith("Sofia, Bulgaria now")  # home from the config
     assert sum(1 for u, _ in service if u == B.GEO) == 2  # each name looked up once
     assert B.weather(ctx, "Nowhere") == "ERROR: I couldn't find a place called 'Nowhere'."

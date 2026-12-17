@@ -56,7 +56,8 @@ PROTECTED_DIRS_WIN = [
 WRITE_TOOLS = {"write_file", "delete_path", "move_path", "make_dir"}
 # Keys and sign-ins JARVIS holds (its model-server key, the Claude key, Anthropic's sign-in file).
 # No tool may read them, so no web page can talk JARVIS into sending them anywhere.
-SECRET_SHELL = r"(anthropic\.key|llm\.key|telegram\.key|anthropic[\\/]+credentials|anthropic_api_key|anthropic_auth_token)"
+SECRET_SHELL = (r"(anthropic\.key|llm\.key|telegram\.key|mail\.key|mail\.json|contacts\.json|connections[\\/]+|business\.json|business[\\/]+[\w-]+\.env|"
+                r"anthropic[\\/]+credentials|anthropic_api_key|anthropic_auth_token)")
 PATH_ARGS = ("path", "src", "dst")
 
 

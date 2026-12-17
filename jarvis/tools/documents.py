@@ -308,8 +308,13 @@ def embedder_for(cfg: dict, data_dir: Path) -> Embedder | None:
     from ..config import PROJECT_DIR
     from ..services import _fill
 
+    from ..config import resolve_dir
+
     dcfg = cfg.get("documents") or {}
-    places = {"root": PROJECT_DIR, "data": data_dir, "home": Path.home()}
+    # The service's key lives in the configured data folder, even when this runs with a sandbox data
+    # folder (scripts/test_drive.py): the embed server was started with that key.
+    configured = (cfg.get("paths") or {}).get("data")
+    places = {"root": PROJECT_DIR, "data": resolve_dir(str(configured)) if configured else data_dir, "home": Path.home()}
     svc = next((s for s in cfg.get("services") or [] if s.get("name") == dcfg.get("service", "embed")), None)
     url, headers, prefix = dcfg.get("embed_url") or "", {}, dcfg.get("query_prefix")
     argv = [str(a) for a in (svc or {}).get("command") or []]

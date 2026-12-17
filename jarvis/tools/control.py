@@ -29,9 +29,29 @@ def press_keys(ctx: ToolContext, keys: list[str]) -> str:
     return f"Pressed {'+'.join(keys)}."
 
 
+def _window_at(x: int, y: int) -> str:
+    """Windows: the title of the window under a screen point, so a click that missed is noticed."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+    hwnd = user32.WindowFromPoint(wintypes.POINT(int(x), int(y)))
+    root = user32.GetAncestor(hwnd, 2) or hwnd  # GA_ROOT: the top-level window
+    buf = ctypes.create_unicode_buffer(256)
+    user32.GetWindowTextW(root, buf, 256)
+    return buf.value
+
+
 def mouse_click(ctx: ToolContext, x: int, y: int, button: str = "left", clicks: int = 1) -> str:
+    where = ""
+    if ctx.is_windows:
+        try:
+            title = _window_at(x, y)
+            where = f", on the window '{title}'" if title else ", on the desktop or a window without a title"
+        except Exception:
+            pass
     _gui().click(x=int(x), y=int(y), button=button, clicks=int(clicks))
-    return f"Clicked {button} at ({x}, {y})."
+    return f"Clicked {button} at ({x}, {y}){where}. If that's not the window you meant, the click missed."
 
 
 def screenshot(ctx: ToolContext) -> str:

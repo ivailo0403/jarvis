@@ -2,11 +2,18 @@ from .guard import Guard
 from .registry import Registry, Risk, Tool, ToolContext
 
 
+NEWER = ("contacts", "mail", "messages", "business")
+
+
 def build_registry(cfg: dict) -> Registry:
     from . import apps, browser, control, files, shell, system, video, wordle
 
     reg = Registry()
-    enabled = set((cfg.get("tools") or {}).get("enabled") or ["files", "apps", "shell", "control", "system", "browser", "cad", "video", "reminders", "briefing", "rules", "documents", "store"])
+    tcfg = cfg.get("tools") or {}
+    enabled = set(tcfg.get("enabled") or ["files", "apps", "shell", "control", "system", "browser", "cad", "video", "reminders", "briefing", "rules", "documents", "store"])
+    # Modules added after 17 Dec 2026 are on unless listed in tools.disabled, so a config.yaml that
+    # carries its own copy of the old enabled list still gets them.
+    enabled |= set(NEWER) - set(tcfg.get("disabled") or [])
     for name, mod in (("system", system), ("files", files), ("apps", apps), ("shell", shell), ("control", control),
                       ("browser", browser), ("browser", wordle), ("video", video)):
         if name in enabled:
@@ -27,6 +34,22 @@ def build_registry(cfg: dict) -> Registry:
         from . import store
 
         store.register(reg)
+    if "contacts" in enabled:
+        from .. import contacts
+
+        contacts.register(reg)
+    if "mail" in enabled:
+        from . import mail
+
+        mail.register(reg)
+    if "messages" in enabled:
+        from . import messages
+
+        messages.register(reg)
+    if "business" in enabled:
+        from . import business
+
+        business.register(reg)
     if "briefing" in enabled:
         from . import briefing
 

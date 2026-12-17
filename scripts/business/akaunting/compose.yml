@@ -1,0 +1,47 @@
+# Akaunting (accounting), from the official akaunting/docker compose, bound to 127.0.0.1.
+# The first start runs Akaunting's setup with the admin login YOU typed on the Business screen
+# (passed in for that one start only, never saved by JARVIS).
+services:
+  akaunting:
+    image: docker.io/akaunting/akaunting:latest
+    ports:
+      - "127.0.0.1:${PORT:-8070}:80"
+    volumes:
+      - akaunting-data:/var/www/html
+    environment:
+      APP_URL: http://localhost:${PORT:-8070}
+      LOCALE: en-US
+      DB_HOST: akaunting-db
+      DB_PORT: "3306"
+      DB_NAME: akaunting
+      DB_USERNAME: admin
+      DB_PASSWORD: ${DB_PASSWORD:?run it from JARVIS}
+      DB_PREFIX: jrv_
+      AKAUNTING_SETUP: ${AKAUNTING_SETUP:-false}
+      AKAUNTING_SETUP_TIMEOUT: "120"
+      COMPANY_NAME: ${COMPANY_NAME:-}
+      COMPANY_EMAIL: ${COMPANY_EMAIL:-}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+    depends_on:
+      akaunting-db:
+        condition: service_healthy
+    restart: on-failure:5
+  akaunting-db:
+    image: mariadb:11
+    volumes:
+      - akaunting-db:/var/lib/mysql
+    environment:
+      MYSQL_DATABASE: akaunting
+      MYSQL_USER: admin
+      MYSQL_PASSWORD: ${DB_PASSWORD:?run it from JARVIS}
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: on-failure:5
+volumes:
+  akaunting-data:
+  akaunting-db:

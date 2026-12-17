@@ -1,0 +1,23 @@
+# n8n (automations: "when X happens, do Y"), official image, bound to 127.0.0.1.
+# The owner account is made by you on the first visit.
+services:
+  n8n:
+    image: n8nio/n8n:latest
+    ports:
+      - "127.0.0.1:${PORT:-5678}:5678"
+    environment:
+      N8N_HOST: localhost
+      N8N_PORT: "5678"
+      N8N_LISTEN_ADDRESS: 0.0.0.0
+      N8N_PROTOCOL: http
+      WEBHOOK_URL: http://localhost:${PORT:-5678}/
+      GENERIC_TIMEZONE: Europe/Sofia
+      TZ: Europe/Sofia
+      N8N_ENCRYPTION_KEY: ${ENCRYPTION_KEY:?run it from JARVIS}
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_PERSONALIZATION_ENABLED: "false"
+    volumes:
+      - n8n-data:/home/node/.n8n
+    restart: on-failure:5
+volumes:
+  n8n-data:

@@ -179,6 +179,37 @@ of the PC that takes about a minute.
 * **Quit** turns JARVIS off completely. Closing the window only hides it: JARVIS keeps listening
   for the talk key, and starting the dashboard again brings the window back.
 
+**Apps** (the tab next to Assistant) lets you do everything yourself, without asking JARVIS:
+
+* **Programs:** everything in your Start menu, plus Blender, FreeCAD and Concat; your folders; any
+  website; the open windows, with Bring to front and Close.
+* **Pictures, Video, 3D models, Store, Documents, Weather, Reminders:** a screen each, with plain
+  forms (make a picture, cut or subtitle a video, run a Blender or FreeCAD script, a calculator,
+  paint and tile amounts, a customer offer with item lines, a document search, timers).
+  Concat's timeline tools sit on the Video screen.
+* **Mail:** your inbox, search (Gmail's own search words work), reading, reply, reply all, forward,
+  attachments, star, archive, spam and trash. Connect it once on this screen with your address and
+  an app password (Gmail and Yahoo) or your password (abv.bg, mail.bg, after switching on IMAP in
+  their webmail). The password stays in `data/mail.key`; no tool can read it.
+* **WhatsApp and calls:** a message through WhatsApp Desktop (by number or a contact's name), or a
+  call through Phone Link and your paired phone.
+* **Contacts:** names with email addresses and phone numbers, so "email Petar the offer" works.
+* **Business apps:** Odoo, Twenty, Akaunting, Chatwoot, listmonk, Mautic, Postiz, n8n, OpenHands, and your Shopify shop's orders, products and customers.
+  Start and stop each one (they run on this PC in Docker Desktop, reachable only from here), connect
+  it with the API key you make inside it, look inside (customers, invoices, conversations,
+  subscribers...) and run any API call by hand. See [docs/BUSINESS_APPS.md](docs/BUSINESS_APPS.md).
+* **Files:** browse any folder, view pictures, play videos and sounds, read text files, open
+  anything in its own program or show it in Explorer. JARVIS's data folder and files named like
+  keys or password lists are never shown.
+* **Every tool:** each of JARVIS's actions, plug-ins too, with a form made from what it takes.
+  When one needs your OK (a delete, say), Allow and Refuse appear on its result card.
+* **Runs:** everything you ran from the Apps tab.
+
+Each button runs the same tool JARVIS would, through the same safety guard: the hard blocks still
+refuse, deleting and pay buttons still ask, and every run is written to the action log. JARVIS is
+told what you did, so "what did I just make?" works. Quick ones (open a program, a sum) run at
+once; long ones (a picture, a video) wait their turn while JARVIS answers something.
+
 In `config.yaml`, `dashboard: {port: 8765, window: maximized}` changes the port or the window
 size (`window: "1500,920"` for a fixed size).
 
@@ -217,7 +248,8 @@ jarvis/
   tools/              registry.py, guard.py (safety), files, apps, shell, control, system
   voice/              audio.py (mic), stt.py (whisper), tts.py (kokoro, piper), wake.py
   dashboard/          the window: core.py (one conversation, one agent thread), server.py (local
-                      web server), power.py (servers, sleep/wake), voice.py, static/ (the page)
+                      web server), power.py (servers, sleep/wake), voice.py, apps.py (the Apps tab),
+                      static/ (the page: index.html, apps.js, apps.css)
   __main__.py         command line: text / voice / wake / check
 config.example.yaml   copy to config.yaml
 docs/                 install, hardware, architecture, roadmap

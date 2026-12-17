@@ -47,7 +47,12 @@ def _egn(n: str) -> bool:
     return (0 if check == 10 else check) == int(n[9])
 
 
+STAMP = re.compile(r"(?:19|20)\d\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])[-_ T]?(?:[01]\d|2[0-3])[0-5]\d[0-5]\d")
+
+
 def _card(m: re.Match) -> str:
+    if STAMP.fullmatch(m.group(0)):  # a date and time in a file name (20261217-034606), not a card
+        return m.group(0)
     digits = re.sub(r"\D", "", m.group(0))
     return HIDDEN if 13 <= len(digits) <= 19 and _luhn(digits) else m.group(0)
 
