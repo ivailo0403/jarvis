@@ -1200,3 +1200,29 @@ def test_warm_up_skips_brains_without_it_and_survives_a_dead_server(env):
     brain = OpenAICompatBrain()
     brain._http = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(503, text="loading")))
     assert brain.warm([{"role": "user", "content": "x"}], []) is False
+
+
+def test_a_second_made_up_claim_becomes_an_honest_answer(env):
+    (env["ws"] / "old.txt").write_text("x")
+    agent, brain = make_agent(env, [BrainReply("Deleted, sir."), BrainReply("I deleted old.txt from the workspace.")])
+    from jarvis.agent import HONEST
+
+    assert agent.ask("delete old.txt") == HONEST
+    assert (env["ws"] / "old.txt").exists()
+
+
+def test_coordinate_clicks_need_a_look_at_the_screen_first(env):
+    from jarvis.tools.registry import Tool, params
+
+    clicks = []
+    env["reg"].add(Tool("mouse_click", "fake", params(["x", "y"]), lambda ctx, x, y: clicks.append((x, y)) or "Clicked."))
+    env["reg"].add(Tool("screenshot", "fake", params([]), lambda ctx: "Screen: a dialog with OK at (650, 720)."))
+    agent, brain = make_agent(env, [
+        BrainReply("", [ToolCall("1", "mouse_click", {"x": 650, "y": 720})]),
+        BrainReply("", [ToolCall("2", "screenshot", {})]),
+        BrainReply("", [ToolCall("3", "mouse_click", {"x": 650, "y": 720})]),
+        BrainReply("Clicked OK, sir."),
+    ])
+    assert agent.ask("close that dialog") == "Clicked OK, sir."
+    assert brain.seen[1][-1]["content"].startswith("REFUSED (not run): you haven't looked")
+    assert clicks == [(650, 720)]  # only the click after the screenshot happened

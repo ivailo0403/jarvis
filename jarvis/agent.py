@@ -250,6 +250,11 @@ class Agent:
                 break
             self.answered_by = getattr(brain, "label", "") or "local"
             if not reply.tool_calls:
+                if nudged and not _used_tools(self.history[start + 1:]) and _claims(reply.text):
+                    # Sent back once and it still claims a deed with no step taken: say so plainly instead.
+                    answer = HONEST
+                    self.history.append({"role": "assistant", "content": answer})
+                    break
                 if not nudged and _needs_tool(text, reply.text, self.history[start + 1:]):
                     # It says it did something (or was asked to do something) without one tool call:
                     # small models do this a lot. Send it back once, before the user hears a false "done".
@@ -268,12 +273,15 @@ class Agent:
             if reply.raw:
                 step["raw"] = reply.raw
             self.history.append(step)
+            earlier = self.history[start + 1:-1]  # this request's steps before this round
             results = []
             for call in reply.tool_calls:
                 tool = self.registry.get(call.name)
                 result = loops.refuse(call)
                 if result:
                     pass
+                elif _blind_click(call.name, call.arguments or {}, earlier):
+                    result = BLIND
                 elif tool is None:
                     result = f"ERROR: there is no tool called {call.name}."
                 else:
@@ -404,17 +412,56 @@ ACT = re.compile(r"^\W*(?:(?:hey\s+)?jarvis\W+)?(?:(?:please|can you|could you|w
                  r"take a screenshot|set (?:a |an )?(?:reminder|timer|alarm)|remind me|turn (?:on|off|up|down)|"
                  r"mute|unmute|empty|organi[sz]e|go to|navigate|browse|visit|save|make (?:a |an )?(?:file|folder|"
                  r"picture|image|offer|model|video)|draw|convert|cut|trim|compress|extract|unzip|zip|print|"
-                 r"show me (?:my|the) (?:files|folder|screen|downloads|desktop|documents))\b", re.I)
+                 r"show me (?:my|the) (?:files|folder|screen|downloads|desktop|documents)|look at|look in|"
+                 r"check (?:my|the|if|whether|what|how)|read (?:the|my|this|that) (?:page|file|screen|email|document)|"
+                 r"describe (?:the|my|this|that) (?:page|screen|window|site|picture|image))\b", re.I)
 FRESH = re.compile(r"\b(?:weather|forecast|news|headlines?|price of|exchange rate|stock price|on my screen|"
-                   r"on the screen|in my (?:folder|downloads|documents|desktop)|on my (?:desktop|pc|computer))\b",
-                   re.I)
+                   r"on the screen|in my (?:folder|downloads|documents|desktop)|on my (?:desktop|pc|computer)|"
+                   r"(?:the|this|that) (?:browser|web ?page|page|website|site|tab) (?:shows|says|has)|"
+                   r"on (?:the|this|that) (?:page|web ?page|website|site|tab))\b", re.I)
+NEGATED = re.compile(r"\b(?:not|never|n't|haven't|hasn't|didn't|couldn't|can't|cannot|unable|wasn't|weren't|"
+                     r"won't|without|yet to|failed)\b|n't\b", re.I)
+HONEST = ("I haven't actually done that, sir: I answered without taking a single step. Ask me again, "
+          "or switch me to Claude for this one.")
+
+
+def _claims(answer: str) -> bool:
+    """A sentence of the answer says something was done (and isn't saying it wasn't)."""
+    for sentence in re.split(r"(?<=[.!?])\s+|\n+", answer or ""):
+        if CLAIM.search(sentence) and not NEGATED.search(sentence):
+            return True
+    return False
 
 
 def _needs_tool(request: str, answer: str, steps: list[dict[str, Any]]) -> bool:
     """True when the answer should have come after a tool call but none was made for this request."""
-    if any(m["role"] == "tool" or m.get("tool_calls") for m in steps):
+    if _used_tools(steps):
         return False
-    return bool(CLAIM.search(answer or "") or ACT.search(request) or FRESH.search(request))
+    return _claims(answer) or bool(ACT.search(request) or FRESH.search(request))
+
+
+def _used_tools(steps: list[dict[str, Any]]) -> bool:
+    return any(m["role"] == "tool" or m.get("tool_calls") for m in steps)
+
+
+# ---------------- no clicking blind ----------------
+# On the home PC the local brain clicked screen coordinates it had never seen (a cookie box it
+# couldn't close). A click at coordinates on the real desktop is refused until the screen was looked at.
+LOOKS = ("screenshot", "browser_look")
+BLIND = ("REFUSED (not run): you haven't looked at the screen during this request, so these coordinates are a "
+         "guess. In the browser, use the browser tools (click by number). On the desktop, take a screenshot or "
+         "a desktop Snapshot first, then click what you saw.")
+
+
+def _blind_click(name: str, args: dict[str, Any], steps: list[dict[str, Any]]) -> bool:
+    action = name.rsplit("__", 1)[-1]
+    by_place = name == "mouse_click" or ("__" in name and action in ("Click", "Type", "Drag", "Move", "Scroll")
+                                         and isinstance(args.get("loc"), (list, tuple)))
+    if not by_place:
+        return False
+    looked = any(tc.name in LOOKS or tc.name.endswith("__Snapshot")
+                 for m in steps for tc in (m.get("tool_calls") or []))
+    return not looked
 
 
 def _with_asides(aside: list[str], answer: str) -> str:

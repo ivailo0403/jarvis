@@ -187,6 +187,10 @@ def _main(argv: list[str] | None = None) -> int:
     cfg = load_config(args.config)
     data = resolve_dir(cfg["paths"]["data"])
     _quiet_console(data / "logs")
+    import logging
+
+    logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.getLogger("jarvis").setLevel(logging.INFO)  # JARVIS's own notes (warm-up, documents) in dashboard.log
 
     from .power import Power, open_app_window
 

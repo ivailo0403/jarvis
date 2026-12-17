@@ -29,8 +29,17 @@ def list_dir(ctx: ToolContext, path: str = ".") -> str:
         if e.is_dir():
             rows.append(f"[dir]  {e.name}")
         else:
-            rows.append(f"{e.stat().st_size:>10,}  {e.name}")
+            rows.append(f"{_human(e.stat().st_size):>9}  {e.name}")
     return f"{p}\n" + ("\n".join(rows) or "(empty)")
+
+
+def _human(n: int) -> str:
+    """'14.6 KB' rather than '14,628': small models read the comma as a decimal point."""
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024 or unit == "GB":
+            return f"{n} B" if unit == "B" else f"{n:.1f} {unit}"
+        n /= 1024
+    return f"{n:.1f} TB"
 
 
 def read_file(ctx: ToolContext, path: str, max_chars: int = MAX_READ) -> str:

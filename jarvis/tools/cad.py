@@ -240,6 +240,17 @@ def clear():
         bpy.data.objects.remove(obj, do_unlink=True)
 
 
+def render_later(*args, **kwargs):
+    # Rendering happens after the script, once a camera and lights are in place: calls in the script wait for it.
+    print("JARVIS: the render is made after the script")
+    return {"FINISHED"}
+
+
+def show(*objects, **kwargs):
+    # Nothing to do in Blender: everything in the scene is saved and rendered.
+    return objects[0] if objects else None
+
+
 clear()  # every script starts from an empty scene (no default cube, camera or light)
 """
 
@@ -250,6 +261,8 @@ import FreeCAD as App
 import Part
 from FreeCAD import Vector
 
+if not hasattr(Part, "Vector"):
+    Part.Vector = Vector  # a common slip
 AXES = {"x": (1, 0, 0), "y": (0, 1, 0), "z": (0, 0, 1)}
 
 
@@ -362,6 +375,17 @@ def _risk(a: dict, ctx: ToolContext) -> Risk:
     return Risk.CONFIRM if RISKY.search(str(a.get("script", ""))) else Risk.SAFE
 
 
+# Common slips in scripts from small models, mended before the script runs.
+BLENDER_MENDS = [(re.compile(r"\bbpy\.ops\.render\.render\s*\("), "render_later("),
+                 (re.compile(r"select_all\(\s*action\s*=\s*(['\"])DELETE\1\s*\)"), "select_all(action='SELECT')")]
+
+
+def _mend(script: str, mends: list) -> str:
+    for pattern, repl in mends:
+        script = pattern.sub(repl, script)
+    return script
+
+
 HELPER_LINE = ("import os as _jos, sys as _jsys; _jsys.path.insert(0, _jos.environ['JARVIS_OUT_DIR']); "
                "from {module} import *  # JARVIS helpers\n")
 
@@ -395,6 +419,7 @@ def _errors(log: str) -> str:
 
 def blender_run(ctx: ToolContext, script: str, name: str = "model", export: str = "", render: bool = True) -> str:
     fmts = [f for f in re.split(r"[,\s]+", (export or "").lower()) if f in ("stl", "glb", "obj")]
+    script = _mend(script, BLENDER_MENDS)
     try:
         log, folder, stem = _run(
             ctx, blender_exe(ctx.cfg), lambda exe, p: [exe, "--background", "--factory-startup", "--python-exit-code", "1",
@@ -408,7 +433,10 @@ def blender_run(ctx: ToolContext, script: str, name: str = "model", export: str 
     made = sorted(p.name for p in folder.glob(stem + ".*") if p.suffix != ".py")
     if not any(m.endswith(".blend") for m in made):
         return (f"ERROR: the script failed in Blender: {_errors(log) or log.strip()[-600:]}\n"
-                f"Use the ready-made helpers instead of raw bpy where you can. A script that works:\n{BLENDER_EXAMPLE}")
+                "Rewrite the whole script with the ready-made helpers (already loaded) instead of raw bpy: shapes "
+                "with cube/cylinder/cone/sphere/plane, colours with color='name' or paint(obj, color). Don't add a "
+                "camera, lights or a render call: they're done for you. A complete script that works:\n"
+                f"{BLENDER_EXAMPLE}")
     note = f"Blender ran the script. Files in {folder}: {', '.join(made)}."
     png = folder / f"{stem}.png"
     if png.exists():
