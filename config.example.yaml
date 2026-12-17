@@ -87,6 +87,21 @@ tools:
 browser:
   channel: chrome       # chrome | msedge. JARVIS uses its own profile (data/browser); log in to sites there once.
 
+# The ethical-hacking lab. Off until you set up the Kali VM (scripts/security_lab) and turn it on.
+# All of its tools run INSIDE the Kali VM, never on this PC, and every scan goes through the
+# authorization gate: a target is touched only after you confirm, in your own words, that it is
+# yours or that you hold written permission, and every attempt is logged (data/security/).
+# To use it: add "security" to tools.enabled above, run the installer, then set enabled: true.
+security:
+  enabled: false
+  vm:
+    host: ""                # the Kali VM's address (the installer prints it), e.g. 127.0.0.1 with a forwarded port
+    port: 22
+    user: jarvis            # the dedicated, key-only SSH user the installer makes
+    key: data/security/kali_id_ed25519   # its private key (kept in JARVIS's own data folder)
+    workspace: /home/jarvis/work          # where files you reverse-engineer are copied inside the VM
+    connect_timeout: 10
+
 apps:
   # Extra names you can say -> what to launch (program, path, or URI)
   aliases:

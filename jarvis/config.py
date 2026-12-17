@@ -31,6 +31,12 @@ DEFAULTS: dict = {
               "auto_approve": ["open_app", "close_app", "type_text", "press_keys", "mouse_click", "list_dir",
                                "read_file", "search_files", "write_file", "make_dir", "move_path"]},
     "browser": {"channel": "chrome", "headless": False},  # channel: chrome | msedge
+    # The ethical-hacking lab (jarvis/tools/security.py). Off until the Kali VM is set up
+    # (scripts/security_lab) and you turn it on. Every scan is gated and logged.
+    "security": {"enabled": False,
+                 "vm": {"host": "", "port": 22, "user": "jarvis",
+                        "key": "data/security/kali_id_ed25519",
+                        "workspace": "/home/jarvis/work", "connect_timeout": 10}},
     "apps": {"aliases": {}},
     "voice": {
         "stt": {"model": "large-v3-turbo", "device": "auto", "language": "en"},

@@ -39,6 +39,10 @@ def build_registry(cfg: dict) -> Registry:
         from . import cad
 
         cad.register(reg, cfg)
+    if "security" in enabled and (cfg.get("security") or {}).get("enabled"):  # the ethical-hacking lab, once the Kali VM is set up
+        from . import security
+
+        security.register(reg)
     if (cfg.get("mcp") or {}).get("servers"):  # plug-ins from MCP servers
         from . import mcp_client
 

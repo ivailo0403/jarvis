@@ -84,17 +84,22 @@ n8n (automations), OpenHands (larger coding jobs), WhatsApp, calls and email.
 Telegram is built: it only needs a bot made with @BotFather and its token pasted
 on the dashboard.
 
-## Separate module: security lab
-Its own module, added after v1 works, inside a Kali Linux virtual machine,
-with an ownership-and-authorization gate: every scan asks you to confirm the
-target is yours or that you have written permission, and is logged. Planned:
-scanning your own network, checking your own devices and passwords for
-weaknesses, log analysis, a learning track and practice labs (CTF,
-HackTheBox-style). Radio and WiFi tools only on your own network. Reverse
-engineering lives here too (Ghidra, Cutter, x64dbg, jadx), for your own files
-and practice programs. Tools that target other people or the airwaves
-(jammers, tracking people, remote-access trojans, eavesdropping) are out of
-scope for good.
+## Separate module: security lab (built)
+Its own module (`jarvis/tools/security.py`), inside a Kali Linux virtual
+machine, with an ownership-and-authorization gate (`jarvis/security/authz.py`):
+every scan runs only against a target you have confirmed, in your own words, is
+yours or that you hold written permission to test, and every attempt is logged
+(`data/security/audit.jsonl`). Built: the gate (with tests), tool wrappers for
+nmap, Metasploit, sqlmap, hashcat, aircrack-ng and reverse engineering
+(radare2, Ghidra, jadx), the Kali VM runner over SSH, and the installer
+(`scripts/security_lab`). Radio and WiFi tools only on your own network;
+reverse engineering only on your own files. Tools that target other people or
+the airwaves (jammers, tracking people, remote-access trojans, eavesdropping)
+are out of scope for good, and the module never builds or runs them. Full
+guide: `docs/SECURITY_LAB.md`.
+
+Still needs your go-ahead (an install): running the VirtualBox install and the
+Kali image download. Everything else is built and tested.
 
 ## Not planned
 - Code that rewrites itself. Growth comes through memory and saved skills,
