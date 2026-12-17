@@ -82,6 +82,10 @@ TASKS = [
     Task("Make that clip vertical for my phone.", lambda a, d: any(d.ws.glob("clip-vertical*.mp4")), needs="video"),
     Task("Look in my documents: which supplier offered white paint, and at what price?",
          used("search_documents", has("89")), needs="search_documents", new=True),
+    Task("A customer has a room 4 by 5 metres, 2.6 m high, one door and one window (about 3.5 square metres). "
+         "How much paint for two coats on the walls, and which cans?", used("materials", has("10")), needs="materials", new=True),
+    Task("Make him an offer: 1 Dulux 15 litre at 89 euro, 2 rollers at 6.50, 1 masking tape at 2.20, prices without VAT.",
+         lambda a, d: any((d.ws / "offers").glob("Offer-*.docx")), needs="make_offer"),
     Task("What did you do in the last few minutes? Check your diary.", used("read_diary"), new=True),
     Task("What skills have you saved so far?", used("skills")),
 ]

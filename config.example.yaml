@@ -8,6 +8,16 @@ assistant:
 briefing:
   location: ""   # your town for the weather, like "Sofia, Bulgaria" (sent only to the weather service, Open-Meteo)
 
+store:
+  # Your store's details for the offers make_offer writes (this file stays on your PC).
+  # name: ""
+  # address: ""
+  # phone: ""
+  # email: ""
+  # vat_id: ""
+  vat: 20            # %
+  currency: EUR
+
 documents:
   # Folders search_documents can search by meaning (Word, PDF, Excel, PowerPoint, e-books, notes).
   # Read in the background while JARVIS is idle; the index stays on this PC (data/documents.sqlite3).
@@ -66,7 +76,7 @@ files:
     - ~/Downloads
 
 tools:
-  enabled: [files, apps, shell, control, system, browser, cad, video, reminders, briefing, rules, documents]
+  enabled: [files, apps, shell, control, system, browser, cad, video, reminders, briefing, rules, documents, store]
   # These run without asking. Remove a name to be asked first.
   # Always ask: deleting a folder (or anything outside your folders), commands that delete or
   # uninstall, buy/pay clicks in the browser, and running a program or code from the internet.

@@ -72,8 +72,9 @@ of reinventing them.
   your folders, indexed in the background with the embedding server already used for memory
 - Reminders and timers (built): spoken, in the chat and as a Windows notification
 - Daily briefing (built): date, weather at home, today's reminders; spoken by itself at a set time
-- Links to Agent OS (your tracking platform)
-- Business helpers for the store and your projects (separate module)
+- Links to Agent OS (your tracking platform): on hold, you asked to leave it for now
+- Store helpers (built): exact calculator, material amounts rounded to packs, customer offers
+  as Word files. Orders from the online shop come with the account apps below
 
 ## Apps that need your accounts
 Added once you create the accounts (one list, when we get there): Odoo

@@ -103,11 +103,16 @@ class Agent:
         ) + self._docs_hint() + self._desktop_hint()
 
     def _docs_hint(self) -> str:
-        if "search_documents" not in self.registry.tools:
-            return ""
-        return ("\n- To find something inside the user's own files (an offer, a contract, notes, a price list, a book), use "
-                "search_documents (it finds meaning, in English and Bulgarian), then read_file for the whole file. "
-                "search_files only matches file names.")
+        out = ""
+        if "search_documents" in self.registry.tools:
+            out += ("\n- To find something inside the user's own files (an offer, a contract, notes, a price list, a book), use "
+                    "search_documents (it finds meaning, in English and Bulgarian), then read_file for the whole file. "
+                    "search_files only matches file names.")
+        if "calculate" in self.registry.tools:
+            out += ("\n- Never do arithmetic in your head: use calculate for every sum (prices, VAT, discounts, lev/euro, sizes), "
+                    "materials for how much paint, tiles, flooring, wallpaper, bags or concrete a job takes, and make_offer "
+                    "for a customer offer.")
+        return out
 
     def _desktop_hint(self) -> str:
         """With the Windows-MCP plug-in, desktop apps get the same see-then-click way of working as web pages."""

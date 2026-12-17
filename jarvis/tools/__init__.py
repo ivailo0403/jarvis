@@ -6,7 +6,7 @@ def build_registry(cfg: dict) -> Registry:
     from . import apps, browser, control, files, shell, system, video, wordle
 
     reg = Registry()
-    enabled = set((cfg.get("tools") or {}).get("enabled") or ["files", "apps", "shell", "control", "system", "browser", "cad", "video", "reminders", "briefing", "rules", "documents"])
+    enabled = set((cfg.get("tools") or {}).get("enabled") or ["files", "apps", "shell", "control", "system", "browser", "cad", "video", "reminders", "briefing", "rules", "documents", "store"])
     for name, mod in (("system", system), ("files", files), ("apps", apps), ("shell", shell), ("control", control),
                       ("browser", browser), ("browser", wordle), ("video", video)):
         if name in enabled:
@@ -23,6 +23,10 @@ def build_registry(cfg: dict) -> Registry:
         from . import documents
 
         documents.register(reg)
+    if "store" in enabled:
+        from . import store
+
+        store.register(reg)
     if "briefing" in enabled:
         from . import briefing
 
