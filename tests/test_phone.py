@@ -32,6 +32,11 @@ class FakeTwilio:
     def number_sid(self, n):
         return "PN1"
 
+    kind = "twilio"
+
+    def number_kind(self, n):
+        return FakeTwilio.kind
+
     def call(self, to, from_, twiml, limit):
         if FakeTwilio.fail:
             raise twilio.TwilioError(FakeTwilio.fail)
@@ -54,7 +59,7 @@ class FakeTunnel:
 
 @pytest.fixture
 def line(tmp_path, monkeypatch):
-    FakeTwilio.calls, FakeTwilio.urls, FakeTwilio.fail = [], [], ""
+    FakeTwilio.calls, FakeTwilio.urls, FakeTwilio.fail, FakeTwilio.kind = [], [], "", "twilio"
     data = tmp_path / "data"
     data.mkdir()
     cfg = {"user": {"name": "Ivaylo"}}
@@ -114,6 +119,37 @@ def test_keys_are_checked_then_kept_private(line):
     assert "t" * 32 not in json.dumps(st)  # the token never goes to the page
     ln.forget()
     assert not ln.configured()
+
+
+def test_twilio_numbers_and_verified_mobiles_are_told_apart():
+    import httpx
+
+    def answer(req):
+        if req.url.path.endswith("/IncomingPhoneNumbers.json"):
+            return httpx.Response(200, json={"incoming_phone_numbers": [{"phone_number": "+15550001111", "sid": "PN1"}]})
+        if req.url.path.endswith("/OutgoingCallerIds.json"):
+            return httpx.Response(200, json={"outgoing_caller_ids": [{"phone_number": "+359885000000"}]})
+        return httpx.Response(404, json={"message": "nope"})
+
+    c = twilio.Client("AC1", "t", http=httpx.Client(transport=httpx.MockTransport(answer)))
+    assert c.number_kind("+15550001111") == "twilio"
+    assert c.number_kind("+359885000000") == "verified"
+    with pytest.raises(twilio.TwilioError, match="verified caller ID"):
+        c.number_kind("+4915888623971")  # the shared demo number of the Console's "Try out Voice"
+
+
+def test_calling_from_his_own_verified_mobile(line):
+    ln, _ = line
+    FakeTwilio.kind = "verified"
+    assert ln.connect("AC" + "a" * 32, "t" * 32, "+359 885 000 000")["kind"] == "verified"
+    assert ln.status()["kind"] == "verified"
+    ln.place("+359888123456", "Luna", "x")
+    assert FakeTwilio.calls[-1]["from"] == "+359885000000"
+    ln.pending.clear()
+    with pytest.raises(phone.PhoneError, match="Answering needs a number you got in Twilio"):
+        ln.set_answering(True)
+    ln.set_answering(False)  # nothing to clear at Twilio
+    assert FakeTwilio.urls == []
 
 
 # ---- placing a call -------------------------------------------------------------------------------

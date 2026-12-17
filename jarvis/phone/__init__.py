@@ -144,11 +144,18 @@ class Line:
         c = self.client_factory(sid, token)
         try:
             acct = c.account()
-            c.number_sid(num)
+            kind = c.number_kind(num)
         except twilio.TwilioError as e:
             raise PhoneError(str(e)) from e
-        _write_secret(self.data_dir / KEY_FILE, json.dumps({"account_sid": sid, "auth_token": token, "number": num}))
-        return {"number": num, "type": acct.get("type", ""), "name": acct.get("friendly_name", "")}
+        _write_secret(self.data_dir / KEY_FILE, json.dumps({"account_sid": sid, "auth_token": token, "number": num,
+                                                            "kind": kind}))
+        return {"number": num, "kind": kind, "type": acct.get("type", ""), "name": acct.get("friendly_name", "")}
+
+    def number_kind(self) -> str:
+        try:
+            return json.loads((self.data_dir / KEY_FILE).read_text(encoding="utf-8")).get("kind", "twilio")
+        except (OSError, ValueError, AttributeError):
+            return ""
 
     def forget(self) -> None:
         self.stop()
@@ -236,7 +243,7 @@ class Line:
                     self.tunnel.start()
                 except RuntimeError as e:
                     raise PhoneError(str(e)) from e
-                if self.settings().get("answering"):  # the address is new: tell Twilio
+                if self.settings().get("answering") and self.number_kind() != "verified":  # the address is new: tell Twilio
                     self._point_number(True)
             return self.public_url()
 
@@ -279,6 +286,9 @@ class Line:
     def set_answering(self, on: bool) -> str:
         on = bool(on)
         if on:
+            if self.number_kind() == "verified":
+                raise PhoneError("Answering needs a number you got in Twilio. Yours is your own mobile, which JARVIS "
+                                 "can call FROM but which still rings your phone, not him.")
             if self.settings().get("language") == "bg" and not self.azure_key():
                 raise PhoneError("Answering in Bulgarian needs the Bulgarian voice (Azure Speech key) first.")
             self.start()
@@ -286,7 +296,7 @@ class Line:
             self.save_settings(answering=True)
             return f"Answering is on: JARVIS answers calls to {self.keys()[2]} and takes a message."
         self.save_settings(answering=False)
-        if self.configured():
+        if self.configured() and self.number_kind() != "verified":
             try:
                 self._point_number(False)
             except PhoneError as e:
@@ -449,7 +459,8 @@ class Line:
             brain = str(e)
         with self.lock:
             live = [self.public(c) for c in list(self.active.values()) + list(self.pending.values())]
-        return {"installed": installed(), "configured": self.configured(), "number": number, "up": self.up(),
+        return {"installed": installed(), "configured": self.configured(), "number": number, "kind": self.number_kind(),
+                "up": self.up(),
                 "url": self.public_url(), "answering": bool(s.get("answering")), "settings": s, "brain": brain,
                 "bulgarian": bool(self.azure_key()), "live": live, "calls": self.history(15)}
 

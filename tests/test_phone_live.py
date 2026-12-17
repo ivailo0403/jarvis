@@ -84,6 +84,9 @@ class FakeTwilio:
     def number_sid(self, n):
         return "PN1"
 
+    def number_kind(self, n):
+        return "twilio"
+
     def call(self, to, from_, twiml, limit):
         FakeTwilio.calls.append({"to": to, "from": from_, "twiml": twiml, "limit": limit})
         return {"sid": "CA123"}

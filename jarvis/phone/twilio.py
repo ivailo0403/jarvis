@@ -80,6 +80,21 @@ class Client:
                 return n["sid"]
         raise TwilioError(f"{number} isn't a number on this Twilio account. Buy it in the Twilio Console first.")
 
+    def caller_ids(self) -> list[str]:
+        """Numbers verified on the account (his own mobile is, from sign-up): calls may come FROM them."""
+        rows = self._req("GET", "/OutgoingCallerIds.json?PageSize=100").get("outgoing_caller_ids") or []
+        return [r.get("phone_number", "") for r in rows]
+
+    def number_kind(self, number: str) -> str:
+        """'twilio' for a number bought on the account (calls out and in), 'verified' for a verified caller
+        ID such as his own mobile (calls out only). Raises TwilioError for anything else."""
+        if any(n.get("phone_number") == number for n in self.numbers()):
+            return "twilio"
+        if number in self.caller_ids():
+            return "verified"
+        raise TwilioError(f"{number} isn't a number on this Twilio account, nor a verified caller ID. Use a number "
+                          "you got in Twilio, or your own mobile that Twilio verified when you signed up.")
+
     def set_voice_url(self, number: str, url: str) -> None:
         """Where Twilio asks what to do with a call to the number. Empty: Twilio's own default."""
         self._req("POST", f"/IncomingPhoneNumbers/{self.number_sid(number)}.json",

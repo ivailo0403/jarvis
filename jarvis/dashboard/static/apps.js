@@ -870,7 +870,8 @@ SCREENS.phone = tools => {
     body.append(card("JARVIS makes a call", form,
       note(`From ${d.number}. He opens with "this is ${s.owner ? s.owner + "'s" : "your"} AI assistant", talks with ${d.brain}, and hangs up by himself; at most ${s.max_minutes} minutes. His report comes to the Assistant page, aloud, and here.`)));
     // answering
-    body.append(card("Answering",
+    if (d.kind === "verified") body.append(card("Answering", note("JARVIS calls from your own mobile (" + d.number + "), so people see your number. Answering calls needs a number you got in Twilio; your mobile still rings your phone.")));
+    else body.append(card("Answering",
       h("div", { class: "acts" }, h("b", {}, d.answering ? "ON: JARVIS answers calls to " + d.number + " and takes a message." : "Off: calls to " + d.number + " don't reach JARVIS."),
         btn(d.answering ? "Switch off" : "Switch on", () => post({ answering: !d.answering }, d.answering ? "Answering is off." : "Answering is on."), d.answering ? "sm" : "sm go")),
       note("When on, the line stays open while JARVIS runs (a Cloudflare tunnel to this PC; Twilio's signature is checked on every call).")));
@@ -914,9 +915,9 @@ SCREENS.phone = tools => {
     } },
       fld("Account SID", inp("account_sid", { placeholder: "AC…", required: true }), "Twilio Console, home page, Account Info."),
       fld("Auth Token", inp("auth_token", { type: "password", autocomplete: "new-password", required: true }), "Right under it; press Show, then copy."),
-      fld("Your Twilio number", inp("number", { type: "tel", placeholder: "+1 555 123 4567", required: true }), "The number you got in Twilio, with +."),
+      fld("Number to call from", inp("number", { type: "tel", placeholder: "+359 88 123 4567", required: true }), "A number you got in Twilio, or your own mobile that Twilio verified (then people see your number). With +."),
       h("div", { class: "acts" }, h("button", { class: "ib go", type: "submit" }, "Connect")));
-    return card("Connect your Twilio number", note("JARVIS calls from your Twilio number and talks himself. Paste the three things from twilio.com/console. They stay on this PC; JARVIS checks them with Twilio first."), f);
+    return card("Connect your Twilio number", note("JARVIS calls from your Twilio number, or from your own verified mobile, and talks himself. Paste the three things from twilio.com/console. They stay on this PC; JARVIS checks them with Twilio first."), f);
   }
   A.phoneRefresh = refresh;
   wrap.append(body, jobsBox("phone"));
