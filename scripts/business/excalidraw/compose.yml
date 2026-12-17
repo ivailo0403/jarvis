@@ -1,0 +1,8 @@
+# Excalidraw whiteboard, the official image, bound to 127.0.0.1. Drawings stay in your browser and in
+# the .excalidraw files you open and save; nothing is shared unless you press its share button.
+services:
+  app:
+    image: excalidraw/excalidraw:latest
+    ports:
+      - "127.0.0.1:${PORT:-3050}:80"
+    restart: on-failure:5

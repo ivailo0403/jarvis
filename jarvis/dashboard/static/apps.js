@@ -4,9 +4,16 @@
 (() => {
 const A = { cat: null, app: "programs", jobs: new Map(), tool: "", tape: [], dir: "", filesFilter: "" };
 const LIST = [
-  ["Make", [["pictures", "PIC", "Pictures", "Make pictures on your graphics card"],
+  ["Make", [["workshop", "WSH", "Workshop", "Furniture: drawing, cut list, hardware, 3D"],
+            ["pictures", "PIC", "Pictures", "Make pictures on your graphics card"],
+            ["upscayl", "UPS", "Upscale", "Make pictures bigger and sharper"],
             ["video", "VID", "Video", "Cut, join, subtitle, download"],
-            ["3d", "3D", "3D models", "Blender and FreeCAD"]]],
+            ["3d", "3D", "3D models", "Blender and FreeCAD"],
+            ["openscad", "SCD", "OpenSCAD", "Measured parts as code"],
+            ["sketch", "SKT", "Sketches", "Excalidraw whiteboard"]]],
+  ["Media", [["obs", "OBS", "OBS Studio", "Record, stream, scenes"],
+             ["music", "MUS", "Music", "Pear Desktop: play, skip, search"],
+             ["audiobooks", "ABK", "Audiobooks", "Ebooks into audiobooks"]]],
   ["Work", [["store", "STO", "Store", "Sums, materials, offers"],
             ["documents", "DOC", "Documents", "Search everything you wrote"],
             ["files", "FIL", "Files", "Browse and open"]]],
@@ -14,6 +21,7 @@ const LIST = [
               ["messages", "MSG", "WhatsApp and calls", "Message or ring a number"],
               ["phone", "TEL", "Phone line", "JARVIS makes and answers calls himself"],
               ["contacts", "CON", "Contacts", "Names, emails and numbers"]]],
+  ["Files", [["sync", "SYN", "Sync", "Cloud drives and Syncthing"]]],
   ["Business", [["shop", "SHP", "Shop dashboard", "Sales, stock and money at a glance"],
                 ["business", "BIZ", "Business apps", "ERP, CRM, accounts, inbox, marketing"]]],
   ["Day", [["weather", "WEA", "Weather", "Forecast and briefing"],
@@ -120,7 +128,7 @@ function keep(job) {
   if (old && old.image && !job.image) job.image = old.image;
   A.jobs.set(job.id, job);
   document.querySelectorAll(`.jobs[data-app="${CSS.escape(job.app)}"], .jobs[data-app="*"]`).forEach(box => fillJobs(box));
-  if (job.state === "done" && ["pictures", "video", "3d", "store"].includes(job.app) && job.files && job.files.length) refreshRecent();
+  if (job.state === "done" && ["pictures", "video", "3d", "store", "workshop", "upscayl", "openscad", "sketch"].includes(job.app) && job.files && job.files.length) refreshRecent();
 }
 window.Apps = { onJob: e => { const { type, ...job } = e; keep(job); }, show: () => route(), reload: () => load(true),
   onPhone: e => { if (A.app === "phone" && A.phoneRefresh) A.phoneRefresh(); if (e.done && e.text) say(e.text); } };
@@ -1371,6 +1379,233 @@ SCREENS.tools = tools => {
   drawList(); drawPane();
   wrap.append(h("div", { class: "tside" }, q, list), h("div", {}, pane, jobsBox("tools")));
   return wrap;
+};
+
+
+/* ---- module screens: each asks GET /api/x/<name> for what it has ---- */
+async function xstatus(name) { return api("/api/x/" + name); }
+const pill = (on, yes, no) => h("span", { class: "pill" + (on ? " on" : "") }, on ? yes : no);
+function xscreen(name, fill) {
+  const wrap = h("div"), body = h("div");
+  wrap.append(body);
+  const refresh = async () => {
+    let d; try { d = await xstatus(name); } catch (e) { body.textContent = ""; body.append(card(null, note(e.message, true))); return; }
+    body.textContent = ""; fill(body, d, refresh);
+  };
+  wrap.refresh = refresh; refresh();
+  return wrap;
+}
+
+/* Workshop: furniture jobs */
+SCREENS.workshop = tools => {
+  tools.append(folderBtn("workshop", "Jobs folder"));
+  const wrap = h("div");
+  const f = h("form", { class: "form", onsubmit: async e => {
+    e.preventDefault(); const v = values(f);
+    const args = { kind: v.kind, name: v.name, width: v.width, height: v.height, depth: v.depth, thickness: v.thickness,
+      doors: v.doors === "" ? undefined : v.doors, shelves: v.shelves === "" ? undefined : v.shelves, base: v.base, mount: v.mount,
+      joinery: v.joinery, back: v.back, grain: v.grain, handles: v.handles, material: v.material, notes: v.notes, printer: v.printer };
+    Object.keys(args).forEach(k => (args[k] === "" || args[k] === undefined) && delete args[k]);
+    await run("workshop", args);
+    say("Drawing it: drawing, sketch, cut list, hardware, steps and 3D files. About half a minute.");
+  } },
+    fld("What", sel("kind", [["cabinet", "Cabinet with doors"], ["shelf", "Open shelf unit / bookcase"], ["box", "Box"]], "cabinet")),
+    fld("Name", inp("name", { placeholder: "Bathroom cabinet" })),
+    fld("Width, mm", num("width", { value: "600" })), fld("Height, mm", num("height", { value: "450" })),
+    fld("Depth, mm", num("depth", { value: "300" }), "Overall, doors and back included"),
+    fld("Board, mm", num("thickness", { value: "18" })),
+    fld("Doors", num("doors", { placeholder: "auto", step: 1, min: 0, max: 4 })), fld("Shelves", num("shelves", { placeholder: "auto", step: 1, min: 0 })),
+    fld("Base", sel("base", [["", "Auto"], ["none", "None"], ["feet", "Adjustable feet"], ["plinth", "Plinth"]], "")),
+    fld("Stands", sel("mount", [["floor", "On the floor"], ["wall", "On the wall"]], "floor")),
+    fld("Joints", sel("joinery", [["confirmat", "Confirmat screws"], ["screws", "Chipboard screws"], ["dowels", "Dowels and glue"]], "confirmat")),
+    fld("Board name", inp("material", { placeholder: "Chipboard 18 mm, white" })),
+    fld("3D printer bed, mm", inp("printer", { placeholder: "220x220x250" })),
+    chk("back", "Back panel (HDF 3 mm)", true), chk("handles", "Handles", true), chk("grain", "Wood-look board: keep the grain", false),
+    fld("Notes for the drawing", h("textarea", { name: "notes", rows: 2 }), "", "wide"),
+    h("div", { class: "acts" }, h("button", { class: "ib go", type: "submit" }, "Draw it")));
+  wrap.append(card("New piece", f, note("Or just tell JARVIS: \"sketch a small wooden cabinet\". Sizes are the outside: width x height x depth.")));
+  wrap.append(jobsBox("workshop"));
+  wrap.append(xscreen("workshop", (body, d, refresh) => {
+    const cur = d.currency || "EUR";
+    const rows = h("div", { class: "items" });
+    d.prices.forEach(p => rows.append(h("div", { class: "item prices", "data-key": p.key },
+      h("span", {}, p.name, h("small", {}, " per " + p.unit)), inp("code", { placeholder: "store code", value: p.code || "" }),
+      num("price", { placeholder: "price", value: p.price == null ? "" : String(p.price) }))));
+    const pf = h("form", { class: "form", onsubmit: async e => {
+      e.preventDefault();
+      const set = {};
+      rows.querySelectorAll("[data-key]").forEach(r => {
+        const pr = r.querySelector("[name=price]").value.trim(), code = r.querySelector("[name=code]").value.trim();
+        set[r.dataset.key] = { price: pr === "" ? null : Number(pr), code };
+      });
+      const job = await run("workshop_prices", { set, currency: values(pf).currency }, { wait: 10, quiet: true });
+      if (job && job.state === "done") { say("Prices saved."); refresh(); }
+    } }, fld("Currency", inp("currency", { value: cur })), h("div", { class: "wide" }, rows),
+      h("div", { class: "acts" }, h("button", { class: "ib go", type: "submit" }, "Save prices")));
+    body.append(card("Prices from your store", note("The hardware list uses only these. Leave a price empty and it says so; nothing is guessed."), pf));
+    if (d.jobs.length) body.append(card("Recent pieces", h("div", { class: "recent" }, d.jobs.map(j => h("div", { class: "frow" },
+      j.png ? h("img", { class: "th", src: fileUrl(j.png, true), alt: "" }) : h("i", { class: "tag" }, "WSH"),
+      h("div", { class: "fn" }, h("span", {}, j.name), h("small", {}, ago(j.mtime))),
+      h("div", { class: "fa" }, j.pack ? btn("Open the pack (PDF)", () => openPath(j.pack), "sm") : null,
+        btn("Open folder", () => openPath(j.folder), "sm")))))));
+  }));
+  return wrap;
+};
+
+/* Upscayl */
+SCREENS.upscayl = tools => {
+  tools.append(folderBtn("upscaled"));
+  return xscreen("upscayl", (body, d) => {
+    if (!d.installed) body.append(note("Upscayl isn't installed on this PC yet. JARVIS installs it on his next PC session (winget install Upscayl.Upscayl).", true));
+    const f = h("form", { class: "form", onsubmit: async e => {
+      e.preventDefault(); const v = values(f); if (!v.path) { say("Pick a picture or a folder.", true); return; }
+      await run("upscale", { path: v.path, scale: Number(v.scale), model: v.model, format: v.format });
+      say("Upscaling on the graphics card…");
+    } },
+      fld("Picture or folder", withBrowse(inp("path", { placeholder: "a .png / .jpg, or a folder of them" }), { ext: /\.(png|jpe?g|webp)$/i }), "", "wide"),
+      fld("Bigger by", sel("scale", [["4", "4 times"], ["3", "3 times"], ["2", "2 times"]], "4")),
+      fld("Model", sel("model", d.models.map(m => [m.id, m.id + (m.what ? " — " + m.what : "")]), d.models[0] && d.models[0].id)),
+      fld("Save as", sel("format", [["png", "PNG"], ["jpg", "JPG"], ["webp", "WEBP"]], "png")),
+      h("div", { class: "acts" }, h("button", { class: "ib go", type: "submit" }, "Upscale")));
+    body.append(card("Upscale pictures", f, note("Runs on your graphics card (Vulkan). The result is saved in the Upscaled pictures folder.")),
+      jobsBox("upscayl"), card("Upscaled pictures", recent("upscaled", "png,jpg,jpeg,webp", 24, true)));
+  });
+};
+
+/* OBS */
+SCREENS.obs = tools => {
+  const act = (action, name) => run("obs", name ? { action, name } : { action }, { wait: 10, quiet: true }).then(j => { if (j && j.state === "done") say(j.result); setTimeout(() => SCREENS.obs.ref && SCREENS.obs.ref(), 700); });
+  const obsProg = A.cat.programs.find(p => /^obs/i.test(p.name));
+  if (obsProg) tools.append(btn("Open OBS", () => openThing({ id: obsProg.id }, "Starting OBS"), "sm"));
+  const w = xscreen("obs", (body, d) => {
+    if (!d.connected) {
+      body.append(card("Not connected", note(d.installed ? "Start OBS, then in OBS: Tools > WebSocket Server Settings > Enable WebSocket server. JARVIS reads the password itself." : "OBS Studio isn't installed on this PC yet (winget install OBSProject.OBSStudio).", true),
+        d.error ? note(d.error) : null, btn("Try again", () => SCREENS.obs.ref(), "sm")));
+      return;
+    }
+    const rec = d.record || {}, st = d.stream || {};
+    body.append(card("Now", h("div", { class: "sstats" },
+      stat("Scene", d.scene || "?"), stat("Recording", rec.outputActive ? (rec.outputPaused ? "paused " : "ON ") + (rec.outputTimecode || "").slice(0, 8) : "off"),
+      stat("Streaming", st.outputActive ? "LIVE " + (st.outputTimecode || "").slice(0, 8) : "off")),
+      h("div", { class: "acts" },
+        rec.outputActive ? btn("Stop recording", () => act("record_stop"), "go") : btn("Start recording", () => act("record_start"), "go"),
+        rec.outputActive ? (rec.outputPaused ? btn("Resume", () => act("record_resume"), "sm") : btn("Pause", () => act("record_pause"), "sm")) : null,
+        st.outputActive ? btn("Stop streaming", () => act("stream_stop")) : btn("Go live", () => act("stream_start"), "", "Asks first: this goes out to the public"),
+        btn("Save replay", () => act("replay_save"), "sm"), btn("Picture of the scene", () => run("obs", { action: "screenshot" }), "sm"))));
+    body.append(card("Scenes", h("div", { class: "tiles" }, (d.scenes || []).map(s => h("button", { class: "tile", type: "button", "aria-pressed": String(s === d.scene), onclick: () => act("scene", s) }, h("i", { class: "tag" }, initials(s)), h("b", {}, s))))));
+    body.append(card("Sources", h("div", {}, (d.inputs || []).map(i => h("div", { class: "frow" }, h("i", { class: "tag" }, "SRC"), h("div", { class: "fn" }, h("span", {}, i)),
+      h("div", { class: "fa" }, btn("Mute", () => act("mute", i), "sm"), btn("Unmute", () => act("unmute", i), "sm")))))));
+  });
+  SCREENS.obs.ref = () => w.isConnected && w.refresh();
+  const wrap = h("div"); wrap.append(w, jobsBox("obs")); return wrap;
+};
+
+/* Music: Pear Desktop */
+SCREENS.music = tools => {
+  const pear = A.cat.programs.find(p => /^(pear|youtube music)/i.test(p.name));
+  if (pear) tools.append(btn("Open " + pear.name, () => openThing({ id: pear.id }, "Starting " + pear.name), "sm"));
+  tools.append(btn("Refresh", () => SCREENS.music.ref(), "sm"));
+  const act = (action, extra) => run("music", { action, ...(extra || {}) }, { wait: 15, quiet: true }).then(j => { if (j && j.state === "done") say(j.result); setTimeout(() => SCREENS.music.ref(), 500); });
+  const w = xscreen("music", (body, d) => {
+    if (!d.connected) {
+      body.append(card("Not connected", note(d.installed ? "Open Pear Desktop and turn on Plugins > API Server (authorization: none, or accept JARVIS's pop-up once)." : "Pear Desktop isn't installed on this PC yet (winget install th-ch.YouTubeMusic).", true), d.error ? note(d.error) : null));
+      return;
+    }
+    const s = d.song || {}, v = d.volume || {};
+    const vol = h("input", { type: "range", min: 0, max: 100, value: String(v.state ?? 50), "aria-label": "Volume", onchange: e => act("volume", { value: Number(e.target.value) }) });
+    body.append(card("Now playing",
+      s.title ? h("div", { class: "frow" }, s.imageSrc ? null : h("i", { class: "tag" }, "MUS"), h("div", { class: "fn" }, h("span", {}, s.title), h("small", {}, [s.artist, s.album].filter(Boolean).join(" · ")))) : note("Nothing playing."),
+      h("div", { class: "acts" }, btn("⏮", () => act("previous"), "", "Previous"), btn(s.isPaused === false ? "Pause" : "Play", () => act("toggle"), "go"), btn("⏭", () => act("next"), "", "Next"),
+        btn("Like", () => act("like"), "sm"), btn("Shuffle", () => act("shuffle"), "sm"), btn("Repeat", () => act("repeat"), "sm")),
+      fld("Volume", vol)));
+    const sf = h("form", { class: "row2", onsubmit: e => { e.preventDefault(); const q = values(sf).q; if (q) act(e.submitter && e.submitter.value === "queue" ? "add_to_queue" : "play_song", { query: q }); } },
+      fld("Play a song", inp("q", { placeholder: "artist and song" })), h("button", { class: "ib go", type: "submit", value: "play" }, "Play now"), h("button", { class: "ib", type: "submit", value: "queue" }, "Play next"));
+    body.append(card("Find music", sf));
+  });
+  SCREENS.music.ref = () => w.isConnected && w.refresh();
+  const wrap = h("div"); wrap.append(w, jobsBox("music")); return wrap;
+};
+
+/* Audiobooks */
+SCREENS.audiobooks = tools => {
+  tools.append(btn("Open audiobookshelf", () => go("business"), "sm"));
+  return xscreen("audiobooks", (body, d, refresh) => {
+    if (!d.tool && !d.docker) body.append(note("ebook2audiobook isn't on this PC yet. JARVIS sets it up on his next PC session.", true));
+    const f = h("form", { class: "form", onsubmit: async e => {
+      e.preventDefault(); const v = values(f); if (!v.path) { say("Pick an ebook.", true); return; }
+      await run("audiobook", { action: "make", path: v.path, language: v.language, voice: v.voice, engine: v.engine }, { wait: 20 });
+      setTimeout(refresh, 1500);
+    } },
+      fld("Ebook", withBrowse(inp("path", { placeholder: "EPUB, PDF, MOBI, TXT, DOCX" }), { ext: /\.(epub|pdf|mobi|azw3|fb2|txt|docx|rtf|odt|html?)$/i }), "", "wide"),
+      fld("Language", sel("language", [["en", "English"], ["bg", "Bulgarian"], ["de", "German"], ["ru", "Russian"], ["it", "Italian"], ["es", "Spanish"]], "en")),
+      fld("Voice", sel("engine", [["", "Best for the language"], ["xtts", "XTTS (natural, slow)"], ["vits", "VITS (faster)"], ["fairseq", "Fairseq (many languages)"]], "")),
+      fld("Clone a voice (optional)", withBrowse(inp("voice", { placeholder: "a clean 10-30 s WAV" }), { ext: /\.(wav|mp3)$/i }), "", "wide"),
+      h("div", { class: "acts" }, h("button", { class: "ib go", type: "submit" }, "Make the audiobook")));
+    body.append(card("Make an audiobook", f, note("A whole book takes hours on the processor. It runs in the background; you can close this.")));
+    if (d.jobs.length) body.append(card("Being made", h("div", { class: "cardtools" }, btn("Refresh", refresh, "sm"), btn("Stop all", () => run("audiobook", { action: "stop" }, { wait: 10 }).then(refresh), "sm")),
+      d.jobs.slice(0, 8).map(j => h("div", { class: "frow" }, h("i", { class: "tag" }, j.running ? "…" : "OK"),
+        h("div", { class: "fn" }, h("span", {}, j.book.split(/[\\/]/).pop()), h("small", {}, (j.running ? "working " + (j.progress || "") : (j.ended || "ended")) + ", started " + j.started)),
+        h("div", { class: "fa" }, btn("Folder", () => openPath(j.out), "sm"))))));
+    body.append(card("Your audiobooks", d.books.length ? h("div", {}, d.books.map(b => fileRow({ ...b, kind: "audio" }))) : note("None yet. They are kept in " + d.library + ".")));
+  });
+};
+
+/* OpenSCAD */
+SCREENS.openscad = tools => {
+  tools.append(folderBtn("3d"));
+  return xscreen("openscad", (body, d) => {
+    if (!d.installed) body.append(note("OpenSCAD isn't installed on this PC yet (winget install OpenSCAD.OpenSCAD).", true));
+    const f = h("form", { class: "form", onsubmit: async e => {
+      e.preventDefault(); const v = values(f);
+      await run("openscad_run", { script: v.script, name: v.name, export: v.export, render: true });
+      say("OpenSCAD is working on it.");
+    } },
+      fld("Script, in millimetres", h("textarea", { name: "script", rows: 10, class: "code", spellcheck: "false" }, d.example), "cube, cylinder, sphere, translate, rotate, difference, union, hull, linear_extrude, text", "wide"),
+      fld("Name", inp("name", { placeholder: "bracket" })),
+      fld("Save as", sel("export", [["stl", "STL, for printing"], ["3mf", "3MF, for printing (with units)"], ["svg", "SVG (2D)"], ["dxf", "DXF (2D, laser/CNC)"]], "stl")),
+      h("div", { class: "acts" }, h("button", { class: "ib go", type: "submit" }, "Run in OpenSCAD")));
+    body.append(card("OpenSCAD", f), jobsBox("openscad"), card("Your 3D files", recent("3d", "stl,3mf,scad,png", 24)));
+  });
+};
+
+/* Sketches: Excalidraw */
+SCREENS.sketch = tools => {
+  tools.append(folderBtn("sketches"));
+  return xscreen("sketch", (body, d) => {
+    body.append(card("Excalidraw", note("Ask JARVIS for a sketch (\"sketch the shop's layout\") or make furniture in the Workshop: each makes a .excalidraw file. Open it in Excalidraw to keep drawing: the local one (Apps > Business apps > Excalidraw) or excalidraw.com, menu > Open."),
+      h("div", { class: "acts" }, btn("Open excalidraw.com", () => run("open_web", { url: "https://excalidraw.com" }, { wait: 10, quiet: true })), btn("Local Excalidraw", () => go("business"), "sm"))));
+    body.append(card("Your sketches", d.files.length ? h("div", { class: "gal" }, d.files.map(f => h("div", { class: "pic" },
+      f.png ? h("img", { src: fileUrl(f.png, true), alt: f.name, loading: "lazy" }) : h("i", { class: "tag" }, "SKT"),
+      h("small", {}, f.name), h("div", { class: "fa" }, btn("Show file", () => openPath(f.path, "explorer"), "sm"))))) : note("No sketches yet.")));
+    body.append(jobsBox("sketch"));
+  });
+};
+
+/* Sync: rclone + Syncthing */
+SCREENS.sync = tools => {
+  return xscreen("sync", (body, d, refresh) => {
+    const c = h("form", { class: "form", onsubmit: async e => {
+      e.preventDefault(); const v = values(c); if (!v.source) return;
+      await run("cloud", { action: e.submitter ? e.submitter.value : "list", source: v.source, target: v.target });
+    } },
+      fld("From", withBrowse(inp("source", { placeholder: "gdrive:Photos  or a folder here" }), { dirs: true }), "", "wide"),
+      fld("To", withBrowse(inp("target", { placeholder: "a folder here  or onedrive:Backup" }), { dirs: true }), "", "wide"),
+      h("div", { class: "acts" }, h("button", { class: "ib", type: "submit", value: "list" }, "Look inside"), h("button", { class: "ib", type: "submit", value: "size" }, "Size"),
+        h("button", { class: "ib go", type: "submit", value: "copy" }, "Copy"), h("button", { class: "ib", type: "submit", value: "check" }, "Compare"),
+        h("button", { class: "ib", type: "submit", value: "sync", title: "Makes To an exact copy of From: deletes extra files there. Asks first." }, "Mirror (asks)")));
+    body.append(card("Cloud drives (rclone)", d.rclone ? (d.remotes && d.remotes.length ? h("div", { class: "tiles" }, d.remotes.map(r => h("button", { class: "tile", type: "button", onclick: () => { c.source.value = r.split(/\s+/)[0]; } }, h("i", { class: "tag" }, "CLD"), h("b", {}, r))))
+      : note("No cloud connected yet. Connecting one needs your login once: open Terminal, run rclone config, and follow it (n = new, pick the cloud, accept in the browser).")) : note("rclone isn't installed on this PC yet (winget install Rclone.Rclone).", true), c));
+    const st = card("Syncthing", h("div", { class: "cardtools" }, btn("Refresh", refresh, "sm")));
+    if (!d.st_running) st.append(note(d.syncthing ? (d.st_error || "Syncthing isn't running.") : "Syncthing isn't installed on this PC yet (winget install Syncthing.Syncthing).", !d.syncthing));
+    else {
+      st.append(...(d.folders || []).map(f => h("div", { class: "frow" }, h("i", { class: "tag" }, "DIR"),
+        h("div", { class: "fn" }, h("span", {}, f.label), h("small", {}, (f.paused ? "paused" : f.state) + (f.need ? `, ${f.need} to sync` : "") + `, ${f.files} files, ${size(f.bytes)}` + (f.errors ? `, ${f.errors} errors` : ""))),
+        h("div", { class: "fa" }, btn("Rescan", () => run("syncthing", { action: "rescan", folder: f.id }, { wait: 10, quiet: true }).then(refresh), "sm"),
+          btn(f.paused ? "Resume" : "Pause", () => run("syncthing", { action: f.paused ? "resume" : "pause", folder: f.id }, { wait: 10, quiet: true }).then(refresh), "sm")))));
+      st.append(h("div", { class: "tiles" }, (d.devices || []).map(dv => h("div", { class: "tile" }, h("i", { class: "tag" }, dv.connected ? "ON" : "OFF"), h("b", {}, dv.name)))));
+    }
+    body.append(st, jobsBox("sync"));
+  });
 };
 
 /* Nav tabs in the top bar */

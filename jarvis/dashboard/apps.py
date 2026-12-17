@@ -44,7 +44,9 @@ WINDOWS_PROGRAMS = [
 ]
 ALWAYS_THERE = {"explorer.exe", "notepad.exe", "calc.exe", "mspaint.exe", "taskmgr.exe", "ms-settings:"}
 WORK_FOLDERS = [("workspace", "JARVIS workspace", ""), ("pictures", "Pictures made", "pictures"),
-                ("videos", "Videos", "videos"), ("3d", "3D models", "3d"), ("offers", "Offers", "offers")]
+                ("videos", "Videos", "videos"), ("3d", "3D models", "3d"), ("offers", "Offers", "offers"),
+                ("workshop", "Workshop jobs", "workshop"), ("upscaled", "Upscaled pictures", "upscaled"),
+                ("sketches", "Sketches", "sketches")]
 HOME_FOLDERS = [("documents", "Documents", "Documents"), ("desktop", "Desktop", "Desktop"),
                 ("downloads", "Downloads", "Downloads"), ("mypictures", "Your pictures", "Pictures"),
                 ("music", "Music", "Music"), ("myvideos", "Your videos", "Videos")]
@@ -52,12 +54,12 @@ HOME_FOLDERS = [("documents", "Documents", "Documents"), ("desktop", "Desktop", 
 IMAGES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif",
           ".bmp": "image/bmp"}
 MEDIA = {**IMAGES, ".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/mp4", ".m4v": "video/mp4",
-         ".mp3": "audio/mpeg", ".wav": "audio/wav", ".m4a": "audio/mp4", ".ogg": "audio/ogg", ".flac": "audio/flac"}
-TEXTS = {".txt", ".md", ".srt", ".json", ".csv", ".log", ".py", ".yaml", ".yml", ".xml", ".ini"}
+         ".mp3": "audio/mpeg", ".m4b": "audio/mp4", ".wav": "audio/wav", ".m4a": "audio/mp4", ".ogg": "audio/ogg", ".flac": "audio/flac"}
+TEXTS = {".txt", ".md", ".srt", ".json", ".csv", ".log", ".py", ".yaml", ".yml", ".xml", ".ini", ".scad"}
 # Never listed or shown, whatever folder they are in: keys, sign-ins and password stores.
 SECRET = re.compile(r"(anthropic\.key|llm\.key|telegram\.key|phone\.key|azure-speech\.key|credentials|^\.env$|id_rsa|id_ed25519|\.pem$|\.pfx$|\.p12$|\.kdbx$|"
                     r"passwords?\b|passes\b|logins?\b)", re.I)
-FILE_TAIL = r"\.(?:png|jpe?g|webp|gif|bmp|mp4|mkv|mov|webm|avi|mp3|wav|m4a|ogg|srt|blend|stl|step|stp|glb|gltf|obj|fcstd|docx|xlsx|pptx|pdf|txt|csv|zip)"
+FILE_TAIL = r"\.(?:png|jpe?g|webp|gif|bmp|mp4|mkv|mov|webm|avi|mp3|wav|m4a|ogg|srt|blend|stl|step|stp|glb|gltf|obj|fcstd|scad|3mf|excalidraw|svg|m4b|docx|xlsx|pptx|pdf|txt|csv|zip)"
 PATH_START = re.compile(r"(?<![\w.])(?:[A-Za-z]:[\\/]|/)")
 PATH_END = re.compile(FILE_TAIL + r"(?=$|[\s,;:.)\"'])", re.I)
 CHUNK = 8 * 1024 * 1024  # a video is sent in pieces of at most this, so it can be scrubbed
@@ -70,7 +72,10 @@ GROUPS = [
     ("Screen and keyboard", {"screenshot", "mouse_click", "type_text", "press_keys"}),
     ("JARVIS's browser", {"browser_open", "browser_look", "browser_read", "browser_click", "browser_type", "browser_keys",
                           "browser_scroll", "browser_back", "browser_find", "browser_video", "play_wordle", "open_url"}),
-    ("Pictures and 3D", {"make_picture", "blender_run", "freecad_run"}),
+    ("Workshop", {"workshop", "workshop_prices"}),
+    ("Pictures and 3D", {"make_picture", "blender_run", "freecad_run", "openscad_run", "upscale", "sketch"}),
+    ("Media", {"obs", "music", "audiobook"}),
+    ("Sync", {"cloud", "syncthing"}),
     ("Video", {"video", "video_download"}),
     ("Store", {"calculate", "materials", "make_offer"}),
     ("Mail and people", {"mail_list", "mail_read", "mail_send", "mail_manage", "contacts", "send_whatsapp", "phone_call"}),
@@ -83,7 +88,7 @@ GROUPS = [
 PLUGIN_GROUPS = {"concat": "Video", "desktop": "Screen and keyboard"}  # plug-ins that belong with JARVIS's own tools
 # Quick tools run at once on their own thread; the rest wait their turn on JARVIS's own thread
 # (the browser insists on one thread, and the graphics card does one big job at a time).
-INSTANT = {"open_app", "open_with", "open_web", "close_app", "focus_window", "list_running", "calculate", "materials",
+INSTANT = {"workshop_prices", "obs", "music", "syncthing", "open_app", "open_with", "open_web", "close_app", "focus_window", "list_running", "calculate", "materials",
            "get_time", "system_status", "usage_report", "ai_call", "phone_line", "call_log", "weather", "briefing", "remind_me", "set_timer", "reminders", "make_offer"}
 
 
@@ -327,11 +332,11 @@ def kind_of(p: Path) -> str:
         return "image"
     if ext in {".mp4", ".mkv", ".mov", ".webm", ".avi"}:
         return "video"
-    if ext in {".mp3", ".wav", ".m4a", ".ogg", ".flac"}:
+    if ext in {".mp3", ".wav", ".m4a", ".m4b", ".ogg", ".flac"}:
         return "audio"
     if ext == ".blend":
         return "blender"
-    if ext in {".fcstd", ".step", ".stp", ".stl", ".obj", ".glb", ".gltf"}:
+    if ext in {".fcstd", ".step", ".stp", ".stl", ".obj", ".glb", ".gltf", ".3mf", ".scad"}:
         return "model"
     if ext in TEXTS:
         return "text"
