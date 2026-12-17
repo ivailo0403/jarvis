@@ -73,7 +73,7 @@ capture/crack) ask you before **each** run through JARVIS's normal guard; scans
 | **Wireshark / tshark** | Watch traffic on your own network | (in VM; GUI + `tshark`) |
 | **Burp Suite** | Web proxy for testing your own apps | (in VM, GUI) |
 | **radare2 / Cutter** | Reverse-engineer binaries | `analyze_file` |
-| **Ghidra** | Decompiler for your own programs/firmware | (in VM; `ghidraRun`) |
+| **Ghidra** | Decompiler for your own programs/firmware | (in VM; `ghidra`) |
 | **jadx** | Decompile your own Android APKs | `decompile_apk` |
 
 Burp Suite, Wireshark's GUI, Cutter and Ghidra's GUI are driven inside the VM's

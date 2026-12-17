@@ -74,7 +74,7 @@ fi
 
 echo ""
 echo "==> Installed:"
-for t in nmap msfconsole sqlmap hashcat aircrack-ng tshark r2 jadx ghidraRun nikto hydra john; do
+for t in nmap msfconsole sqlmap hashcat aircrack-ng tshark r2 jadx ghidra nikto hydra john; do
   printf "   %-14s " "$t"; command -v "$t" >/dev/null && echo "ok" || echo "MISSING"
 done
 echo ""

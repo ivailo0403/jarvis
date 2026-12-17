@@ -255,7 +255,7 @@ def lab_status(ctx: ToolContext) -> str:
     head = f"Kali lab VM {vm.user}@{vm.host}:{vm.port} - " + ("reachable." if alive else "NOT reachable (is it started?).")
     if not alive:
         return head
-    rc, out = vm.run("bash -lc 'for t in nmap msfconsole sqlmap hashcat aircrack-ng tshark r2 jadx ghidraRun; do "
+    rc, out = vm.run("bash -lc 'for t in nmap msfconsole sqlmap hashcat aircrack-ng tshark r2 jadx ghidra; do "
                      "printf \"%-14s \" $t; command -v $t >/dev/null && echo installed || echo MISSING; done'", timeout=60)
     return head + "\n" + out
 
