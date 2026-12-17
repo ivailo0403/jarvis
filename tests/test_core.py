@@ -1015,6 +1015,12 @@ def test_blender_saves_exports_and_shows_its_render(env, tmp_path):
     assert pic["width"] == 1280
     failed = env["guard"].run(t, {"script": "raise SystemExit", "render": False})
     assert failed.startswith("ERROR: the script failed in Blender") and "NameError" in failed
+    assert "cylinder(radius=" in failed  # a short working example comes back with the error
+    folder = env["ws"] / "3d"
+    script = sorted(folder.glob("*-model.py"))[-1].read_text()
+    assert script.splitlines()[0].endswith("from jarvis_blender import *  # JARVIS helpers")
+    helpers = (folder / "jarvis_blender.py").read_text()
+    assert "def material(" in helpers and "BSDF_PRINCIPLED" in helpers and "clear()" in helpers
 
 
 def test_freecad_reports_sizes_and_risky_scripts_ask(env, tmp_path):
@@ -1022,6 +1028,7 @@ def test_freecad_reports_sizes_and_risky_scripts_ask(env, tmp_path):
     t = reg.get("freecad_run")
     out = env["guard"].run(t, {"script": "import FreeCAD as App\ndoc = App.newDocument()", "name": "bracket"})
     assert "bracket.FCStd" in out and "bracket.stl" in out and "Bracket: 40.00 x 20.00 x 5.00 mm" in out
+    assert "def hole(" in (env["ws"] / "3d" / "jarvis_freecad.py").read_text()
     risky = lambda s: t.risk_for({"script": s}, env["ctx"]).value
     assert risky("import Part\nPart.makeBox(10, 10, 10)") == "safe"
     for s in ("import shutil\nshutil.rmtree('C:/x')", "import os\nos.remove('a')", "import subprocess",
@@ -1113,3 +1120,83 @@ def test_a_stopped_brain_is_started_again_before_answering(env):
         assert core.power.woken == [{"brain"}]
     finally:
         core.close()
+
+
+# ---------------- "did it really do it?" ----------------
+def test_claimed_action_without_a_tool_is_sent_back_once(env):
+    (env["ws"] / "a.txt").write_text("x")
+    agent, brain = make_agent(env, [
+        BrainReply("Done, sir. I've renamed a.txt to b.txt."),  # made up: no tool ran
+        BrainReply("", [ToolCall("1", "move_path", {"src": "a.txt", "dst": "b.txt"})]),
+        BrainReply("Renamed a.txt to b.txt, sir."),
+    ])
+    assert agent.ask("rename a.txt to b.txt") == "Renamed a.txt to b.txt, sir."
+    nudge = brain.seen[1][-1]
+    assert nudge["role"] == "user" and "not used any tool" in nudge["content"]
+    # Next question: the made-up answer and the nudge are gone, only the real answer stays.
+    brain.replies.append(BrainReply("Hello."))
+    agent.ask("hi")
+    roles = [m["role"] for m in brain.seen[-1][1:]]
+    assert roles == ["user", "assistant", "user"] and brain.seen[-1][2]["content"] == "Renamed a.txt to b.txt, sir."
+
+
+def test_honest_answer_after_the_nudge_is_kept(env):
+    agent, brain = make_agent(env, [BrainReply("I opened Chrome for you."), BrainReply("I haven't opened it yet, sir.")])
+    assert agent.ask("open chrome") == "I haven't opened it yet, sir."
+    assert len(brain.seen) == 2  # sent back once, never twice
+
+
+def test_plain_chat_is_not_sent_back(env):
+    agent, brain = make_agent(env, [BrainReply("Paris, sir."), BrainReply("You're welcome.")])
+    assert agent.ask("what's the capital of France?") == "Paris, sir."
+    assert agent.ask("thanks") == "You're welcome."
+    assert len(brain.seen) == 2
+
+
+def test_needs_tool_patterns():
+    from jarvis.agent import _needs_tool
+
+    assert _needs_tool("delete old.txt", "Deleted.", [])
+    assert _needs_tool("what's the weather tomorrow?", "It will be 2°C.", [])
+    assert _needs_tool("can you open my downloads folder", "Sure.", [])
+    assert _needs_tool("hi", "All done! The file has been saved.", [])
+    assert not _needs_tool("tell me a joke", "Why did the scarecrow win an award? He was outstanding.", [])
+    assert not _needs_tool("how are you?", "Very well, sir.", [])
+    assert not _needs_tool("delete old.txt", "Deleted.", [{"role": "tool", "content": "Moved to the Recycle Bin"}])
+
+
+def test_warm_up_sends_the_same_start_as_a_real_question(env):
+    import json as _json
+
+    import httpx
+
+    from jarvis.brain.openai_compat import OpenAICompatBrain
+
+    sent = []
+
+    def handler(request):
+        sent.append(_json.loads(request.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "Hello, sir."}}]})
+
+    brain = OpenAICompatBrain()
+    brain._http = httpx.Client(transport=httpx.MockTransport(handler))
+    agent = Agent(brain, env["mem"], env["reg"], env["guard"], env["ctx"], DEFAULTS)
+    assert agent.warm_up() is True and agent.history == []
+    agent.ask("hi")
+    warm, real = sent
+    assert warm["max_tokens"] == 1 and "max_tokens" not in real
+    assert warm["messages"][0] == real["messages"][0] and warm["tools"] == real["tools"]  # the cached part
+    agent.mode = "claude"
+    assert agent.warm_up() is False and len(sent) == 2
+
+
+def test_warm_up_skips_brains_without_it_and_survives_a_dead_server(env):
+    import httpx
+
+    from jarvis.brain.openai_compat import OpenAICompatBrain
+
+    agent, _ = make_agent(env, [])
+    assert agent.warm_up() is False
+    brain = OpenAICompatBrain()
+    brain._http = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(503, text="loading")))
+    assert brain.warm([{"role": "user", "content": "x"}], []) is False

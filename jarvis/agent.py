@@ -186,7 +186,7 @@ class Agent:
         for m in pics[:-1]:  # old pictures go too; the newest stays
             del m["image"]
         while self._over(0.5):
-            starts = [i for i, m in enumerate(self.history) if m["role"] == "user" and i > 0]
+            starts = [i for i, m in enumerate(self.history) if m["role"] == "user" and i > 0 and not m.get("nudge")]
             if not starts:
                 break  # a single turn bigger than the limit: keep it, it's the current one
             self.history = self.history[starts[0]:]
@@ -199,11 +199,12 @@ class Agent:
         previous request's tool work again (seconds per page view), apparently because the chat
         template writes earlier turns differently once a newer question exists. Without the steps,
         that re-read is one answer long. Page views are stale by then anyway."""
-        last = max((i for i, m in enumerate(self.history) if m["role"] == "user"), default=None)
+        last = max((i for i, m in enumerate(self.history) if m["role"] == "user" and not m.get("nudge")),
+                   default=None)
         if last is None:
             return
         tail = self.history[last + 1:]
-        if any(m["role"] == "tool" or m.get("tool_calls") for m in tail):
+        if any(m["role"] == "tool" or m.get("tool_calls") or m.get("nudge") for m in tail):
             final = [m for m in tail if m["role"] == "assistant" and not m.get("tool_calls")]
             self.last_steps = steps_summary(tail)  # so it can still say what it did and why
             self.history = self.history[:last + 1] + final[-1:]
@@ -232,6 +233,7 @@ class Agent:
         aside: list[str] = []  # what the model wrote next to its tool calls
         start = len(self.history) - 1
         loops = Loops()
+        nudged = False  # sent back once already for answering without using a tool
         for _ in range(self.max_rounds):
             if mode == "auto" and brain is self.brain and cloud_ready and loops.idle >= THINK_AFTER:
                 brain, loops.idle = self.cloud, 0  # stuck: Claude takes over, with everything tried so far
@@ -248,6 +250,14 @@ class Agent:
                 break
             self.answered_by = getattr(brain, "label", "") or "local"
             if not reply.tool_calls:
+                if not nudged and _needs_tool(text, reply.text, self.history[start + 1:]):
+                    # It says it did something (or was asked to do something) without one tool call:
+                    # small models do this a lot. Send it back once, before the user hears a false "done".
+                    nudged = True
+                    self.history.append({"role": "assistant", "content": reply.text or "(no answer)"})
+                    self.history.append({"role": "user", "content": NO_TOOL, "nudge": True})
+                    self.on_tool("brain", "Checking that it really did it")
+                    continue
                 answer = _with_asides(aside, reply.text) or "(no answer)"
                 self.history.append({"role": "assistant", "content": answer})
                 worked = bool(reply.text)
@@ -342,6 +352,18 @@ class Agent:
             self.history[-1]["image"] = pic
             self.history[-1]["content"] += "\n[JARVIS took a look: " + note + "]"
 
+    def warm_up(self) -> bool:
+        """Let the local brain read the instructions and tool list before the first question (see
+        OpenAICompatBrain.warm). Nothing is added to the conversation."""
+        warm = getattr(self.brain, "warm", None)
+        if self.mode == "claude" or warm is None:
+            return False
+        began = time.monotonic()
+        ok = warm([{"role": "system", "content": self._system()}, {"role": "user", "content": "Hello"}],
+                  self.registry.specs())
+        log.info("brain warm-up %s in %.1f s", "done" if ok else "failed", time.monotonic() - began)
+        return ok
+
     def reset(self) -> None:
         try:
             self.memory.commit()
@@ -359,6 +381,40 @@ NO_CLAUDE = ("Claude isn't connected yet, sir. Add your Claude API key on the da
 
 PLAN = re.compile(r"^(let me|let's|i'll|i will|i'm going to|i am going to|i need to|i should|now|next|first|then|"
                   r"okay|ok|alright|sure|great)\b", re.I)
+
+
+# ---------------- "did it really do it?" ----------------
+# Small local models often answer "Done, I've renamed it" without calling a single tool (seen on the
+# home PC: renames, deletes and page descriptions made up from memory). When that happens the brain
+# is sent back once with NO_TOOL. It can still answer without a tool if none was needed.
+NO_TOOL = ("[check] You have not used any tool for this request, so nothing has been done or checked yet. "
+           "If the request needs the PC, files, a web page or fresh facts, use the tools now to do it. "
+           "If it truly needs no tool, give your answer again, and never say you did something you did not do.")
+_DONE_VERB = (r"(?:created|renamed|deleted|removed|moved|copied|sent|saved|opened|closed|launched|started|"
+              r"installed|uninstalled|downloaded|written|wrote|typed|clicked|pressed|played|entered|submitted|"
+              r"set up|scheduled|emptied|cleaned up|organi[sz]ed|turned (?:on|off)|muted|unmuted|changed|"
+              r"updated|added|checked|searched|looked up|listed|navigated|visited)")
+CLAIM = re.compile(r"(?:^|[.!?]\s+|\b)(?:(?:i(?:'ve| have| just| already)?|it(?:'s| is| has been| was)|"
+                   r"(?:they|these|those|both|all)(?:'ve| have| are| were)?(?: been)?|has been|have been|"
+                   r"is now|are now|successfully|now)\s+(?:\w+\s+){0,3}?" + _DONE_VERB + r"\b"
+                   r"|^\s*(?:done|all done|finished|completed)\b)", re.I)
+ACT = re.compile(r"^\W*(?:(?:hey\s+)?jarvis\W+)?(?:(?:please|can you|could you|would you|will you|now|"
+                 r"go ahead and|and)\s+)*(?:open|close|rename|delete|remove|move|copy|create|launch|start|run|"
+                 r"install|uninstall|download|send|play|list|search|look up|google|click|press|type|screenshot|"
+                 r"take a screenshot|set (?:a |an )?(?:reminder|timer|alarm)|remind me|turn (?:on|off|up|down)|"
+                 r"mute|unmute|empty|organi[sz]e|go to|navigate|browse|visit|save|make (?:a |an )?(?:file|folder|"
+                 r"picture|image|offer|model|video)|draw|convert|cut|trim|compress|extract|unzip|zip|print|"
+                 r"show me (?:my|the) (?:files|folder|screen|downloads|desktop|documents))\b", re.I)
+FRESH = re.compile(r"\b(?:weather|forecast|news|headlines?|price of|exchange rate|stock price|on my screen|"
+                   r"on the screen|in my (?:folder|downloads|documents|desktop)|on my (?:desktop|pc|computer))\b",
+                   re.I)
+
+
+def _needs_tool(request: str, answer: str, steps: list[dict[str, Any]]) -> bool:
+    """True when the answer should have come after a tool call but none was made for this request."""
+    if any(m["role"] == "tool" or m.get("tool_calls") for m in steps):
+        return False
+    return bool(CLAIM.search(answer or "") or ACT.search(request) or FRESH.search(request))
 
 
 def _with_asides(aside: list[str], answer: str) -> str:

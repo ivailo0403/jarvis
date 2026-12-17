@@ -96,7 +96,19 @@ class OpenAICompatBrain:
         except Exception:
             return False
 
+    def warm(self, messages: list[dict[str, Any]], tools: list[ToolSpec]) -> bool:
+        """Have the server read the fixed start of every request (instructions and tool list) once, now,
+        and keep it: the first real question then starts in seconds instead of about 50 (home PC)."""
+        try:
+            self._post(messages, tools, {"max_tokens": 1})
+            return True
+        except BrainError:
+            return False
+
     def chat(self, messages: list[dict[str, Any]], tools: list[ToolSpec]) -> BrainReply:
+        return parse_openai_reply(self._post(messages, tools))
+
+    def _post(self, messages: list[dict[str, Any]], tools: list[ToolSpec], extra: dict | None = None) -> dict:
         payload: dict[str, Any] = {
             "model": self.model,
             "messages": to_openai_messages(messages, self.vision),
@@ -110,10 +122,11 @@ class OpenAICompatBrain:
                 {"type": "function", "function": {"name": t.name, "description": t.description, "parameters": t.parameters}}
                 for t in tools
             ]
+        payload.update(extra or {})
         try:
             r = self._http.post(f"{self.base_url}/chat/completions", json=payload)
         except httpx.HTTPError as e:
             raise BrainError(f"Can't reach the model server at {self.base_url}. Restart JARVIS, or see data/logs/brain.log ({e})") from e
         if r.status_code >= 400:
             raise BrainError(f"Model server error {r.status_code}: {r.text[:300]}")
-        return parse_openai_reply(r.json())
+        return r.json()

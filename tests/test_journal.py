@@ -97,14 +97,14 @@ def test_agent_keeps_a_diary_and_reuses_what_worked(env):
     env["reg"].add(Tool("play_wordle", "fake", params([]), lambda ctx: "Solved in 4."))
     brain = FakeBrain([BrainReply("", [ToolCall("1", "browser_open", {"url": "https://www.nytimes.com/games/wordle"})]),
                        BrainReply("", [ToolCall("2", "play_wordle", {})]), BrainReply("Solved it in four, sir."),
-                       BrainReply("Again: solved in four.")])
+                       BrainReply("", [ToolCall("3", "play_wordle", {})]), BrainReply("Again: solved in four.")])
     agent = Agent(brain, env["mem"], env["reg"], env["guard"], env["ctx"], DEFAULTS)
     assert agent.ask("play wordle") == "Solved it in four, sir."
     diary = agent.diary.read("today")
     assert "play wordle" in diary and "play_wordle()" in diary and "Solved it in four" in diary
     assert agent.skills.items[0]["steps"] == ["browser_open(url='https://www.nytimes.com/games/wordle')", "play_wordle()"]
     agent.ask("play today's wordle")
-    hint = brain.seen[-1][-1]["content"]
+    hint = brain.seen[-2][-1]["content"]  # the question as the brain first saw it
     assert "Methods that worked before" in hint and "play_wordle()" in hint
     assert "read_diary" in env["reg"].tools and "skills" in env["reg"].tools
 

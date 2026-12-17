@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import html
 import json
+import logging
 import os
 import re
 import sqlite3
@@ -34,14 +35,41 @@ import httpx
 from ..redact import redact
 from .registry import Registry, Risk, Tool, ToolContext, params
 
+log = logging.getLogger(__name__)
+
 TEXT_EXT = {".txt", ".md", ".markdown", ".csv", ".tsv", ".html", ".htm", ".rtf", ".srt", ".vtt", ".org", ".rst", ".tex"}
 OFFICE_EXT = {".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp", ".epub", ".pdf"}
 EXTENSIONS = TEXT_EXT | OFFICE_EXT
 SKIP_DIRS = {"node_modules", "__pycache__", "venv", ".venv", "site-packages", "appdata", "$recycle.bin",
              "my music", "my pictures", "my videos"}
 # Files that look like they hold passwords or keys are never read.
+# "passes", "pw", "logins" too ("lol passes.txt" was found on the home PC); a "boarding pass" is skipped
+# with them, which is a fair price.
 SECRET_NAME = re.compile(r"(^\.env|\.(key|pem|pfx|p12|kdbx|ppk)$|id_rsa|id_ed25519|credential|password|passwd|парол"
-                         r"|secret|token|wallet|recovery|backup.?codes|2fa)", re.I)
+                         r"|secret|token|wallet|recovery|backup.?codes|2fa|api.?keys?|licen[cs]e.?keys?"
+                         r"|(?<![a-z])(?:pass(?:es|code|codes|phrase|phrases|key|keys|wd|words?)?|pw|pwd|pwds|pins?"
+                         r"|logins?|акаунт\w*|пасове|пин(?:ове)?)(?![a-z]))", re.I)
+# Lines that look like saved logins: "password: x", "user = x", "name@mail.com : secret", or a short
+# line with a password-like word (letters with digits and capitals or symbols).
+LOGIN_LABEL = re.compile(r"\b(?:pass(?:word|wd|code)?|pwd|pw|pin|парола|пароли|login|log-?in|user(?:name)?|e-?mail|"
+                         r"имейл|потребител|акаунт)\b\s*[:=\-–]\s*\S", re.I)
+EMAIL_PAIR = re.compile(r"^\s*\S+@\S+\.\w+\s*[:|/;,\t ]\s*\S{4,}\s*$")
+PASSWORDISH = re.compile(r"^(?=.*[a-zа-я])(?=.*\d)(?=.*(?:[A-ZА-Я]|[!@#$%^&*?_+=~.\-])).{6,64}$")
+
+
+def looks_private(text: str) -> bool:
+    """True when a document looks like a list of logins or passwords: such files are never indexed."""
+    lines = [ln.strip() for ln in text.splitlines()[:400] if ln.strip()]
+    if not lines:
+        return False
+    labelled = sum(bool(LOGIN_LABEL.search(ln)) for ln in lines)
+    pairs = sum(bool(EMAIL_PAIR.match(ln)) for ln in lines)
+    short = [ln for ln in lines if len(ln.split()) <= 4 and not ln.endswith((".", "?", "!"))]
+    cred = sum(any(PASSWORDISH.match(w) and "@" not in w and not re.fullmatch(r"[\d.,:/\-]+\w{0,3}", w)
+                   for w in ln.split()) for ln in short)
+    if pairs >= 2 or (labelled >= 2 and re.search(r"pass|pwd|\bpw\b|парол|\bpin\b", text, re.I)):
+        return True
+    return len(lines) >= 3 and len(lines) <= 300 and cred >= 3 and cred / len(lines) >= 0.4
 # Windows: a cloud-only file (OneDrive "files on demand") would be downloaded just to be read. Skip those.
 CLOUD_ONLY = 0x1000 | 0x40000 | 0x400000  # OFFLINE, RECALL_ON_OPEN, RECALL_ON_DATA_ACCESS
 MAX_TEXT_FILE = 5 * 1024 * 1024
@@ -311,6 +339,7 @@ class Index:
         self.lock = threading.RLock()
         self.db = sqlite3.connect(str(self.path), check_same_thread=False, timeout=30)
         self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.execute("PRAGMA secure_delete=ON")  # a dropped private file leaves no readable text behind
         self.db.executescript("""
             CREATE TABLE IF NOT EXISTS files(path TEXT PRIMARY KEY, mtime REAL, size INTEGER, parts INTEGER, at REAL, note TEXT);
             CREATE TABLE IF NOT EXISTS chunks(id INTEGER PRIMARY KEY, path TEXT, n INTEGER, text TEXT, vec BLOB);
@@ -369,6 +398,20 @@ class Index:
                 self.db.execute("DELETE FROM files WHERE path=?", (p,))
             self.db.commit()
         return len(paths)
+
+    def wipe_free_space(self) -> None:
+        """After private files are dropped: write the change through and clear the old pages."""
+        with self.lock:
+            if self.fts:
+                self.db.execute("INSERT INTO fts(fts) VALUES ('optimize')")
+                self.db.commit()
+            self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            self.db.execute("VACUUM")
+
+    def text_of(self, path: str) -> str:
+        with self.lock:
+            rows = self.db.execute("SELECT text FROM chunks WHERE path=? ORDER BY n", (path,)).fetchall()
+        return "\n".join(r[0] for r in rows)
 
     def pending(self, limit: int) -> list[tuple[int, str, str]]:
         with self.lock:
@@ -556,6 +599,7 @@ class Indexer:
 
         until = time.time() + budget if budget else None
         folders = folders_for(self.cfg, self.data_dir)
+        self.forget_private()
         known = self.index.known()
         seen: set[str] = set()
         done = {"read": 0, "removed": 0, "embedded": 0, "complete": False}
@@ -578,7 +622,10 @@ class Indexer:
                     continue
                 note = ""
                 try:
-                    parts = passages(extract(f))
+                    text = extract(f)
+                    parts = passages(text)
+                    if looks_private(text):
+                        parts, note = [], "private (looks like logins), not read"
                 except Exception as e:  # damaged, password-protected, or not what its name says
                     parts, note = [], f"{type(e).__name__}"
                 parts = parts[: max(0, MAX_PASSAGES - total)]
@@ -592,6 +639,21 @@ class Indexer:
             return done
         finally:
             self.running = False
+
+    PRIVACY_RULES = "2"  # raise when SECRET_NAME or looks_private change, so old entries are checked again
+
+    def forget_private(self) -> int:
+        """Drop files the privacy rules now skip, by name, and (once per rules change) by their text."""
+        known = self.index.known()
+        gone = [k for k in known if SECRET_NAME.search(k.rsplit("/", 1)[-1])]
+        if self.index.meta("privacy") != self.PRIVACY_RULES:
+            gone += [k for k in known if k not in gone and looks_private(self.index.text_of(k))]
+        if gone:
+            self.index.drop(gone)
+            self.index.wipe_free_space()
+            log.info("documents: dropped %d private file(s) from the index", len(gone))
+        self.index.set_meta("privacy", self.PRIVACY_RULES)
+        return len(gone)
 
     def embed_waiting(self, until: float | None = None) -> int:
         e = self.embedder
@@ -650,7 +712,7 @@ class Indexer:
             if not row:
                 continue
             path, n, text = row
-            if per_file.get(path, 0) >= 2:
+            if per_file.get(path, 0) >= 2 or SECRET_NAME.search(path.rsplit("/", 1)[-1]):
                 continue
             per_file[path] = per_file.get(path, 0) + 1
             hits.append({"path": path, "part": n + 1, "text": text, "score": ranks[cid]})

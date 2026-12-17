@@ -141,12 +141,42 @@ def test_walk_skips_secrets_hidden_folders_and_jarvis_itself(tmp_path: Path):
     root = tmp_path / "Docs"
     for rel in ["notes.md", "Business/plan.docx", "passwords.txt", ".env", "id_rsa", "~$plan.docx", "photo.jpg",
                 "node_modules/x.md", ".git/readme.md", "jarvis/README.md", "jarvis/data/memo.txt", "keys/api.key",
-                "Bank recovery codes.txt", "Project/notes.txt"]:
+                "Bank recovery codes.txt", "Project/notes.txt", "lol passes.txt", "pw.txt", "My logins.md",
+                "пароли.txt", "Passport scan notes.txt", "compass bearings.md", "bypass plan.txt"]:
         p = root / rel
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text("x", encoding="utf-8")
     found = sorted(str(p.relative_to(root)).replace("\\", "/") for p in D.walk([root], [root / "jarvis"]))
-    assert found == ["Business/plan.docx", "Project/notes.txt", "notes.md"]
+    assert found == ["Business/plan.docx", "Passport scan notes.txt", "Project/notes.txt", "bypass plan.txt",
+                     "compass bearings.md", "notes.md"]
+
+
+def test_lists_of_logins_are_private_whatever_the_name():
+    assert D.looks_private("facebook\nivo.petrov@gmail.com : Qwerty!9\ninstagram\nivo@abv.bg: Sledo2024")
+    assert D.looks_private("Gmail\nuser: ivo\npassword: hunter2\n")
+    assert D.looks_private("fb  Qwerty!9\nig  Sledo2024x\nbank  Ab12cd34\nmail Zz9!kk11")
+    assert not D.looks_private("Supplier Dulux: white paint 15 L costs 89 euro.\nRollers 6.50 each.")
+    assert not D.looks_private("Price list\nDulux 15L 89.00\nRoller 25cm 6.50\nTape 48mm 2.20\nBrush 5cm 3.10")
+    assert not D.looks_private("Meeting notes. Email: sales@shop.bg is the address for orders. We agreed on prices.")
+
+
+def test_private_files_are_dropped_from_an_existing_index(setup):
+    ctx, ix, docs = setup
+    (docs / "plan.md").write_text("Grow the store with paint offers.", encoding="utf-8")
+    (docs / "accounts.txt").write_text("fb\nivo@abv.bg : Qwerty!9\nig\nivo@gmail.com : Sledo2024\n", encoding="utf-8")
+    ix.index.put(D._key(docs / "lol passes.txt"), 1.0, 9, ["gmail ivo Qwerty!9"])  # indexed before the new rules
+    ix.index.put(D._key(docs / "accounts.txt"), 1.0, 9, ["fb\nivo@abv.bg : Qwerty!9\nig\nivo@gmail.com : Sledo2024"])
+    ix.index.set_meta("privacy", "1")
+    ix.refresh()
+    paths = set(ix.index.known())
+    assert D._key(docs / "lol passes.txt") not in paths
+    assert ix.index.counts()["passages"] == 1  # only plan.md has text now
+    assert ix.index.text_of(D._key(docs / "accounts.txt")) == ""  # read again, kept out as private
+    hits, _ = ix.search("Qwerty gmail password")
+    assert all("Qwerty" not in h["text"] for h in hits)
+    for f in ctx.data_dir.glob("documents.sqlite3*"):  # no leftovers in the files themselves (WAL included)
+        raw = f.read_bytes()
+        assert b"Qwerty!9" not in raw and b"Sledo2024" not in raw, f.name
 
 
 def test_index_reads_changes_and_forgets_removed_files(setup):

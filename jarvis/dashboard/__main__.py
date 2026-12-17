@@ -91,6 +91,7 @@ def bring_up(cfg: dict, dash, power, use_voice: bool) -> None:
             else:
                 core.set_memory_note(MEMORY_FALLBACK, warn=True)
         dash.attach(core, voice)
+        core.warm_up()
         if voice:
             voice.load_in_background()
         if agent.registry.get("search_documents") is not None:  # read the user's documents while idle

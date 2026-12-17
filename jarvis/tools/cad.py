@@ -108,6 +108,223 @@ else:
 '''
 
 
+# Ready-made helpers, loaded before every script (one import line, so error line numbers stay
+# almost right). Small models trip over the bpy API (material nodes renamed, colours that need 4
+# numbers, render engines renamed between versions), so the common things are done here, once, right.
+BLENDER_HELPERS = r"""
+import math
+import bpy
+import mathutils
+from mathutils import Euler, Matrix, Vector
+
+NAMED = {"red": "#c0392b", "green": "#3d8b37", "dark green": "#1f5e2a", "blue": "#2e6fd1", "yellow": "#f1c40f",
+         "orange": "#e67e22", "white": "#f2f2f2", "black": "#111111", "grey": "#8a8a8a", "gray": "#8a8a8a",
+         "brown": "#6b4423", "wood": "#9c6b3c", "bark": "#5a3a22", "leaf": "#3f8f3a", "sand": "#d8c38f",
+         "stone": "#8c8a85", "gold": "#d4a017", "silver": "#c0c0c0", "pink": "#e88fb0", "purple": "#7d3c98"}
+
+
+def _linear(c):
+    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+
+def rgba(color):
+    # A colour as Blender wants it (4 numbers, linear). Takes a name, '#rrggbb', or 3-4 numbers 0-1 or 0-255.
+    if isinstance(color, str):
+        h = NAMED.get(color.strip().lower(), color).strip().lstrip("#")
+        try:
+            nums = [int(h[i:i + 2], 16) / 255 for i in (0, 2, 4)] + [1.0] if len(h) == 6 else None
+        except ValueError:
+            nums = None
+        nums = nums or [0.54, 0.54, 0.54, 1.0]  # a name it doesn't know: grey rather than an error
+    else:
+        nums = [float(x) for x in color]
+        if max(nums[:3]) > 1:
+            nums = [x / 255 for x in nums[:3]] + nums[3:]
+        nums = (nums + [1.0])[:4] if len(nums) >= 3 else [nums[0]] * 3 + [1.0]
+    return tuple(_linear(c) for c in nums[:3]) + (nums[3],)
+
+
+def material(name="Material", color="grey", roughness=0.5, metallic=0.0, emission=0.0):
+    # A material with this colour, ready to give to objects with paint(obj, mat).
+    mat = bpy.data.materials.get(name) or bpy.data.materials.new(name)
+    try:
+        mat.use_nodes = True  # always on in Blender 5, needed before
+    except Exception:
+        pass
+    col = rgba(color)
+    mat.diffuse_color = col
+    nodes, links = mat.node_tree.nodes, mat.node_tree.links
+    bsdf = next((n for n in nodes if n.type == "BSDF_PRINCIPLED"), None)
+    if bsdf is None:
+        bsdf = nodes.new("ShaderNodeBsdfPrincipled")
+        out = next((n for n in nodes if n.type == "OUTPUT_MATERIAL"), None) or nodes.new("ShaderNodeOutputMaterial")
+        links.new(bsdf.outputs[0], out.inputs[0])
+    sockets = bsdf.inputs
+    sockets["Base Color"].default_value = col
+    sockets["Roughness"].default_value = roughness
+    sockets["Metallic"].default_value = metallic
+    if emission:
+        for key in ("Emission Color", "Emission"):
+            if key in sockets:
+                sockets[key].default_value = col
+                break
+        if "Emission Strength" in sockets:
+            sockets["Emission Strength"].default_value = emission
+    return mat
+
+
+def paint(obj, color_or_material):
+    # Give an object a colour (name, '#rrggbb', numbers) or a material from material().
+    mat = color_or_material if isinstance(color_or_material, bpy.types.Material) else \
+        material(f"{obj.name}-colour", color_or_material)
+    obj.data.materials.clear()
+    obj.data.materials.append(mat)
+    return obj
+
+
+def _made(name, color, rotation):
+    obj = bpy.context.active_object
+    if name:
+        obj.name = name
+    if rotation:
+        obj.rotation_euler = Euler([math.radians(a) for a in rotation])
+    if color is not None:
+        paint(obj, color)
+    return obj
+
+
+def cube(size=1.0, at=(0, 0, 0), color=None, name=None, rotation=None):
+    # A box: size is one number or (x, y, z). at is its centre. rotation in degrees (x, y, z).
+    bpy.ops.mesh.primitive_cube_add(size=1, location=at)
+    obj = bpy.context.active_object
+    obj.scale = (size, size, size) if isinstance(size, (int, float)) else tuple(size)
+    return _made(name, color, rotation)
+
+
+def cylinder(radius=0.5, depth=1.0, at=(0, 0, 0), vertices=32, color=None, name=None, rotation=None):
+    bpy.ops.mesh.primitive_cylinder_add(vertices=vertices, radius=radius, depth=depth, location=at)
+    return _made(name, color, rotation)
+
+
+def cone(radius=0.5, depth=1.0, at=(0, 0, 0), top=0.0, vertices=32, color=None, name=None, rotation=None):
+    bpy.ops.mesh.primitive_cone_add(vertices=vertices, radius1=radius, radius2=top, depth=depth, location=at)
+    return _made(name, color, rotation)
+
+
+def sphere(radius=0.5, at=(0, 0, 0), detail=2, low_poly=False, color=None, name=None):
+    if low_poly:
+        bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=max(1, detail), radius=radius, location=at)
+    else:
+        bpy.ops.mesh.primitive_uv_sphere_add(segments=16 * detail, ring_count=8 * detail, radius=radius, location=at)
+    return _made(name, color, None)
+
+
+def torus(major=1.0, minor=0.25, at=(0, 0, 0), color=None, name=None, rotation=None):
+    bpy.ops.mesh.primitive_torus_add(major_radius=major, minor_radius=minor, location=at)
+    return _made(name, color, rotation)
+
+
+def plane(size=10.0, at=(0, 0, 0), color=None, name=None):
+    bpy.ops.mesh.primitive_plane_add(size=size, location=at)
+    return _made(name, color, None)
+
+
+def smooth(obj, on=True):
+    for poly in obj.data.polygons:
+        poly.use_smooth = on
+    return obj
+
+
+def clear():
+    for obj in list(bpy.data.objects):
+        bpy.data.objects.remove(obj, do_unlink=True)
+
+
+clear()  # every script starts from an empty scene (no default cube, camera or light)
+"""
+
+FREECAD_HELPERS = r"""
+import math
+import FreeCAD
+import FreeCAD as App
+import Part
+from FreeCAD import Vector
+
+AXES = {"x": (1, 0, 0), "y": (0, 1, 0), "z": (0, 0, 1)}
+
+
+def _axis(axis):
+    return Vector(*AXES[axis]) if isinstance(axis, str) else Vector(*axis)
+
+
+def box(x, y, z, at=(0, 0, 0), center=False):
+    # A box x by y by z mm. at is its corner, or its centre with center=True.
+    p = Vector(*at) - (Vector(x / 2, y / 2, z / 2) if center else Vector(0, 0, 0))
+    return Part.makeBox(x, y, z, p)
+
+
+def cylinder(radius, height, at=(0, 0, 0), axis="z"):
+    return Part.makeCylinder(radius, height, Vector(*at), _axis(axis))
+
+
+def cone(radius1, radius2, height, at=(0, 0, 0), axis="z"):
+    return Part.makeCone(radius1, radius2, height, Vector(*at), _axis(axis))
+
+
+def sphere(radius, at=(0, 0, 0)):
+    return Part.makeSphere(radius, Vector(*at))
+
+
+def cut(shape, *tools):
+    for t in tools:
+        shape = shape.cut(t)
+    return shape
+
+
+def fuse(shape, *others):
+    for o in others:
+        shape = shape.fuse(o)
+    return shape.removeSplitter()
+
+
+def hole(shape, diameter, at=None, axis="z", depth=None):
+    # A round hole, straight through the part unless depth (mm) is given. at is the hole centre
+    # across the axis: (x, y) for axis z, (y, z) for x, (x, z) for y. Default: the part's middle.
+    b = shape.BoundBox
+    a = axis if isinstance(axis, str) else "z"
+    lo, hi = {"x": (b.XMin, b.XMax), "y": (b.YMin, b.YMax), "z": (b.ZMin, b.ZMax)}[a]
+    mid = {"x": (b.Center.y, b.Center.z), "y": (b.Center.x, b.Center.z), "z": (b.Center.x, b.Center.y)}[a]
+    u, v = at if at is not None else mid
+    length = (hi - lo + 2) if depth is None else depth + 1
+    start = hi + 1 - length if depth is not None else lo - 1
+    p = {"x": (start, u, v), "y": (u, start, v), "z": (u, v, start)}[a]
+    return shape.cut(Part.makeCylinder(diameter / 2, length, Vector(*p), _axis(a)))
+
+
+def fillet(shape, radius, edges=None):
+    return shape.makeFillet(radius, edges or shape.Edges)
+
+
+def chamfer(shape, size, edges=None):
+    return shape.makeChamfer(size, edges or shape.Edges)
+
+
+def show(shape, name="Part"):
+    # Put a shape in the document, so it is saved, exported (STL, STEP) and measured.
+    doc = App.ActiveDocument or App.newDocument("Model")
+    obj = doc.addObject("Part::Feature", name)
+    obj.Shape = shape
+    doc.recompute()
+    return obj
+"""
+
+BLENDER_EXAMPLE = ("trunk = cylinder(radius=0.15, depth=1.2, at=(0, 0, 0.6), vertices=8, color='bark')\n"
+                   "crown = cone(radius=0.9, depth=1.8, at=(0, 0, 2.0), vertices=8, color='leaf')\n"
+                   "ground = plane(size=6, color='sand')")
+FREECAD_EXAMPLE = ("part = box(20, 20, 20)\npart = hole(part, 5)  # 5 mm hole through the middle, top to bottom\n"
+                   "show(part, 'Cube')")
+
+
 def find(ctx_cfg: dict, key: str, patterns: list[str], names: list[str]) -> str | None:
     """The program from config, its usual install folders (newest version first), or PATH."""
     configured = (ctx_cfg.get("cad") or {}).get(key)
@@ -145,15 +362,24 @@ def _risk(a: dict, ctx: ToolContext) -> Risk:
     return Risk.CONFIRM if RISKY.search(str(a.get("script", ""))) else Risk.SAFE
 
 
+HELPER_LINE = ("import os as _jos, sys as _jsys; _jsys.path.insert(0, _jos.environ['JARVIS_OUT_DIR']); "
+               "from {module} import *  # JARVIS helpers\n")
+
+
 def _run(ctx: ToolContext, exe: str | None, argv_for, script: str, after: str, name: str, env_extra: dict,
-         timeout: float) -> tuple[str, Path, str]:
+         timeout: float, helpers: tuple[str, str] | None = None) -> tuple[str, Path, str]:
     if not exe:
         raise FileNotFoundError
     folder = ctx.workspace / "3d"
     folder.mkdir(parents=True, exist_ok=True)
     stem = f"{time.strftime('%Y%m%d-%H%M%S')}-{_slug(name)}"
     path = folder / f"{stem}.py"
-    path.write_text(script.rstrip() + "\n" + after, encoding="utf-8")
+    head = ""
+    if helpers:
+        module, code = helpers
+        (folder / f"{module}.py").write_text(code.lstrip(), encoding="utf-8")
+        head = HELPER_LINE.format(module=module)
+    path.write_text(head + script.rstrip() + "\n" + after, encoding="utf-8")
     env = {**os.environ, "JARVIS_OUT_DIR": str(folder), "JARVIS_NAME": stem, **env_extra}
     kwargs = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
     proc = subprocess.run(argv_for(exe, str(path)), capture_output=True, text=True, errors="replace", env=env,
@@ -174,14 +400,15 @@ def blender_run(ctx: ToolContext, script: str, name: str = "model", export: str 
             ctx, blender_exe(ctx.cfg), lambda exe, p: [exe, "--background", "--factory-startup", "--python-exit-code", "1",
                                                       "--python", p],
             script, BLENDER_AFTER, name, {"JARVIS_EXPORT": ",".join(fmts), "JARVIS_RENDER": "1" if render else "0"},
-            float((ctx.cfg.get("cad") or {}).get("timeout", 600)))
+            float((ctx.cfg.get("cad") or {}).get("timeout", 600)), ("jarvis_blender", BLENDER_HELPERS))
     except FileNotFoundError:
         return "Blender isn't installed on this PC yet."
     except subprocess.TimeoutExpired:
         return "ERROR: Blender took too long and was stopped."
     made = sorted(p.name for p in folder.glob(stem + ".*") if p.suffix != ".py")
     if not any(m.endswith(".blend") for m in made):
-        return f"ERROR: the script failed in Blender: {_errors(log) or log.strip()[-600:]}"
+        return (f"ERROR: the script failed in Blender: {_errors(log) or log.strip()[-600:]}\n"
+                f"Use the ready-made helpers instead of raw bpy where you can. A script that works:\n{BLENDER_EXAMPLE}")
     note = f"Blender ran the script. Files in {folder}: {', '.join(made)}."
     png = folder / f"{stem}.png"
     if png.exists():
@@ -199,7 +426,7 @@ def blender_run(ctx: ToolContext, script: str, name: str = "model", export: str 
 def freecad_run(ctx: ToolContext, script: str, name: str = "part") -> str:
     try:
         log, folder, stem = _run(ctx, freecad_exe(ctx.cfg), lambda exe, p: [exe, p], script, FREECAD_AFTER, name, {},
-                                 float((ctx.cfg.get("cad") or {}).get("timeout", 600)))
+                                 float((ctx.cfg.get("cad") or {}).get("timeout", 600)), ("jarvis_freecad", FREECAD_HELPERS))
     except FileNotFoundError:
         return "FreeCAD isn't installed on this PC yet."
     except subprocess.TimeoutExpired:
@@ -207,10 +434,12 @@ def freecad_run(ctx: ToolContext, script: str, name: str = "part") -> str:
     made = sorted(p.name for p in folder.glob(stem + ".*") if p.suffix != ".py")
     sizes = [ln.replace("JARVIS solid ", "") for ln in log.splitlines() if ln.startswith("JARVIS solid ")]
     if not any(m.endswith(".FCStd") for m in made):
-        return f"ERROR: the script failed in FreeCAD: {_errors(log) or log.strip()[-600:]}"
+        return (f"ERROR: the script failed in FreeCAD: {_errors(log) or log.strip()[-600:]}\n"
+                f"Use the ready-made helpers where you can. A script that works:\n{FREECAD_EXAMPLE}")
     out = f"FreeCAD ran the script. Files in {folder}: {', '.join(made)}."
     if sizes:
-        out += " Solids: " + "; ".join(sizes) + "."
+        out += (" Solids: " + "; ".join(sizes) + ". Check the sizes and volume match what was asked "
+                "(a hole through a part takes away pi x r x r x its length).")
     elif "JARVIS: no solids" in log:
         out += " It made no solid shapes, so nothing could be exported for printing."
     problems = _errors(log)
@@ -220,15 +449,23 @@ def freecad_run(ctx: ToolContext, script: str, name: str = "part") -> str:
 def register(reg: Registry, cfg: dict) -> None:
     script = {"type": "string", "description": "the complete Python script"}
     if blender_exe(cfg):
-        reg.add(Tool("blender_run", "Model or animate in Blender: runs a bpy Python script without a window (start from "
-                     "an empty scene: delete the default cube). The scene is saved as .blend; export can be stl (3D "
-                     "printing), glb (web/games) or obj; render=true attaches a 1280x720 picture to check the result.",
+        reg.add(Tool("blender_run", "Model or animate in Blender: runs a bpy Python script without a window, in an "
+                     "empty scene. Ready to use, no import needed: bpy, math, Vector; cube(size, at, color), "
+                     "cylinder(radius, depth, at, vertices, color), cone(radius, depth, at, top, vertices, color), "
+                     "sphere(radius, at, low_poly, color), torus, plane(size, at, color); every one also takes name and "
+                     "rotation (degrees) and returns the object; color is a name ('red', 'wood', 'leaf'), '#rrggbb' or "
+                     "numbers; paint(obj, color); material(name, color, roughness, metallic). Camera, lights and "
+                     "render engine are added for you. The scene is saved as .blend; export can be stl (3D printing), "
+                     "glb (web/games) or obj; render=true attaches a 1280x720 picture to check the result.",
                      params(["script"], script=script, name={"type": "string"}, export={"type": "string"},
                             render={"type": "boolean"}), blender_run, risk_fn=_risk,
                      describe=lambda a: f"Run a Blender script ({a.get('name', 'model')})"))
     if freecad_exe(cfg):
-        reg.add(Tool("freecad_run", "Make a precise part in FreeCAD (millimetres): runs a Python script with FreeCAD, Part "
-                     "and Sketcher in FreeCADCmd. Make a document with App.newDocument(). Every solid is saved and exported "
-                     "as STL (for printing) and STEP, and its size is reported.",
+        reg.add(Tool("freecad_run", "Make a precise part in FreeCAD (millimetres): runs a Python script in FreeCADCmd. "
+                     "Ready to use, no import needed: App, Part, Vector; box(x, y, z, at, center), cylinder(radius, "
+                     "height, at, axis), cone, sphere, cut(a, b), fuse(a, b), hole(part, diameter, at, axis, depth) "
+                     "(straight through unless depth), fillet(part, r), chamfer(part, size), and show(shape, name), "
+                     "which you must call for every finished part. Every shown solid is saved and exported as STL "
+                     "(for printing) and STEP, and its size and volume are reported.",
                      params(["script"], script=script, name={"type": "string"}), freecad_run, risk_fn=_risk,
                      describe=lambda a: f"Run a FreeCAD script ({a.get('name', 'part')})"))

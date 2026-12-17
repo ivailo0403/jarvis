@@ -282,6 +282,8 @@ class Dashboard:
         try:
             if wake:
                 self.power.wake()
+                if self.core is not None:
+                    self.core.warm_up()
             else:
                 self.core.settle_memory()  # the memory server is about to stop: let it finish learning
                 self.power.sleep()

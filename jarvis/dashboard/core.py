@@ -139,6 +139,16 @@ class Core:
 
             self.clock = reminders.Clock(reminders.store(agent.ctx), self.remind).start()
 
+    def warm_up(self) -> None:
+        """Warm the local brain on the agent's thread, so a question asked meanwhile simply waits for it."""
+        def run() -> None:
+            try:
+                self.agent.warm_up()
+            except Exception as e:
+                log.warning("warm-up failed: %s", e)
+
+        self.on_worker(run, wait=False)
+
     def busy(self) -> bool:
         """JARVIS is answering, listening or speaking (background work waits for this to end)."""
         return self._chat_lock.locked() or self.state != "idle"

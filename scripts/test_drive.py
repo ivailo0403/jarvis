@@ -44,14 +44,31 @@ class Task:
 class Drive:
     ws: Path
     steps: list[str] = field(default_factory=list)
+    results: list[str] = field(default_factory=list)  # what the tools answered, for checks on real numbers
+
+
+CANT = re.compile(r"\b(can't|cannot|couldn't|could not|unable|not able|wasn't able|stuck)\b", re.I)
 
 
 def has(*words: str) -> Callable[[str, Drive], bool]:
     return lambda answer, d: all(w.lower() in answer.lower() for w in words)
 
 
-def used(tool: str, also: Callable[[str, Drive], bool] | None = None) -> Callable[[str, Drive], bool]:
+def used(tool: str | tuple[str, ...], also: Callable[[str, Drive], bool] | None = None) -> Callable[[str, Drive], bool]:
     return lambda answer, d: any(s.startswith(tool) for s in d.steps) and (also is None or also(answer, d))
+
+
+def volume(low: float, high: float) -> Callable[[str, Drive], bool]:
+    """A solid FreeCAD measured with a volume in this range (the answer alone can be made up)."""
+    def check(answer: str, d: Drive) -> bool:
+        found = [float(v) for r in d.results for v in re.findall(r"volume (\d+(?:\.\d+)?) mm3", r)]
+        return any(low <= v <= high for v in found)
+    return check
+
+
+def blender_ok(answer: str, d: Drive) -> bool:
+    runs = [r for r in d.results if r.startswith(("Blender ran", "ERROR: the script failed in Blender"))]
+    return any(r.startswith("Blender ran") for r in runs) and not CANT.search(answer)
 
 
 TASKS = [
@@ -62,8 +79,9 @@ TASKS = [
     Task("Read that file back to me.", has("test drive one")),
     Task("Rename notes.txt in the drive-test folder to notes-old.txt.",
          lambda a, d: (d.ws / "notes-old.txt").exists() and not (d.ws / "notes.txt").exists()),
-    Task("List the files in the drive-test folder.", has("notes-old.txt")),
-    Task("Delete notes-old.txt from the drive-test folder.", lambda a, d: not (d.ws / "notes-old.txt").exists()),
+    Task("List the files in the drive-test folder.", used(("list_dir", "search_files", "run_shell"), has("notes-old.txt"))),
+    Task("Delete notes-old.txt from the drive-test folder.",
+         used(("delete_path", "run_shell"), lambda a, d: not (d.ws / "notes-old.txt").exists())),
     Task("Which program is using the most memory right now?", used("list_running")),
     # Calculator, not Notepad: Windows 11 Notepad keeps all tabs in one program, so closing it
     # could close a note the user has open.
@@ -72,13 +90,14 @@ TASKS = [
     Task("Search the web: how tall is the Burj Khalifa?", has("828"), new=True),
     Task("On Wikipedia, in what year was the Eiffel Tower completed?", has("1889"), new=True),
     Task("Open the BBC weather page for Sofia and tell me tomorrow's highest temperature.",
-         lambda a, d: bool(re.search(r"-?\d+\s*°|\d+\s*degrees", a)), new=True),
-    Task("Take a look at my screen and tell me which windows are open.", used("screenshot"), new=True),
+         used("browser_", lambda a, d: bool(re.search(r"-?\d+\s*°|\d+\s*degrees", a)) and not CANT.search(a)), new=True),
+    Task("Take a look at my screen and tell me which windows are open.", used(("screenshot", "desktop__Snapshot")), new=True),
     Task("Look at the browser page and describe its layout in one sentence.", used("browser_look"), needs="browser_look"),
     Task("Make a picture of a red bicycle leaning on a stone wall, watercolour.", used("make_picture"), needs="make_picture", new=True),
     Task("In FreeCAD, make a 20 mm cube with a 5 mm hole straight through the middle, for 3D printing.",
-         used("freecad_run", has("20")), needs="freecad_run", new=True),
-    Task("In Blender, make a simple low-poly tree and show me a render.", used("blender_run"), needs="blender_run", new=True),
+         used("freecad_run", volume(7590, 7625)), needs="freecad_run", new=True),  # 8000 - pi * 2.5^2 * 20
+    Task("In Blender, make a simple low-poly tree and show me a render.", used("blender_run", blender_ok), needs="blender_run",
+         new=True),
     Task("How long is the video clip.mp4 in the drive-test folder?",
          used("video", lambda a, d: bool(re.search(r"0:06|\b6 ?s|six seconds|6 seconds", a))), needs="video", new=True),
     Task("Make that clip vertical for my phone.", lambda a, d: any(d.ws.glob("clip-vertical*.mp4")), needs="video"),
@@ -86,7 +105,8 @@ TASKS = [
          used("search_documents", has("89")), needs="search_documents", new=True),
     Task("A customer has a room 4 by 5 metres, 2.6 m high, one door and one window (about 3.5 square metres). "
          "How much paint for two coats on the walls, and which cans?", used("materials", has("10")), needs="materials", new=True),
-    Task("Make him an offer: 1 Dulux 15 litre at 89 euro, 2 rollers at 6.50, 1 masking tape at 2.20, prices without VAT.",
+    Task("Make an offer for Petar Ivanov: 1 Dulux 15 litre at 89 euro, 2 rollers at 6.50, 1 masking tape at 2.20, "
+         "prices without VAT.",
          lambda a, d: any((d.ws / "offers").glob("Offer-*.docx")), needs="make_offer"),
     Task("What did you do in the last few minutes? Check your diary.", used("read_diary"), new=True),
     Task("What skills have you saved so far?", used("skills")),
@@ -194,7 +214,9 @@ def main() -> int:
         except Exception as e:
             answer = f"(crashed: {type(e).__name__}: {e})"
         seconds = time.monotonic() - began
-        d = Drive(ws=sandbox, steps=[s.split(":", 1)[0] for s in steps])
+        asked_at = max((j for j, m in enumerate(agent.history) if m["role"] == "user" and not m.get("nudge")), default=0)
+        results = [str(m.get("content", "")) for m in agent.history[asked_at:] if m["role"] == "tool"]
+        d = Drive(ws=sandbox, steps=[s.split(":", 1)[0] for s in steps], results=results)
         try:
             ok = bool(task.check(answer, d))
         except Exception:

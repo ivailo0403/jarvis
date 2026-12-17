@@ -323,7 +323,7 @@ def offer_totals(items: list[dict], prices: str = "net", vat: float = VAT, disco
     return {"lines": lines, "sub": sub, "discount": disc, "net": net, "vat": round(total - net, 2), "total": total}
 
 
-def make_offer(ctx: ToolContext, customer: str, items: list, prices: str = "net", discount: float = 0,
+def make_offer(ctx: ToolContext, customer: str = "", items: list | None = None, prices: str = "net", discount: float = 0,
                valid_days: int = 7, notes: str = "", lang: str = "bg", show_bgn: bool = False) -> str:
     if not isinstance(items, list) or not items:
         return "ERROR: give items: a list of {name, qty, unit, price}."
