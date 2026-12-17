@@ -254,6 +254,20 @@ class Agent:
                 break
             self.answered_by = getattr(brain, "label", "") or "local"
             if not reply.tool_calls:
+                failure = _last_failure(self.history[start + 1:])
+                if failure and _claims(reply.text):
+                    # Its last step failed, yet it says the job is done (seen: "Calculator is now closed").
+                    if not nudged:
+                        nudged = True
+                        self.history.append({"role": "assistant", "content": reply.text})
+                        self.history.append({"role": "user", "nudge": True, "content": (
+                            f"[check] Your last step did not work: {failure} So it has not happened. Try a different "
+                            "way, or tell the user plainly that it didn't work.")})
+                        self.on_tool("brain", "Checking that it really did it")
+                        continue
+                    answer = f"That didn't work, sir. {failure}"
+                    self.history.append({"role": "assistant", "content": answer})
+                    break
                 if nudged and not _used_tools(self.history[start + 1:]):
                     # Sent back once and still no step taken. A claimed deed, or an answer to something that
                     # had to be looked at, would be made up: say so plainly instead.
@@ -434,6 +448,18 @@ NEGATED = re.compile(r"\b(?:not|never|n't|haven't|hasn't|didn't|couldn't|can't|c
                      r"won't|without|yet to|failed)\b|n't\b", re.I)
 HONEST = ("I haven't actually done that, sir: I answered without taking a single step. Ask me again, "
           "or switch me to Claude for this one.")
+FAILED = re.compile(r"^(?:ERROR|REFUSED|DENIED|BLOCKED|Couldn't|Could not|Failed)\b|\bstill open\b|didn't work", re.I)
+
+
+def _last_failure(steps: list[dict[str, Any]]) -> str:
+    """The last tool result of this request, if it says the step failed (first sentence only)."""
+    last = next((m for m in reversed(steps) if m["role"] == "tool"), None)
+    text = str(last.get("content", "")) if last else ""
+    if not FAILED.search(text):
+        return ""
+    return re.split(r"(?<=[.!?])\s", text.strip().splitlines()[0])[0][:200]
+
+
 HONEST_LOOK = ("I didn't actually check that, sir, so I'd only be guessing. Ask me again, or switch me to Claude "
                "for this one.")
 

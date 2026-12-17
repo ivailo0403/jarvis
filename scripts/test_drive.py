@@ -166,6 +166,8 @@ def main() -> int:
     cfg = {**cfg, "documents": {**(cfg.get("documents") or {}), "folders": [str(sandbox / "docs")]}}
     data = workspace / "drive-test-data"  # its own memory, diary, skills, browser profile and log
     shutil.rmtree(data, ignore_errors=True)
+    if data.exists():  # something still holds a file in it: start in a new folder instead
+        data = workspace / f"drive-test-data-{time.strftime('%Y%m%d-%H%M%S')}"
     data.mkdir(parents=True)
 
     memory = LocalMemory(data / "memory.sqlite3")

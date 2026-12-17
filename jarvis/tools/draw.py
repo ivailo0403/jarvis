@@ -63,7 +63,7 @@ def make_picture(ctx: ToolContext, prompt: str, width: int = 768, height: int = 
     if pcfg.get("pause_brain", True):
         from ..dashboard.power import Power
 
-        power = Power(ctx.cfg, places, ctx.data_dir / "logs")
+        power = Power(ctx.cfg, places, places["data"] / "logs")  # the live brain's own log, never a sandbox's
         names = {s["name"] for s in power.service_status(max_age=0) if s["up"] and s["name"] in set(pcfg.get("pause", ["brain"]))}
         paused = {n for n, stopped in power.sleep(only=names).items() if stopped} if names else set()
     began = time.monotonic()

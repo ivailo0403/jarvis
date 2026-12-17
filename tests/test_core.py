@@ -1279,3 +1279,18 @@ def test_timestamps_in_file_names_are_not_hidden():
 
     assert redact("3d/20261217-034606-model.png") == "3d/20261217-034606-model.png"
     assert redact("card 4111 1111 1111 1111") == "card [hidden]"
+
+
+def test_done_after_a_failed_step_is_checked_then_corrected(env):
+    from jarvis.tools.registry import Tool, params
+
+    env["reg"].add(Tool("close_app", "fake", params(["name"]),
+                        lambda ctx, name: "Calculator (CalculatorApp.exe) is still open: closing it didn't work."))
+    agent, brain = make_agent(env, [
+        BrainReply("", [ToolCall("1", "close_app", {"name": "Calculator"})]),
+        BrainReply("The Calculator is now closed."),
+        BrainReply("I've closed the Calculator, sir."),
+    ])
+    answer = agent.ask("close the calculator")
+    assert answer == "That didn't work, sir. Calculator (CalculatorApp.exe) is still open: closing it didn't work."
+    assert "did not work" in brain.seen[2][-1]["content"]

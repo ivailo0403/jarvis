@@ -107,6 +107,46 @@ def _targets(ctx: ToolContext, name: str) -> list:
     return procs
 
 
+def _close_windows(pids: set[int], post: bool = True) -> int:
+    """Windows: send WM_CLOSE (what the X button does) to the top-level windows of these processes.
+    A Store app's window (Calculator, Photos...) belongs to the shared ApplicationFrameHost, with the
+    app's own window inside it: that frame is closed, never the host process itself."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+    proc_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def pid_of(hwnd) -> int:
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        return pid.value
+
+    def has_child_of(hwnd) -> bool:
+        found = []
+
+        def child(h, _):
+            if pid_of(h) in pids:
+                found.append(h)
+                return False
+            return True
+
+        user32.EnumChildWindows(hwnd, proc_type(child), 0)
+        return bool(found)
+
+    targets = []
+
+    def top(hwnd, _):
+        if user32.IsWindowVisible(hwnd) and (pid_of(hwnd) in pids or has_child_of(hwnd)):
+            targets.append(hwnd)
+        return True
+
+    user32.EnumWindows(proc_type(top), 0)
+    for hwnd in targets if post else []:
+        user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
+    return len(targets)
+
+
 def close_app(ctx: ToolContext, name: str) -> str:
     import psutil
 
@@ -114,21 +154,33 @@ def close_app(ctx: ToolContext, name: str) -> str:
     if not procs:
         return f"'{name}' isn't running (no program by that name)."
     exe = procs[0].info["name"]
-    for p in procs:
+    pids = {p.pid for p in procs}
+    windows = 0
+    if ctx.is_windows:
         try:
-            if ctx.is_windows:
-                # Without /F, taskkill closes windows the polite way: apps can still offer to save your work.
-                subprocess.run(["taskkill", "/PID", str(p.pid)], capture_output=True,
-                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            else:
-                p.terminate()
+            windows = _close_windows(pids)
         except Exception:
-            pass
-    gone, alive = psutil.wait_procs(procs, timeout=3)
+            windows = 0
+        if not windows:  # no window found: ask the processes themselves (taskkill without /F is polite too)
+            for pid in pids:
+                subprocess.run(["taskkill", "/PID", str(pid)], capture_output=True,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    else:
+        for p in procs:
+            try:
+                p.terminate()
+            except Exception:
+                pass
+    gone, alive = psutil.wait_procs(procs, timeout=4)
     if not alive:
         return f"Closed {name} ({exe})."
-    return (f"Asked {name} ({exe}) to close, but {len(alive)} of its windows are still open: it may be asking "
-            "to save your work. Look at the screen before trying again.")
+    if windows and ctx.is_windows:
+        try:
+            if not _close_windows({p.pid for p in alive}, post=False):
+                return f"Closed the {name} window ({exe} keeps running in the background, like a tray app)."
+        except Exception:
+            pass
+    return f"{name} ({exe}) is still open: closing it didn't work. Don't say it's closed."
 
 
 def focus_window(ctx: ToolContext, title: str) -> str:
