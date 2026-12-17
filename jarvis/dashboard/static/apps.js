@@ -12,6 +12,7 @@ const LIST = [
             ["files", "FIL", "Files", "Browse and open"]]],
   ["People", [["mail", "MAI", "Mail", "Read, write and sort email"],
               ["messages", "MSG", "WhatsApp and calls", "Message or ring a number"],
+              ["phone", "TEL", "Phone line", "JARVIS makes and answers calls himself"],
               ["contacts", "CON", "Contacts", "Names, emails and numbers"]]],
   ["Business", [["shop", "SHP", "Shop dashboard", "Sales, stock and money at a glance"],
                 ["business", "BIZ", "Business apps", "ERP, CRM, accounts, inbox, marketing"]]],
@@ -121,7 +122,8 @@ function keep(job) {
   document.querySelectorAll(`.jobs[data-app="${CSS.escape(job.app)}"], .jobs[data-app="*"]`).forEach(box => fillJobs(box));
   if (job.state === "done" && ["pictures", "video", "3d", "store"].includes(job.app) && job.files && job.files.length) refreshRecent();
 }
-window.Apps = { onJob: e => { const { type, ...job } = e; keep(job); }, show: () => route(), reload: () => load(true) };
+window.Apps = { onJob: e => { const { type, ...job } = e; keep(job); }, show: () => route(), reload: () => load(true),
+  onPhone: e => { if (A.app === "phone" && A.phoneRefresh) A.phoneRefresh(); if (e.done && e.text) say(e.text); } };
 
 function jobsBox(app) { const box = h("div", { class: "jobs", "data-app": app }); fillJobs(box); return box; }
 function fillJobs(box) {
@@ -829,6 +831,96 @@ SCREENS.messages = tools => {
   wrap.append(card("Message or call", form),
     card("Before the first message", h("p", { class: "anote" }, "WhatsApp Desktop (free in the Microsoft Store) must be open once and linked to your phone. Calls ring through Phone Link with your phone paired over Bluetooth. Both are one-time steps on your side. JARVIS writes to numbers you give him and contacts you name; any other number is shown to you first.")),
     jobsBox("messages"));
+  return wrap;
+};
+
+/* ---- Phone line: JARVIS's own number (Twilio), he talks on calls himself ---- */
+const PHONE_STATES = { ringing: "Ringing", talking: "On the call", done: "Ended", "no answer": "No answer", failed: "Failed" };
+SCREENS.phone = tools => {
+  const wrap = h("div");
+  if (!has("ai_call")) { wrap.append(note("The phone line is off (tools: disabled has phone in config.yaml).", true)); return wrap; }
+  const body = h("div");
+  tools.append(btn("Refresh", () => refresh(), "sm"));
+  async function post(b, ok) {
+    try { await api("/api/phone", b); if (ok) say(ok); refresh(); return true; } catch (e) { say(e.message, true); return false; }
+  }
+  async function refresh() {
+    let d; try { d = await api("/api/phone"); } catch (e) { body.textContent = ""; body.append(card(null, note(e.message, true))); return; }
+    body.textContent = "";
+    if (d.installed) body.append(card("Not installed yet", note("JARVIS can't make calls yet: " + d.installed + ".", true)));
+    if (!d.configured) { body.append(connectCard()); return; }
+    const s = d.settings;
+    // a call now
+    if (d.live.length) body.append(card("Now", ...d.live.map(c => h("div", { class: "frow" }, h("i", { class: "tag" }, c.direction === "inbound" ? "IN" : "OUT"),
+      h("div", { class: "fn" }, h("span", {}, (c.who || c.to || c.from) + " · " + (PHONE_STATES[c.status] || c.status)), h("small", {}, c.goal || "Taking a message"))))));
+    // place a call
+    const people = h("datalist", { id: "telpeople" });
+    api("/api/contacts").then(r => r.contacts.filter(c => c.phone).forEach(c => people.append(h("option", { value: c.name }, c.phone)))).catch(() => {});
+    const form = h("form", { class: "form", onsubmit: async e => {
+      e.preventDefault(); const v = values(form);
+      if (!v.to || !v.purpose) return say(v.to ? "Say what the call is for." : "Who should JARVIS call?", true);
+      const job = await run("ai_call", { to: v.to, purpose: v.purpose, language: v.language }, { wait: 60 });
+      if (job && job.state === "done") { form.querySelector("[name=purpose]").value = ""; refresh(); }
+    } },
+      fld("Call", inp("to", { list: "telpeople", placeholder: "+359 888 123 456, or a contact's name" }), "With the country code, or a saved contact.", "wide"),
+      fld("What for", h("textarea", { name: "purpose", rows: 3, placeholder: "Book a table for two tonight at 8, name Ivaylo. If 8 is full, 8:30 is fine." }),
+        "Give every detail they may ask for. JARVIS sticks to this.", "wide"),
+      fld("Language", sel("language", [["en", "English"], ["bg", "Bulgarian" + (d.bulgarian ? "" : " (needs the Bulgarian voice below)")]], s.language)),
+      h("div", { class: "acts" }, h("button", { class: "ib go", type: "submit" }, "Call now")), people);
+    body.append(card("JARVIS makes a call", form,
+      note(`From ${d.number}. He opens with "this is ${s.owner ? s.owner + "'s" : "your"} AI assistant", talks with ${d.brain}, and hangs up by himself; at most ${s.max_minutes} minutes. His report comes to the Assistant page, aloud, and here.`)));
+    // answering
+    body.append(card("Answering",
+      h("div", { class: "acts" }, h("b", {}, d.answering ? "ON: JARVIS answers calls to " + d.number + " and takes a message." : "Off: calls to " + d.number + " don't reach JARVIS."),
+        btn(d.answering ? "Switch off" : "Switch on", () => post({ answering: !d.answering }, d.answering ? "Answering is off." : "Answering is on."), d.answering ? "sm" : "sm go")),
+      note("When on, the line stays open while JARVIS runs (a Cloudflare tunnel to this PC; Twilio's signature is checked on every call).")));
+    // recent calls
+    const list = h("div", { class: "remlist" });
+    if (!d.calls.length) list.append(note("No calls yet."));
+    d.calls.forEach(c => {
+      const when = new Date(c.created * 1000).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+      const head = (c.direction === "inbound" ? "From " : "To ") + (c.who || c.to || c.from) + " · " + when + " · " + (PHONE_STATES[c.status] || c.status) +
+        (c.seconds ? " · " + Math.max(1, Math.round(c.seconds / 60)) + " min" : "");
+      list.append(h("details", { class: "card" }, h("summary", {}, head),
+        c.goal ? h("p", { class: "anote" }, "Purpose: " + c.goal) : null,
+        h("p", { class: "mtext" }, c.report || c.error || "No report."),
+        (c.transcript || []).length ? h("div", { class: "mtext" }, c.transcript.map(t => h("div", {}, h("b", {}, t.who === "them" ? "Them: " : "JARVIS: "), t.text))) : null));
+    });
+    body.append(card("Recent calls", list));
+    // settings
+    const set = h("form", { class: "form", onsubmit: e => { e.preventDefault(); const v = values(set);
+      post({ settings: { owner: v.owner, brain: v.brain, claude_model: v.claude_model, max_minutes: Number(v.max_minutes) || 10, language: v.language } }, "Saved."); } },
+      fld("Your name on calls", inp("owner", { value: s.owner, placeholder: "Ivaylo" }), "\"This is JARVIS, Ivaylo's AI assistant\"."),
+      fld("Call brain", sel("brain", [["auto", "Auto (Claude if there's a key)"], ["claude", "Claude"], ["local", "Local brain"]], s.brain)),
+      fld("Claude model", sel("claude_model", [["claude-haiku-5-5", "Haiku 5.5 (fastest, cheapest)"], ["claude-sonnet-5-5", "Sonnet 5.5 (smarter)"]], s.claude_model)),
+      fld("Longest call (minutes)", num("max_minutes", { value: s.max_minutes, min: 1, max: 60, step: 1 })),
+      fld("Usual language", sel("language", [["en", "English"], ["bg", "Bulgarian"]], s.language)),
+      h("div", { class: "acts" }, h("button", { class: "ib", type: "submit" }, "Save")));
+    const az = h("form", { class: "form", onsubmit: e => { e.preventDefault(); const v = values(az); post({ azure: { key: v.key, region: v.region } }, v.key ? "Bulgarian voice saved." : "Bulgarian voice removed."); } },
+      fld("Azure Speech key", inp("key", { type: "password", autocomplete: "new-password", placeholder: d.bulgarian ? "saved (type a new one to replace)" : "" })),
+      fld("Region", inp("region", { placeholder: "westeurope" })),
+      h("div", { class: "acts" }, h("button", { class: "ib", type: "submit" }, "Save")));
+    body.append(h("details", { class: "card" }, h("summary", {}, "Settings"), set),
+      h("details", { class: "card" }, h("summary", {}, "Bulgarian voice " + (d.bulgarian ? "(on)" : "(off)")),
+        note("JARVIS's own voice speaks English only. For calls in Bulgarian he uses Microsoft's Azure Speech (free for 5 hours of listening and 500,000 characters of speech a month): make a Speech resource at portal.azure.com, then paste its key and region here."), az),
+      h("details", { class: "card" }, h("summary", {}, "Twilio account"), note("Number " + d.number + ". The keys stay on this PC (data/phone.key)."),
+        h("div", { class: "acts" }, btn("Disconnect", () => post({ forget: true }, "Disconnected."), "sm"), d.up ? btn("Close the line now", () => post({ stop: true }, "Line closed."), "sm") : null)));
+  }
+  function connectCard() {
+    const f = h("form", { class: "form", onsubmit: async e => {
+      e.preventDefault(); const v = values(f);
+      say("Checking with Twilio…");
+      if (await post({ account_sid: v.account_sid, auth_token: v.auth_token, number: v.number }, "Connected.")) f.reset();
+    } },
+      fld("Account SID", inp("account_sid", { placeholder: "AC…", required: true }), "Twilio Console, home page, Account Info."),
+      fld("Auth Token", inp("auth_token", { type: "password", autocomplete: "new-password", required: true }), "Right under it; press Show, then copy."),
+      fld("Your Twilio number", inp("number", { type: "tel", placeholder: "+1 555 123 4567", required: true }), "The number you got in Twilio, with +."),
+      h("div", { class: "acts" }, h("button", { class: "ib go", type: "submit" }, "Connect")));
+    return card("Connect your Twilio number", note("JARVIS calls from your Twilio number and talks himself. Paste the three things from twilio.com/console. They stay on this PC; JARVIS checks them with Twilio first."), f);
+  }
+  A.phoneRefresh = refresh;
+  wrap.append(body, jobsBox("phone"));
+  refresh();
   return wrap;
 };
 

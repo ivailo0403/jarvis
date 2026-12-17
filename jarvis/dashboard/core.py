@@ -147,6 +147,14 @@ class Core:
             from .. import reminders
 
             self.clock = reminders.Clock(reminders.store(agent.ctx), self.remind).start()
+        self.phone = None
+        if agent.registry.get("ai_call") is not None:  # JARVIS's own phone line (jarvis/phone)
+            from .. import phone
+
+            self.phone = phone.line_for(agent.ctx.data_dir, cfg)
+            self.phone.listeners.append(self.phone_event)
+            if self.phone.configured() and self.phone.settings().get("answering"):
+                threading.Thread(target=self._phone_answering_again, name="phone-start", daemon=True).start()
 
     def warm_up(self) -> None:
         """Warm the local brain on the agent's thread, so a question asked meanwhile simply waits for it."""
@@ -191,6 +199,33 @@ class Core:
         return [{"id": r["id"], "when": reminders.say_when(dt.datetime.fromtimestamp(r["at"]), seconds=False),
                  "text": "Your briefing" if r.get("kind") == "briefing" else r["text"],
                  "repeat": r.get("repeat", ""), "timer": bool(r.get("timer"))} for r in self.clock.box.items()]
+
+    def _phone_answering_again(self) -> None:
+        """Answering was on when JARVIS last ran: open the line again, with the tunnel's new address."""
+        try:
+            self.phone.set_answering(True)
+        except Exception as e:
+            log.warning("couldn't switch phone answering back on: %s", e)
+            self.add("jarvis", f"Phone answering couldn't start again: {e}")
+
+    def phone_event(self, event: dict[str, Any]) -> None:
+        """A call started, changed or ended. At the end, JARVIS tells you how it went."""
+        self.hub.publish(event)
+        if not event.get("done"):
+            return
+        from .. import reminders
+
+        text = event.get("text") or "A call ended."
+        self.add("jarvis", text, phone=True)
+        self.say(text)
+
+        def note() -> None:  # so "what did they say?" makes sense to the brain next turn
+            said = f"(At {time.strftime('%H:%M')} a phone call ended. {text} Full transcript: call_log.)"
+            self.agent.last_steps = f"{self.agent.last_steps}\n{said}".strip()
+
+        self.on_worker(note, wait=False)
+        (self.notifier or reminders.notify)(self.cfg.get("assistant", {}).get("name", "JARVIS"), text,
+                                            silent=not self.speak_enabled)
 
     def cancel_reminder(self, rid: str) -> bool:
         return bool(self.clock and self.clock.box.cancel_id(str(rid)))
@@ -539,6 +574,8 @@ class Core:
             self.docs.stop()
         if self.telegram is not None:
             self.telegram.stop()
+        if self.phone is not None:
+            self.phone.stop()
         self.stop()
 
         def run() -> None:

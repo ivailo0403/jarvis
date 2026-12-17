@@ -55,7 +55,7 @@ MEDIA = {**IMAGES, ".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/mp
          ".mp3": "audio/mpeg", ".wav": "audio/wav", ".m4a": "audio/mp4", ".ogg": "audio/ogg", ".flac": "audio/flac"}
 TEXTS = {".txt", ".md", ".srt", ".json", ".csv", ".log", ".py", ".yaml", ".yml", ".xml", ".ini"}
 # Never listed or shown, whatever folder they are in: keys, sign-ins and password stores.
-SECRET = re.compile(r"(anthropic\.key|llm\.key|telegram\.key|credentials|^\.env$|id_rsa|id_ed25519|\.pem$|\.pfx$|\.p12$|\.kdbx$|"
+SECRET = re.compile(r"(anthropic\.key|llm\.key|telegram\.key|phone\.key|azure-speech\.key|credentials|^\.env$|id_rsa|id_ed25519|\.pem$|\.pfx$|\.p12$|\.kdbx$|"
                     r"passwords?\b|passes\b|logins?\b)", re.I)
 FILE_TAIL = r"\.(?:png|jpe?g|webp|gif|bmp|mp4|mkv|mov|webm|avi|mp3|wav|m4a|ogg|srt|blend|stl|step|stp|glb|gltf|obj|fcstd|docx|xlsx|pptx|pdf|txt|csv|zip)"
 PATH_START = re.compile(r"(?<![\w.])(?:[A-Za-z]:[\\/]|/)")
@@ -74,6 +74,7 @@ GROUPS = [
     ("Video", {"video", "video_download"}),
     ("Store", {"calculate", "materials", "make_offer"}),
     ("Mail and people", {"mail_list", "mail_read", "mail_send", "mail_manage", "contacts", "send_whatsapp", "phone_call"}),
+    ("Phone line", {"ai_call", "phone_line", "call_log"}),
     ("Business apps", {"business_apps", "business_call", "business_server", "shop_report"}),
     ("Documents", {"search_documents", "documents_index"}),
     ("Day", {"weather", "briefing", "remind_me", "set_timer", "reminders", "get_time"}),
@@ -83,7 +84,7 @@ PLUGIN_GROUPS = {"concat": "Video", "desktop": "Screen and keyboard"}  # plug-in
 # Quick tools run at once on their own thread; the rest wait their turn on JARVIS's own thread
 # (the browser insists on one thread, and the graphics card does one big job at a time).
 INSTANT = {"open_app", "open_with", "open_web", "close_app", "focus_window", "list_running", "calculate", "materials",
-           "get_time", "system_status", "usage_report", "weather", "briefing", "remind_me", "set_timer", "reminders", "make_offer"}
+           "get_time", "system_status", "usage_report", "ai_call", "phone_line", "call_log", "weather", "briefing", "remind_me", "set_timer", "reminders", "make_offer"}
 
 
 def group_of(name: str) -> str:

@@ -1,0 +1,8 @@
+# Phone line: JARVIS makes and answers real calls through Twilio, talking live with Pipecat.
+# Not pipecat's [anthropic] extra: it pins anthropic<2, and JARVIS needs anthropic>=2.22 (it works with Pipecat).
+pipecat-ai[silero,websocket,openai,whisper,kokoro]==1.18.0
+uvicorn>=0.32,<1
+python-multipart>=0.0.20  # Twilio posts its webhook as a form
+anthropic>=2.22
+# Bulgarian on calls (optional): Microsoft Azure Speech. Comment it out to skip the ~60 MB download.
+azure-cognitiveservices-speech>=1.47,<2
