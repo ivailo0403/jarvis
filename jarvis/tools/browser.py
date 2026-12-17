@@ -34,7 +34,8 @@ CLOSE = re.compile(r"^(close|dismiss|not now|no,? thanks|maybe later|skip|got it
 # Cookie banners: the button that turns optional cookies down, and frames that cookie banners live in.
 REJECT = re.compile(r"^(reject|decline|refuse|deny)( all)?( optional| non-essential| additional)?( cookies)?$"
                     r"|^(use |allow )?(only |strictly )?(necessary|essential|required)( cookies)?( only)?$"
-                    r"|^continue without (accepting|agreeing)$|^(отхвърл\w*|откажи|отказвам)( всички)?( бисквитки)?$", re.I)
+                    r"|^continue without (accepting|agreeing)$|^(i )?(do not|don't) agree$|^disagree$"
+                    r"|^(отхвърл\w*|откажи|отказвам)( всички)?( бисквитки)?$|^не съм съгласен$", re.I)
 CMP_FRAME = re.compile(r"consent|cmp|sp_message|privacy-mgmt|sourcepoint|onetrust|cookielaw|didomi|quantcast|"
                        r"trustarc|usercentrics|cookiebot|fundingchoices|cookie", re.I)
 AD_ONLY = re.compile(r"\s*(advertisement|реклама|loading\W*)(\s+(advertisement|реклама|loading\W*))*\s*", re.I)
@@ -282,42 +283,55 @@ class Browser:
             page.wait_for_timeout(500)
 
     def _decline_cookies(self, page, snap: dict) -> bool:
-        """Turn down optional cookies when a cookie banner offers it. Once per site."""
+        """Turn down optional cookies when a cookie banner offers it. Once per site.
+
+        Some sites stack two banners (BBC: a consent frame on top that blocks the page, and the
+        site's own bar beneath it), so every refuse button found is pressed, frames first."""
         site = re.sub(r"^\w+://([^/]+).*$", r"\1", page.url)
         if site in self.declined:
             return False
-        button = None
+        buttons = []
+        for frame in page.frames[1:]:  # many cookie banners live in a frame of their own, often on top
+            if not CMP_FRAME.search(frame.url or ""):
+                continue
+            try:
+                box = frame.frame_element().bounding_box()  # tiny or hidden frames are ad trackers, not banners
+                if not box or box["width"] < 150 or box["height"] < 60:
+                    continue
+                cand = frame.get_by_role("button", name=REJECT).first
+                if cand.count() and cand.is_visible():
+                    buttons.append(cand)
+            except Exception:
+                continue
         for item in snap["items"]:
             if item["kind"] in ("button", "link") and REJECT.search(item["name"]):
                 cand = page.locator(f'[data-jarvis="{item["n"]}"]').first
                 try:
                     if cand.evaluate(COOKIE_JS):
-                        button = cand
-                        break
+                        buttons.append(cand)
                 except Exception:
                     continue
-        if button is None:
-            for frame in page.frames[1:]:  # many cookie banners live in a frame of their own
-                if not CMP_FRAME.search(frame.url or ""):
+        pressed = 0
+        for button in buttons:
+            try:
+                if not button.is_visible():
                     continue
-                try:
-                    box = frame.frame_element().bounding_box()  # tiny or hidden frames are ad trackers, not banners
-                    if not box or box["width"] < 150 or box["height"] < 60:
-                        continue
-                    cand = frame.get_by_role("button", name=REJECT).first
-                    if cand.count() and cand.is_visible():
-                        button = cand
-                        break
-                except Exception:
-                    continue
-        if button is None:
-            return False
-        try:
-            button.click(timeout=3000)
-        except Exception:
-            return False
-        self.declined.add(site)
-        return True
+                button.click(timeout=3000)
+                pressed += 1
+                page.wait_for_timeout(600)  # let the next layer come forward
+            except Exception:
+                continue
+        if pressed:  # a bar that was hidden behind the first banner (not in the snapshot taken before)
+            try:
+                for cand in page.get_by_role("button", name=REJECT).all()[:5]:
+                    if cand.is_visible() and cand.evaluate(COOKIE_JS):
+                        cand.click(timeout=3000)
+                        pressed += 1
+            except Exception:
+                pass
+        if pressed:
+            self.declined.add(site)
+        return bool(pressed)
 
     def view(self, ctx: ToolContext, note: str = "", full: bool = False, nav: bool = False) -> str:
         """What the page shows now. After a step on the same page, only what changed."""

@@ -44,6 +44,15 @@ window.pressed = 0; noop.addEventListener('click', () => pressed++);
 <iframe src="/consent/frame.html" style="width:400px;height:200px"></iframe>""",
     "/consent/frame.html": """<!doctype html><p>We and our partners use cookies.</p>
 <button onclick="parent.choice='accept'">Accept</button><button onclick="parent.choice='reject'">Reject all</button>""",
+    # Like BBC: a consent frame in a modal on top that blocks the page, and the site's own bar beneath.
+    "/stacked.html": """<!doctype html><title>Weather</title><p>Tomorrow: high 5, low -4.</p>
+<div id="bar"><p>We use cookies on our site.</p><button onclick="window.choice='accept'; bar.remove()">Accept additional cookies</button>
+<button onclick="window.choice='reject'; bar.remove()">Reject additional cookies</button></div>
+<div id="modal" role="dialog" aria-modal="true" style="position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9">
+<iframe src="/privacy-mgmt/message.html" style="width:500px;height:250px;margin:100px auto;display:block"></iframe></div>""",
+    "/privacy-mgmt/message.html": """<!doctype html><h2>Let us know you agree to advertising cookies</h2>
+<button onclick="parent.choiceAds='accept'; parent.modal.remove()">I agree</button>
+<button onclick="parent.choiceAds='reject'; parent.modal.remove()">I do not agree</button><button>Manage options</button>""",
     "/popup.html": """<!doctype html><title>Pop-up</title><p>Article text.</p>
 <dialog open><p>Sign up for our newsletter</p><button onclick="this.closest('dialog').close()">Close</button></dialog>""",
     # A stand-in for the real Wordle page: cookies, a Play screen, instructions, then the board.
@@ -206,6 +215,16 @@ def test_optional_cookies_are_turned_down(web, path):
     view = run("browser_open", url=base + path)
     assert "Turned down optional cookies" in view
     assert BROWSER.page.evaluate("window.choice") == "reject"
+
+
+def test_stacked_cookie_banners_are_both_turned_down(web):
+    run, base, _ = web
+    BROWSER.new_request()
+    BROWSER.declined.clear()
+    view = run("browser_open", url=f"{base}/stacked.html")
+    assert "Turned down optional cookies" in view
+    page = BROWSER.page
+    assert page.evaluate("window.choiceAds") == "reject" and page.evaluate("window.choice") == "reject"
 
 
 def test_pop_up_is_pointed_out(web):
