@@ -25,6 +25,11 @@ def test_vocabulary_includes_config_words_names_and_domain_terms():
     assert vocab.lower().count("jarvis") == 1  # assistant name and the built-in term are deduped
 
 
+def test_words_heard_wrong_on_the_pc_are_built_in():
+    terms = build_vocabulary(DEFAULTS).split(", ")  # "CAD" came out as "SAD", "authorize" as "alt-rise"
+    assert "CAD" in terms and "authorize" in terms
+
+
 def test_a_string_vocabulary_is_accepted():
     assert "MyNet" in build_vocabulary({"voice": {"stt": {"vocabulary": "MyNet"}}})
 

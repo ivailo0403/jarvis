@@ -23,6 +23,10 @@ DOMAIN_TERMS = (
     "JARVIS", "Blender", "FreeCAD", "OpenSCAD", "Kokoro", "Piper", "Whisper", "Telegram", "Odoo",
     "WooCommerce", "Shopify", "nmap", "airodump-ng", "aircrack-ng", "Kali", "Metasploit", "Ghidra",
     "screenshot", "workspace", "STL", "GLB", "bounding box", "render", "backtest", "handshake", "SSID", "VAT",
+    # Heard wrong on the home PC, more than once each: "CAD" as "SAD" and "the C.A.D.", and "authorize" as
+    # "alt-rise" and "old rice". Only words with that kind of evidence belong here: every hint also
+    # nudges ordinary speech a little towards itself.
+    "CAD", "authorize",
 )
 
 
