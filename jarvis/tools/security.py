@@ -27,10 +27,13 @@ MAX_OUT = 8000
 WIFI_HELPER = "/usr/local/sbin/jarvis-wifi"
 WIFI_HELPER_MISSING = (
     "WiFi testing needs the jarvis-wifi helper, which this Kali VM doesn't have yet (it was set up "
-    "before the helper existed). Install it once inside the VM, then try again:\n"
-    "    sudo bash scripts/security_lab/install_wifi_helper.sh\n"
-    "(copy that script from JARVIS's scripts/security_lab folder to the VM first). It adds the "
-    "root-owned helper and narrows the sudo rule to just that helper; nothing else changes."
+    "before the helper existed). The user adds it once, in two steps, then asks again. Tell them both:\n"
+    "1. On Windows, in the JARVIS folder (PowerShell), with the port from security.vm in config.yaml:\n"
+    "    scp -i data\\security\\kali_id_ed25519 -P 2222 scripts\\security_lab\\install_wifi_helper.sh jarvis@127.0.0.1:\n"
+    "2. In the VM's own window, logged in as their Kali user:\n"
+    "    sudo bash /home/jarvis/install_wifi_helper.sh\n"
+    "It adds the root-owned helper and narrows the sudo rule to just that helper; nothing else changes. "
+    "You cannot do step 2 yourself: the jarvis user has no sudo for it, by design."
 )
 
 # WiFi monitor-mode needs real hardware a VM can't fake. Returned verbatim so the brain relays the

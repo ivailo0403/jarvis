@@ -170,8 +170,23 @@ runs it as `sudo -n jarvis-wifi …` — one vetted command, no password, no TTY
 Earlier the tools ran `sudo timeout N airodump-ng …`, but the sudo rule only
 listed the raw binaries, so `timeout` fell outside it and every run failed with
 "a terminal is required to read the password". A VM provisioned before the helper
-existed won't have it; add it once (inside the VM):
+existed won't have it. Add it once, in two steps.
+
+On Windows, in the JARVIS folder (PowerShell), copy the installer into the VM with
+JARVIS's own key. The address and port are the ones in `security.vm` in
+`config.yaml`; these are the installer's defaults:
 
 ```
-sudo bash scripts/security_lab/install_wifi_helper.sh
+scp -i data\security\kali_id_ed25519 -P 2222 scripts\security_lab\install_wifi_helper.sh jarvis@127.0.0.1:
 ```
+
+Then in the VM's own window, logged in as your Kali user (JARVIS's `jarvis` user
+cannot do this, by design):
+
+```
+sudo bash /home/jarvis/install_wifi_helper.sh
+```
+
+It installs the helper, replaces the old sudo rule with the one-command rule and
+checks it with `visudo`. Running it again is harmless. It changes nothing about
+which networks may be tested: that gate is on the Windows side.
