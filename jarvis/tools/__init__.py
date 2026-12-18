@@ -3,7 +3,7 @@ from .registry import Registry, Risk, Tool, ToolContext
 
 
 NEWER = ("contacts", "mail", "messages", "business", "phone", "workshop", "upscayl", "obs", "music", "audiobooks", "openscad",
-         "sketch", "sync", "security", "motion")
+         "sketch", "sync", "security", "motion", "recolour")
 # Each module with its own Apps screen; status(ctx) feeds the screen (GET /api/x/<name>).
 SCREEN_MODULES = ("workshop", "upscayl", "obs", "music", "audiobooks", "openscad", "sketch", "sync", "motion")
 
@@ -70,6 +70,10 @@ def build_registry(cfg: dict) -> Registry:
         from . import draw
 
         draw.register(reg)
+    if "recolour" in enabled:  # deterministic recolour of part of a photo; no graphics card needed
+        from . import recolour
+
+        recolour.register(reg)
     if "cad" in enabled:  # Blender / FreeCAD tools appear once the programs are installed
         from . import cad
 

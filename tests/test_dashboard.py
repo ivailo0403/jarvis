@@ -177,6 +177,29 @@ def test_a_photo_attached_in_chat_reaches_the_agent(dash):
     assert user.get("photo") is True and "image" not in user
 
 
+def test_recolour_endpoint_runs_the_tool_on_a_photo_and_mask(dash):
+    import base64
+    import io
+
+    import numpy as np
+    from PIL import Image
+
+    img = np.full((60, 60, 3), 240, np.uint8)
+    img[10:40, 10:40] = (180, 40, 40)
+    pb = io.BytesIO()
+    Image.fromarray(img, "RGB").save(pb, "PNG")
+    mk = np.zeros((60, 60), np.uint8)
+    mk[10:40, 10:40] = 255
+    mb = io.BytesIO()
+    Image.fromarray(mk, "L").save(mb, "PNG")
+    r = dash.client.post("/api/recolour", json={"photo": base64.b64encode(pb.getvalue()).decode(),
+                                                "mask": base64.b64encode(mb.getvalue()).decode(),
+                                                "colour": "navy", "wait": 10})
+    assert r.status_code == 200 and "error" not in r.json()
+    assert dash.client.post("/api/recolour", json={"photo": "x", "mask": "y", "colour": ""}).status_code == 400
+    assert dash.client.post("/api/recolour", json={"photo": "!!bad", "mask": "!!bad", "colour": "navy"}).status_code == 400
+
+
 def run_until_asked(dash, what):
     dash.brain.replies += [BrainReply("", [ToolCall("1", "launch", {"what": what})]), BrainReply("As you wish.")]
     dash.client.post("/api/chat", json={"text": "do it"})

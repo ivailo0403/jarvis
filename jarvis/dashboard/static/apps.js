@@ -370,6 +370,78 @@ SCREENS.programs = tools => {
   return wrap;
 };
 
+function recolourCard() {
+  let img = null, view = null, mask = null, vctx = null, mctx = null;
+  let painting = false, erase = false, brush = 28, painted = false, colour = "dark green";
+  const file = h("input", { type: "file", accept: "image/*", style: "display:none",
+    onchange: e => { if (e.target.files && e.target.files[0]) load(e.target.files[0]); } });
+  const stage = h("div", { class: "recol-stage" }, note("Choose a photo, brush over the part to recolour, pick a colour, then Recolour."));
+  const tools = h("div", { class: "recol-tools", style: "display:none" });
+
+  function load(f) {
+    if (!f.type.startsWith("image/")) { say("That isn't an image.", true); return; }
+    const im = new Image();
+    im.onload = () => { img = im; build(); };
+    im.onerror = () => say("Couldn't read that image.", true);
+    const r = new FileReader(); r.onload = () => { im.src = r.result; }; r.readAsDataURL(f);
+  }
+  function build() {
+    const s = Math.min(1, 540 / img.naturalWidth);
+    const w = Math.round(img.naturalWidth * s), hh = Math.round(img.naturalHeight * s);
+    view = h("canvas", { width: w, height: hh, class: "recol-view" });
+    mask = document.createElement("canvas"); mask.width = w; mask.height = hh;
+    vctx = view.getContext("2d"); mctx = mask.getContext("2d");
+    painted = false; erase = false;
+    stage.textContent = ""; stage.append(view);
+    const pos = e => { const r = view.getBoundingClientRect(); return [(e.clientX - r.left) * view.width / r.width, (e.clientY - r.top) * view.height / r.height]; };
+    const dab = (x, y) => { mctx.globalCompositeOperation = erase ? "destination-out" : "source-over";
+      mctx.fillStyle = "#fff"; mctx.beginPath(); mctx.arc(x, y, brush / 2, 0, 7); mctx.fill();
+      mctx.globalCompositeOperation = "source-over"; painted = true; redraw(); };
+    view.addEventListener("pointerdown", e => { e.preventDefault(); painting = true; const [x, y] = pos(e); dab(x, y); });
+    view.addEventListener("pointermove", e => { if (!painting) return; e.preventDefault(); const [x, y] = pos(e); dab(x, y); });
+    window.addEventListener("pointerup", () => { painting = false; });
+    redraw(); tools.style.display = "";
+  }
+  function redraw() {
+    vctx.clearRect(0, 0, view.width, view.height);
+    vctx.drawImage(img, 0, 0, view.width, view.height);
+    const t = h("canvas", { width: view.width, height: view.height });
+    const tc = t.getContext("2d"); tc.drawImage(mask, 0, 0);
+    tc.globalCompositeOperation = "source-in"; tc.fillStyle = "#19c3ff"; tc.fillRect(0, 0, t.width, t.height);
+    vctx.globalAlpha = 0.45; vctx.drawImage(t, 0, 0); vctx.globalAlpha = 1;
+  }
+  async function go() {
+    if (!img) { say("Choose a photo first.", true); return; }
+    if (!painted) { say("Brush over the part you want to recolour.", true); return; }
+    if (!colour) { say("Pick a colour.", true); return; }
+    const s = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+    const pc = h("canvas", { width: Math.round(img.naturalWidth * s), height: Math.round(img.naturalHeight * s) });
+    pc.getContext("2d").drawImage(img, 0, 0, pc.width, pc.height);
+    try {
+      await api("/api/recolour", { photo: pc.toDataURL("image/jpeg", 0.9).split(",")[1],
+        mask: mask.toDataURL("image/png").split(",")[1], colour, feather: 3 });
+      say("Recolouring to " + colour + ". The result appears below.");
+    } catch (e) { say("Couldn't recolour: " + (e.status === 413 ? "the photo is too large." : e.message), true); }
+  }
+
+  const SW = [["dark green", "#1f5130"], ["green", "#2e8b45"], ["navy", "#1f2d5a"], ["blue", "#2f5fd0"],
+    ["teal", "#1b7f86"], ["grey", "#8a8f94"], ["charcoal", "#36393b"], ["white", "#eef0f2"], ["cream", "#f3ead3"],
+    ["oak", "#c8a06a"], ["walnut", "#5b3a29"], ["black", "#1c1d1f"], ["red", "#b23b38"], ["burgundy", "#5c1a24"], ["mustard", "#c9960c"]];
+  const colourField = inp("colour", { value: colour, placeholder: "a colour name or #hex" });
+  colourField.oninput = () => { colour = colourField.value.trim(); };
+  const swatches = h("div", { class: "recol-sw" }, SW.map(([name, hex]) =>
+    h("button", { type: "button", class: "sw", title: name, style: "background:" + hex,
+      onclick: () => { colour = name; colourField.value = name; } })));
+  const sizeField = h("input", { type: "range", min: 6, max: 90, value: brush, oninput: e => { brush = +e.target.value; } });
+  const eraseBtn = btn("Erase", () => { erase = !erase; eraseBtn.classList.toggle("on", erase); eraseBtn.textContent = erase ? "Erasing" : "Erase"; });
+  const clearBtn = btn("Clear", () => { if (mctx) { mctx.clearRect(0, 0, mask.width, mask.height); painted = false; redraw(); } });
+  tools.append(fld("Brush size", sizeField), h("div", { class: "recol-row" }, eraseBtn, clearBtn),
+    fld("New colour", colourField, "Click a swatch or type a name or #hex."), swatches,
+    h("div", { class: "acts" }, btn("Recolour", go, "go")));
+  return card("Change a photo's colour", note("Paint over one thing — a cabinet, a wall — and change only its colour. The shape, grain and shadows stay. No graphics card, instant."),
+    btn("Choose a photo", () => file.click()), file, stage, tools);
+}
+
 SCREENS.pictures = tools => {
   tools.append(folderBtn("pictures"));
   const wrap = h("div");
@@ -401,8 +473,9 @@ SCREENS.pictures = tools => {
       fld("How much to change", num("strength", { placeholder: "0.55", step: 0.05, min: 0.1, max: 0.95 }), "0.1 keeps the photo close, 0.95 changes a lot. 0.55 is a good start."),
       fld("Leave out", inp("avoid", { placeholder: "text, watermark" })),
       h("div", { class: "acts" }, h("button", { class: "ib go", type: "submit" }, "Change photo")));
-    wrap.append(card("Change a photo", edit, note("Redraws the whole picture to match, so small details shift. For a precise, one-object change, send the photo in chat and say what to change.")));
+    wrap.append(card("Change a photo", edit, note("Redraws the whole picture to match, so small details shift. For a precise, one-object change, use Change a photo's colour below.")));
   }
+  if (has("recolour")) wrap.append(recolourCard());
   wrap.append(jobsBox("pictures"));
   wrap.append(card("Your pictures", recent("pictures", "png,jpg,jpeg,webp", 24, true)));
   return wrap;

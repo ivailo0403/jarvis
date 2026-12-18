@@ -412,6 +412,36 @@ class Dashboard:
                 wait = 0.0
             res = core.run_job(str(body.get("tool", "")), body.get("args") or {}, str(body.get("app", "")), wait)
             return (400 if "error" in res else 200), res
+        if path == "/api/recolour":  # a photo + a brushed mask from the dashboard's recolour tool
+            colour = str(body.get("colour", "")).strip()
+            if not colour:
+                return 400, {"error": "pick a colour"}
+            try:
+                photo = base64.b64decode(str(body.get("photo", "")), validate=True)
+                mask = base64.b64decode(str(body.get("mask", "")), validate=True)
+            except Exception:
+                return 400, {"error": "bad image data"}
+            import io as _io
+
+            from PIL import Image
+            try:
+                Image.open(_io.BytesIO(photo)).load()
+                Image.open(_io.BytesIO(mask)).load()
+            except Exception:
+                return 400, {"error": "that wasn't a valid image"}
+            folder = core.agent.ctx.workspace / "pictures"
+            folder.mkdir(parents=True, exist_ok=True)
+            stamp = time.strftime("%Y%m%d-%H%M%S")
+            pp, mp = folder / f"{stamp}-brush-photo.png", folder / f"{stamp}-brush-mask.png"
+            pp.write_bytes(photo)
+            mp.write_bytes(mask)
+            try:
+                feather = max(0, min(40, int(body.get("feather", 3))))
+            except (TypeError, ValueError):
+                feather = 3
+            res = core.run_job("recolour", {"source": str(pp), "mask": str(mp), "colour": colour, "feather": feather},
+                               "pictures", min(60.0, max(0.0, float(body.get("wait") or 20))))
+            return (400 if "error" in res else 200), res
         if path == "/api/job/cancel":
             return 200, {"ok": core.cancel_job(str(body.get("id", "")))}
         if path == "/api/apps/open":  # {"id": "blender"} a program, {"folder": "pictures"}, or {"path": "..."}

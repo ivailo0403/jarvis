@@ -53,6 +53,18 @@ main.appsv{display:grid;grid-template-columns:250px minmax(0,1fr);gap:16px;paddi
 .ib.go:hover:not(:disabled){background:rgba(61,229,255,.26)}
 .ib.sm{min-height:32px;padding:4px 10px;font-size:12px}
 
+/* recolour brush */
+.recol-stage{margin:10px 0}
+.recol-view{max-width:100%;border:1px solid var(--line);border-radius:6px;cursor:crosshair;touch-action:none;display:block}
+.recol-tools{display:grid;gap:10px;margin-top:10px}
+.recol-tools .fld{max-width:320px}
+.recol-tools input[type=range]{width:220px}
+.recol-row{display:flex;gap:8px}
+.recol-row .ib.on{border-color:var(--cy);background:rgba(61,229,255,.18);color:#fff}
+.recol-sw{display:flex;flex-wrap:wrap;gap:6px}
+.recol-sw .sw{width:30px;height:30px;border-radius:6px;border:1px solid rgba(255,255,255,.25);cursor:pointer;padding:0}
+.recol-sw .sw:hover{outline:2px solid var(--cy);outline-offset:1px}
+
 .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
 .tg{grid-column:1/-1;margin-top:6px;font:12px var(--mono);color:var(--dim)}
 .tg:first-child{margin-top:0}
