@@ -290,6 +290,7 @@ def test_the_dashboard_lists_connects_and_starts_akaunting_once(tmp_path, monkey
     from tests.test_dashboard import parts, serve
 
     monkeypatch.setattr(B.shutil, "which", lambda name: None)
+    monkeypatch.setenv("ProgramFiles", str(tmp_path))  # a PC that has Docker Desktop must look like one without it too
     agent, power, brain, ws = parts(tmp_path)
     core = Core(agent, DEFAULTS, confirm_timeout=5)
     d = serve(Dashboard(core, power, voice=None, port=0), brain, ws)
