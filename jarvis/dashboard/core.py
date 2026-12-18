@@ -395,7 +395,7 @@ class Core:
             if getattr(self._job_here, "id", "") or not brain or brain.get("name") != name:
                 return  # a dashboard run already has a card, or this wasn't a real tool run
             self._job_here.brain = None
-            if str(result).startswith("DENIED"):
+            if str(result).startswith(("DENIED", "STOPPED")):
                 return  # a refused step isn't something he did
             started = float(brain.get("started", time.time()))
             failed = str(result).startswith(("ERROR", "BLOCKED"))

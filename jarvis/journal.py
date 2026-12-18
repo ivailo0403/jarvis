@@ -19,7 +19,7 @@ from typing import Any
 
 from .redact import redact
 
-FAILED = ("ERROR", "DENIED", "BLOCKED", "Nothing on the page changed", "No such", "You already did")
+FAILED = ("ERROR", "DENIED", "BLOCKED", "STOPPED", "Nothing on the page changed", "No such", "You already did")
 WORD = re.compile(r"[^\W_]+", re.U)
 STOP = set("""a an the and or but to of in on at for with from by about into over is are was be been it its this that
 these those i me my you your we our he she they them can could would should will shall do does did please just

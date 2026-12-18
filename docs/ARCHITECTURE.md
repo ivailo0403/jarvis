@@ -11,6 +11,10 @@
 4. **Act.** Each tool call goes to `tools/guard.py`:
    hard-block check → risk check (SAFE runs, CONFIRM asks you) → run → log.
    The result goes back to the brain. Up to `tools.max_rounds` rounds.
+   With `tools.safety: model_asks` or `model`, the ask (and with `model` the
+   hard block too) goes to `Agent.judge` instead: one more brain call that is
+   shown your words and the step and nothing the conversation has read, and
+   answers GO, ASK or STOP. An unreadable answer is an ASK.
 5. **Answer.** Final text is shown (and spoken by Piper if voice is on).
 6. **Record.** Both sides of the turn go into the memory session. Every
    `memory.commit_every` messages (and on exit / `/new`), the session is
