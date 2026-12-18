@@ -103,6 +103,10 @@ def bring_up(cfg: dict, dash, power, use_voice: bool) -> None:
         core.telegram = Telegram(core, agent.ctx.data_dir)
         if core.telegram.token():  # only once a bot is connected on the dashboard
             core.telegram.start()
+        if agent.registry.get("intrusion_report") is not None and core.defense_watch_on():  # Defense: alerts while running
+            from ..tools import defense
+
+            core.defense = defense.Alerts(agent.ctx, core.defense_alert).start()
     except Exception as e:
         traceback.print_exc()
         dash.fail(f"{type(e).__name__}: {e}")

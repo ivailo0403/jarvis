@@ -23,7 +23,7 @@ class ToolContext:
     data_dir: Path
     cfg: dict
     memory: Any = None
-    web_seen: bool = False  # True once a web page was read in this conversation
+    web_seen: bool = False  # True once a web page, email or plug-in output was read in this conversation (guard.py asks more)
     image: dict | None = None  # a picture the last tool took (tools/pictures.py), shown to a brain that can see
     last_photo: dict | None = None  # the most recent photo the user attached in chat, for edit_picture to work on
     request: str = ""  # the user's own words for the current request (rules may only come from these)

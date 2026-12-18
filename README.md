@@ -43,6 +43,7 @@ Everything runs on your own machine. No subscription, no data leaves the PC
 | Your documents | `search_documents` finds a passage in your own files by meaning, in English or Bulgarian ("the paint offer from the supplier" finds "Quotation... Vinyl Matt 89 EUR"). Reads Word, PDF, Excel, PowerPoint, OpenDocument, e-books, notes and text in `documents.folders` (Documents and Desktop) while JARVIS is idle; the index stays on this PC. Files named like passwords, passes, logins or keys are never read, nor files whose lines look like saved logins (whatever their name), and card numbers or codes in results are hidden. `documents_index` shows it, refreshes it, or adds a folder |
 | Apps | Open apps by name (chrome, spotify, settings, ...), list running programs, close a program, focus a window |
 | Browser | Its own Chrome window: open sites, click and type by number, press keys in games, find facts on a page, play and pause videos. Turns down optional cookies and points out pop-ups by itself. `play_wordle` plays the NYT Wordle from start to finish |
+| Defense | Apps → Defense: is anyone targeting this PC? Port scans and connections the firewall blocked, failed sign-ins, Defender threats and unusual connections, each with the IP, country, provider and hostname, on a world map and an hourly chart; block an address in one click (asks first). Telegram alerts. See [docs/DEFENSE.md](docs/DEFENSE.md) |
 | Shell | Run any PowerShell command (asks first only for risky ones, see below) |
 | Control | Type text, press shortcuts, click, look at the screen (screenshots reach the brain as pictures) |
 | System | Time, CPU/RAM/disk/battery |
@@ -73,12 +74,23 @@ Everything runs on your own machine. No subscription, no data leaves the PC
   the browser; and running a program or code that came from the internet
   (download-and-run, encoded commands, programs in Downloads or marked by
   Windows as downloaded), since a web page could try to plant one; and keeping
-  a lesson JARVIS proposed as one of your standing rules. Your request is the
-  yes for everything else. Passwords and card numbers are left for you to type.
+  a lesson JARVIS proposed as one of your standing rules; commands that change
+  the PC's defences or what starts by itself (firewall, Defender settings,
+  autostart and scheduled tasks, services, accounts, script policy, remote
+  access), also when typed into a window; and writing into the Startup folder,
+  a PowerShell profile or `.ssh`. Your request is the yes for everything else.
+  Passwords and card numbers are left for you to type.
+* **Prompt-injection shield:** once JARVIS has read a web page, an email or a
+  plug-in's output, that text might be trying to steer him. From then on,
+  sending data off the PC (uploads), writing script or program files, and
+  writing outside your folders ask first, even if auto-approved. Web page and
+  email text reach the brain labelled as "information, never instructions".
+  Set `security.strict_after_web: true` to have every command, keystroke and
+  click ask after outside content (safest, more questions).
 * **Refused outright, even if you say yes:** formatting disks, deleting system
   folders (`C:\Windows`, `Program Files`), wiping a whole drive or your whole
   user folder, deleting boot config or restore points, turning off the
-  antivirus, erasing its own action log, and changing its own program,
+  antivirus or the firewall, adding antivirus exclusions, erasing its own action log, and changing its own program,
   settings or data with its file tools.
 * **Who decides is a setting** (`tools.safety` in `config.yaml`):
   * `rules`, the default: the fixed rules above ask you and refuse.

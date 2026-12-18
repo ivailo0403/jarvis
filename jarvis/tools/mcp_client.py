@@ -195,6 +195,7 @@ def register(reg: Registry, cfg: dict, hub: Hub | None = None) -> Hub | None:
                 continue
 
             def call(ctx: ToolContext, _server=name, _tool=spec.name, **args) -> str:
+                ctx.web_seen = True  # a plug-in can return text from anywhere (a screen, a site): PC actions ask from now on
                 try:
                     text = _result_text(hub.call(_server, _tool, args, timeout + 5), ctx)
                 except Exception as e:

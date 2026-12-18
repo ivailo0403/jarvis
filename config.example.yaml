@@ -157,6 +157,10 @@ browser:
 # attempt is logged (data/security/). The tools politely refuse until the VM is set up: run
 # scripts/security_lab/install_kali_vm.ps1, then fill in the vm: block below.
 security:
+  # Prompt-injection shield. Once JARVIS has read a web page, an email or a plug-in's output, that text could
+  # try to steer him. Always, from then on: uploads, script/program files and writes outside your folders ask.
+  # true = every shell command, keystroke and desktop click asks too (safest, more questions).
+  strict_after_web: false
   vm:
     host: ""                # the Kali VM's address (the installer prints it), e.g. 127.0.0.1 with a forwarded port
     port: 22
@@ -164,6 +168,14 @@ security:
     key: data/security/kali_id_ed25519   # its private key (kept in JARVIS's own data folder)
     workspace: /home/jarvis/work          # where files you reverse-engineer are copied inside the VM
     connect_timeout: 10
+
+# Defense screen (Apps > Defense, docs/DEFENSE.md): who is knocking on this PC. One-time setup as administrator:
+# scripts/defense/setup_defense.ps1. Alerts go to the chat, a notification and your paired Telegram phones.
+defense:
+  watch: true             # check every minute while the dashboard runs
+  alert: medium           # low | medium | high: the least serious thing that pings you
+  ip_lookup: true         # look up internet addresses (only those) at ipinfo.io; false = no map
+  ipinfo_token: ""        # optional free token from ipinfo.io for more lookups
 
 apps:
   # Extra names you can say -> what to launch (program, path, or URI)
