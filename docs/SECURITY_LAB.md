@@ -152,7 +152,9 @@ Docker Desktop must be running.
 - **Setup.** Install Strix yourself (its own installer, or `pipx install strix-agent`), then in
   `config.yaml` set `strix.command` to its `strix.exe`.
 - **AI model.** Pick it on the Strix screen, or tell JARVIS ("use DeepSeek V4 Pro for Strix"); the
-  choice is kept in `data/settings.json`. The list is JARVIS's own OpenRouter models (and any added
+  choice is kept in `data/settings.json`. The list starts with **My own LLM**: JARVIS's local model
+  (`brain.local`, e.g. llama.cpp on this PC), free and private, but slower, shared with JARVIS
+  (he waits while Strix uses it), and its short window can cut deep scans short. Then JARVIS's own OpenRouter models (and any added
   under `brain.openrouter.models`), plus `strix.models` for other providers. A model that starts
   with `openrouter/` uses JARVIS's OpenRouter key (`data/openrouter.key` or `OPENROUTER_API_KEY`)
   first; any other model uses `LLM_API_KEY`. One scan can also use another model (`model_id`). The key goes to Strix in its environment

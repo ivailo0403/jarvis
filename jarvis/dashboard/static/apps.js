@@ -1620,7 +1620,7 @@ SCREENS.strix = tools => {
     tools.textContent = "";
     tools.append(btn("Open runs folder", () => openPath(d.folder), "sm"), btn("Refresh", refresh, "sm"));
     body.append(card("Connection", h("div", { class: "sstats" },
-      stat("Strix", d.installed ? "found" : "not found"), stat("AI model", d.model || "not set"), stat("Key", d.key ? "ready" : "missing")),
+      stat("Strix", d.installed ? "found" : "not found"), stat("AI model", d.model || "not set"), stat("Key", d.model === "local/jarvis" ? "not needed" : (d.key ? "ready" : "missing"))),
       d.installed ? null : note("Set strix.command in config.yaml to Strix's strix.exe (the one in its .venv folder).", true),
       d.model ? null : note("Pick a model below; an OpenRouter model uses JARVIS's OpenRouter key.", true)));
     const known = d.choices.some(c => c.id === d.model);
@@ -1630,7 +1630,8 @@ SCREENS.strix = tools => {
       const job = await run("strix_model", { model: pick.value }, { wait: 10, quiet: true });
       if (job && job.state === "done") { say(job.result); refresh(); }
     };
-    body.append(card("AI model", fld("Strix scans with", pick, "Kept after a restart. Each scan's cost depends on the model.", "wide")));
+    body.append(card("AI model", fld("Strix scans with", pick, "Kept after a restart. Each scan's cost depends on the model.", "wide"),
+      d.model === "local/jarvis" ? note("Your own LLM is free and stays on this PC, but it is slower, JARVIS waits while Strix uses it, and its short memory can cut a deep scan short. Quick scans suit it best.") : null));
     const f = h("form", { class: "form", onsubmit: async e => {
       e.preventDefault(); const v = values(f); if (!v.target) { say("Give Strix a target.", true); return; }
       await run("strix_scan", { target: v.target, mode: v.mode, instruction: v.instruction, budget_usd: Number(v.budget) || undefined });
