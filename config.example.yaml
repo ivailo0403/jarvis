@@ -178,6 +178,8 @@ defense:
   ipinfo_token: ""        # optional free token from ipinfo.io for more lookups
   offsite_folder: auto    # every alert is also written here (a cloud-synced folder); auto = OneDrive, "" = none
   hunt_minutes: 10        # how often Hayabusa's Sigma rules check the newest events (scripts/defense/setup_deep_defense.ps1)
+  hunt_min_level: medium  # Sigma hits below this are dropped (low is hundreds a day on a normal PC)
+  hunt_ignore: ["(Sysmon Alert)"]  # rule titles containing these are dropped (Hayabusa's generic Sysmon-tag rules)
 
 apps:
   # Extra names you can say -> what to launch (program, path, or URI)

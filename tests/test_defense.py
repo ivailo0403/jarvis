@@ -187,7 +187,7 @@ def test_hunt_exports_recent_logs_runs_hayabusa_and_keeps_new_detections_once(en
     exports = [a for a, _ in calls if a[0] == "wevtutil"]
     assert len(exports) == len(D.HUNT_CHANNELS) and all("timediff(@SystemTime) <= 86400000" in a[4] for a in exports)  # first run: a day
     hb = next((a, c) for a, c in calls if a[0] == str(exe))
-    assert "--JSONL-output" in hb[0] and hb[1] == str(exe.parent)
+    assert hb[0][1] == "dfir-timeline" and hb[0][-2:] == ["-t", "jsonl"] and hb[1] == str(exe.parent)
     calls.clear()
     st = hunt.run(now + 600)
     assert st["new"] == 0 and len(st["items"]) == 2  # the same records aren't counted twice
@@ -252,3 +252,67 @@ def test_firewall_permission_problem_names_our_log_not_windows_folder(monkeypatc
     readable.write_text("#Fields: date time action\n")  # the SYSTEM task's copy, used when granting was refused
     text, path = D.read_firewall({})
     assert path == str(readable) and text.startswith("#Fields")
+
+
+def test_hunt_falls_back_to_the_old_hayabusa_command(env, tmp_path):
+    exe = tmp_path / "hb" / "hayabusa-3.0.0-win-x64.exe"
+    exe.parent.mkdir()
+    exe.write_text("")
+    env["cfg"]["defense"]["hayabusa"] = str(exe)
+    used = []
+
+    class R:
+        def __init__(self, rc, err=""):
+            self.returncode, self.stdout, self.stderr = rc, "", err
+
+    def runner(argv, cwd=None):
+        if argv[0] != str(exe):
+            return R(0)
+        used.append(argv[1])
+        if argv[1] == "dfir-timeline":
+            return R(2, "error: unrecognized subcommand 'dfir-timeline'")
+        Path(argv[argv.index("--output") + 1]).write_text("\n".join(HB_LINES[:2]), encoding="utf-8")
+        return R(0)
+
+    hunt = D.Hunt(env["ctx"], runner)
+    st = hunt.run(D._iso("2026-12-18T11:00:00Z"))
+    assert used == ["dfir-timeline", "json-timeline"] and st["new"] == 2 and st["hb_style"] == "json"
+    used.clear()
+    hunt.run(D._iso("2026-12-18T11:10:00Z"))
+    assert used == ["json-timeline"]  # it remembers which one works
+
+
+def test_generic_sysmon_alert_rules_are_dropped():
+    noisy = '{"Timestamp":"2026-12-18 10:07:00.000 +00:00","RuleTitle":"Proc Access (Sysmon Alert)","Level":"high","Channel":"Microsoft-Windows-Sysmon/Operational","EventID":10,"RecordID":14}'
+    got = D.parse_hayabusa(HB_LINES + [noisy], D.HUNT_IGNORE_DEFAULT)
+    assert {d["rule"] for d in got} == {"Suspicious Encoded PowerShell"}
+    assert len(D.parse_hayabusa([noisy])) == 1  # only when asked
+
+
+def test_first_hunt_is_the_baseline_and_only_new_rules_alert(env, tmp_path):
+    exe = tmp_path / "hb" / "hayabusa-4.5.2-win-x64.exe"
+    exe.parent.mkdir()
+    exe.write_text("")
+    env["cfg"]["defense"]["hayabusa"] = str(exe)
+    batches = [HB_LINES[:1], HB_LINES[:1] + [
+        '{"Timestamp":"2026-12-18 10:30:00.000 +00:00","RuleTitle":"LSASS Memory Dump","Level":"high","Channel":"Microsoft-Windows-Sysmon/Operational","EventID":10,"RecordID":99}']]
+    argvs = []
+
+    class R:
+        returncode, stdout, stderr = 0, "", ""
+
+    def runner(argv, cwd=None):
+        if argv[0] == str(exe):
+            argvs.append(argv)
+            Path(argv[argv.index("--output") + 1]).write_text("\n".join(batches[len(argvs) - 1]), encoding="utf-8")
+        return R()
+
+    hunt = D.Hunt(env["ctx"], runner)
+    st = hunt.run(D._iso("2026-12-18T10:20:00Z"))
+    assert st["baseline"] == ["Suspicious Encoded PowerShell"]
+    assert argvs[0][argvs[0].index("--min-level") + 1] == "medium"
+    st = hunt.run(D._iso("2026-12-18T10:40:00Z"))
+    assert st["baseline"] == ["Suspicious Encoded PowerShell"]  # set once
+    inc = {i["rule"]: i for i in D.sigma_incidents(hunt.detections(0), st["baseline"])}
+    assert inc["Suspicious Encoded PowerShell"]["level"] == "low" and inc["Suspicious Encoded PowerShell"]["known"]
+    assert inc["LSASS Memory Dump"]["level"] == "high" and not inc["LSASS Memory Dump"]["known"]

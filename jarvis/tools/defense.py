@@ -438,10 +438,13 @@ HUNT_CHANNELS = ("Security", "System", "Microsoft-Windows-Sysmon/Operational", "
                  "Microsoft-Windows-TerminalServices-LocalSessionManager/Operational", "Microsoft-Windows-Windows Firewall With Advanced Security/Firewall")
 HUNT_LEVEL = {"crit": "high", "critical": "high", "high": "high", "med": "medium", "medium": "medium", "low": "low"}
 HUNT_KEEP_DAYS = 7
+# Hayabusa's generic "(Sysmon Alert)" rules fire on every Sysmon event that sysmon-modular tags: hundreds a day
+# on a normal PC (measured: ~1,100 of ~1,700 medium/high hits in one day). The specific Sigma rules stay.
+HUNT_IGNORE_DEFAULT = ("(Sysmon Alert)",)
 
 
-def parse_hayabusa(lines: list[str]) -> list[dict]:
-    """Hayabusa's JSONL output (json-timeline -L) as detections: rule, level, when, details, ATT&CK tactics."""
+def parse_hayabusa(lines: list[str], ignore: tuple[str, ...] | list[str] = ()) -> list[dict]:
+    """Hayabusa's JSONL output (dfir-timeline -t jsonl; json-timeline -L before 4.5) as detections: rule, level, when, details, ATT&CK tactics."""
     out = []
     for line in lines:
         line = line.strip()
@@ -454,6 +457,8 @@ def parse_hayabusa(lines: list[str]) -> list[dict]:
         level = HUNT_LEVEL.get(str(r.get("Level", "")).lower())
         if not level:
             continue  # informational
+        if any(x and x.lower() in str(r.get("RuleTitle", "")).lower() for x in ignore):
+            continue
         details = r.get("Details")
         if isinstance(details, dict):
             details = " ¦ ".join(f"{k}: {v}" for k, v in details.items() if v not in ("", "-", None))
@@ -504,17 +509,39 @@ class Hunt:
                 r = self.runner(["wevtutil", "epl", ch, str(self.dir / f"{i:02d}.evtx"), f"/q:*[System[TimeCreated[timediff(@SystemTime) <= {ms}]]]", "/ow:true"])
                 got += r.returncode == 0
             out = self.dir / "detections.jsonl"
-            r = self.runner([str(exe), "json-timeline", "--directory", str(self.dir), "--output", str(out), "--JSONL-output",
-                             "--no-wizard", "--UTC", "--quiet", "--no-summary", "--clobber", "--min-level", "low", "--profile", "verbose"],
-                            str(exe.parent))  # its rules folder is found from where it runs
+            c = conf(self.ctx.cfg)
+            min_level = str(c.get("hunt_min_level") or "medium").lower()
+            min_level = min_level if min_level in ("low", "medium", "high", "critical") else "medium"
+            ignore = c.get("hunt_ignore", HUNT_IGNORE_DEFAULT)
+            ignore = [str(x) for x in (ignore if isinstance(ignore, (list, tuple)) else [ignore]) if x]
+            common = ["--directory", str(self.dir), "--output", str(out), "--no-wizard", "--quiet", "--no-summary",
+                      "--clobber", "--min-level", min_level, "--profile", "verbose"]
+            # Hayabusa 4.5+ has one dfir-timeline command (-t picks the format, --utc is lower case);
+            # older ones had json-timeline with --JSONL-output and --UTC.
+            styles = {"dfir": ["dfir-timeline", *common, "--utc", "-t", "jsonl"],
+                      "json": ["json-timeline", *common, "--UTC", "--JSONL-output"]}
+            order = [st.get("hb_style", "dfir")] + [k for k in styles if k != st.get("hb_style", "dfir")]
+            for style in order:
+                out.unlink(missing_ok=True)
+                r = self.runner([str(exe), *styles[style]], str(exe.parent))  # its rules folder is found from where it runs
+                said = (r.stderr or "") + (r.stdout or "")
+                if not (r.returncode != 0 and re.search(r"unrecognized subcommand|unexpected argument|invalid value", said)):
+                    st["hb_style"] = style
+                    break
             if r.returncode != 0 and not out.exists():
                 st["note"] = f"Hayabusa failed: {(r.stderr or r.stdout or '').strip()[-200:]}"
                 _save(self.path, st)
                 return st
             try:
-                found = parse_hayabusa(out.read_text(encoding="utf-8", errors="replace").splitlines())
+                found = parse_hayabusa(out.read_text(encoding="utf-8", errors="replace").splitlines(), ignore)
             except OSError:
                 found = []
+            if not st.get("baseline_at"):
+                # The first hunt looks back a day, over this PC's normal life and the setup itself. Rules that fire
+                # then are its baseline: still listed, but not pushed as alerts. A rule seen for the first time later
+                # alerts at its own level.
+                st["baseline"] = sorted({d["rule"] for d in found})
+                st["baseline_at"] = now
             seen = {(d["rule"], d["channel"], str(d["record"])) for d in st["items"]}
             new = [d for d in found if (d["rule"], d["channel"], str(d["record"])) not in seen]
             keep = now - HUNT_KEEP_DAYS * 86400
@@ -525,8 +552,10 @@ class Hunt:
             return st
 
 
-def sigma_incidents(dets: list[dict]) -> list[dict]:
-    """One incident per rule: how often it fired, when last, and the newest details."""
+def sigma_incidents(dets: list[dict], baseline: set[str] | list[str] = ()) -> list[dict]:
+    """One incident per rule: how often it fired, when last, and the newest details. Rules in the baseline (they
+    already fired on this PC's normal activity before the first hunt) count as low, so they don't alert."""
+    baseline = set(baseline)
     by_rule: dict[str, list[dict]] = defaultdict(list)
     for d in dets:
         by_rule[d["rule"]].append(d)
@@ -535,9 +564,12 @@ def sigma_incidents(dets: list[dict]) -> list[dict]:
         rows.sort(key=lambda d: d["t"])
         top = max(rows, key=lambda d: LEVELS.index(d["level"]))
         tactics = sorted({t for d in rows for t in d.get("tactics", [])})
-        out.append({"kind": "sigma", "level": top["level"], "ip": "", "count": len(rows), "first": rows[0]["t"], "last": rows[-1]["t"],
-                    "ports": [], "rule": rule, "tactics": tactics, "sample": rows[-1]["details"][:300],
-                    "detail": f"{rule}" + (f" [{', '.join(tactics)}]" if tactics else "") + f": {rows[-1]['details'][:200]}"})
+        known = rule in baseline
+        out.append({"kind": "sigma", "level": "low" if known else top["level"], "ip": "", "count": len(rows), "first": rows[0]["t"],
+                    "last": rows[-1]["t"], "ports": [], "rule": rule, "tactics": tactics, "sample": rows[-1]["details"][:300],
+                    "known": known, "rule_level": top["level"],
+                    "detail": f"{rule}" + (f" [{', '.join(tactics)}]" if tactics else "")
+                              + (" (normal on this PC since setup, not alerted)" if known else "") + f": {rows[-1]['details'][:200]}"})
     return out
 
 
@@ -620,7 +652,7 @@ class Watch:
         items = incidents(drops, raw.get("logins") or [], raw.get("threats") or [], raw.get("conns") or [],
                           raw.get("listen") or [], since)
         hunt = self.hunt.state()
-        items += tamper_incidents(raw, since) + sigma_incidents(self.hunt.detections(since))
+        items += tamper_incidents(raw, since) + sigma_incidents(self.hunt.detections(since), hunt.get("baseline", []))
         items.sort(key=lambda i: i["last"], reverse=True)
         budget = [int(conf(self.ctx.cfg).get("lookups_per_refresh", 25))]
         for i in items:
@@ -652,7 +684,7 @@ class Watch:
         if raw.get("unsupported"):
             for s in sources.values():
                 s["note"] = s["note"] or "Windows only"
-        counts = Counter(i["kind"] for i in items)
+        counts = Counter(i["kind"] for i in items if not i.get("known"))  # baseline Sigma rules aren't "attacker behaviour"
         counts["tamper"] += counts["wiped"] + counts["bait"]
         return {"level": overall(items), "hours": hours, "at": now, "incidents": items[:300],
                 "counts": {"blocked": sum(1 for d in drops if d["t"] >= since), "scans": counts["scan"],
@@ -665,7 +697,7 @@ class Watch:
                 "exposed": exposed(raw.get("listen") or []), "talkers": talkers, "blocked_ips": sorted(blocked),
                 "sources": sources, "error": raw.get("error", ""), "setup": "scripts/defense/setup_defense.ps1",
                 "lookups": bool(conf(self.ctx.cfg).get("ip_lookup", True)),
-                "hunt": {"ran": hunt.get("ran", 0), "rules_fired": len({d["rule"] for d in self.hunt.detections(since)}),
+                "hunt": {"ran": hunt.get("ran", 0), "rules_fired": len({d["rule"] for d in self.hunt.detections(since)}), "baseline": len(hunt.get("baseline", [])),
                          "note": hunt.get("note", "")},
                 "bait_files": [{"path": b, "there": Path(b).exists()} for b in bait_files(self.ctx.cfg)],
                 "offsite": str(offsite_dir(self.ctx.cfg) or ""), "defender": raw.get("defender"), "sysmon": raw.get("sysmon", "")}
