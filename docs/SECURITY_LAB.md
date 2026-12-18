@@ -141,7 +141,7 @@ add `security` to `tools.disabled` in config to hide it). Until the VM is set up
 ## Strix (AI pentesting agents)
 
 [Strix](https://github.com/usestrix/strix) is connected as its own screen, **Apps → Strix**,
-and as three tools JARVIS can use: `strix_scan`, `strix_runs` and `strix_report`. Strix runs
+and as tools JARVIS can use: `strix_scan`, `strix_model`, `strix_runs` and `strix_report`. Strix runs
 on Windows itself (not in the Kali VM), with its agents inside Strix's own Docker sandbox, so
 Docker Desktop must be running.
 
@@ -150,9 +150,12 @@ Docker Desktop must be running.
   authorization gate as nmap and sqlmap: authorize it first (kind `web`). Every live run is logged.
 - **Asking first.** `strix_scan` always shows Allow / Refuse before it starts.
 - **Setup.** Install Strix yourself (its own installer, or `pipx install strix-agent`), then in
-  `config.yaml` set `strix.command` to its `strix.exe` and `strix.model` to the AI model. A model
-  that starts with `openrouter/` uses JARVIS's OpenRouter key (`data/openrouter.key` or
-  `OPENROUTER_API_KEY`); otherwise set `LLM_API_KEY`. The key goes to Strix in its environment
+  `config.yaml` set `strix.command` to its `strix.exe`.
+- **AI model.** Pick it on the Strix screen, or tell JARVIS ("use DeepSeek V4 Pro for Strix"); the
+  choice is kept in `data/settings.json`. The list is JARVIS's own OpenRouter models (and any added
+  under `brain.openrouter.models`), plus `strix.models` for other providers. A model that starts
+  with `openrouter/` uses JARVIS's OpenRouter key (`data/openrouter.key` or `OPENROUTER_API_KEY`)
+  first; any other model uses `LLM_API_KEY`. One scan can also use another model (`model_id`). The key goes to Strix in its environment
   only. `strix.max_budget_usd` (default 2) caps what one scan may spend.
 - **Results** stay in Strix's own `strix_runs` folder (default `data/strix/strix_runs`); the
   screen lists each run, its findings by severity, and opens the report.

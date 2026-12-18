@@ -1622,7 +1622,15 @@ SCREENS.strix = tools => {
     body.append(card("Connection", h("div", { class: "sstats" },
       stat("Strix", d.installed ? "found" : "not found"), stat("AI model", d.model || "not set"), stat("Key", d.key ? "ready" : "missing")),
       d.installed ? null : note("Set strix.command in config.yaml to Strix's strix.exe (the one in its .venv folder).", true),
-      d.model ? null : note("Set strix.model in config.yaml, for example an openrouter/ model; JARVIS then hands it his OpenRouter key.", true)));
+      d.model ? null : note("Pick a model below; an OpenRouter model uses JARVIS's OpenRouter key.", true)));
+    const known = d.choices.some(c => c.id === d.model);
+    const pick = sel("model", (known || !d.model ? [] : [[d.model, d.model + " (from config.yaml)"]]).concat(
+      d.choices.map(c => [c.id, c.label + (c.about ? " — " + c.about : "")])), d.model);
+    pick.onchange = async () => {
+      const job = await run("strix_model", { model: pick.value }, { wait: 10, quiet: true });
+      if (job && job.state === "done") { say(job.result); refresh(); }
+    };
+    body.append(card("AI model", fld("Strix scans with", pick, "Kept after a restart. Each scan's cost depends on the model.", "wide")));
     const f = h("form", { class: "form", onsubmit: async e => {
       e.preventDefault(); const v = values(f); if (!v.target) { say("Give Strix a target.", true); return; }
       await run("strix_scan", { target: v.target, mode: v.mode, instruction: v.instruction, budget_usd: Number(v.budget) || undefined });

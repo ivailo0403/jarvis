@@ -5,11 +5,12 @@ strix_scan: start a Strix run on a target. A folder of your own code, or a git r
             the security lab's authorization gate as nmap or sqlmap (authorize_target, kind "web").
 strix_runs: the runs in Strix's strix_runs folder, newest first, with how many findings each has.
 strix_report: one run's findings (title and severity) and the start of its report.
+strix_model: change which AI model Strix scans with (JARVIS's OpenRouter models, plus strix.models).
 
 Strix runs its agents in its own Docker sandbox, so Docker Desktop must be running. JARVIS does not
 install Strix: point strix.command in config.yaml at its strix.exe (for example the one in its .venv),
-or put strix on PATH. Its AI model comes from strix.model, else STRIX_LLM; the key from LLM_API_KEY,
-else JARVIS's own OpenRouter key when the model starts with "openrouter/". The key is handed to Strix
+or put strix on PATH. Its AI model is the one picked on the Strix screen (or with strix_model), else strix.model, else
+STRIX_LLM. An "openrouter/" model uses JARVIS's own OpenRouter key; any other model uses LLM_API_KEY. The key is handed to Strix
 in its environment only, never written into the log or a result.
 """
 
@@ -23,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from ..security import authz as A
+from .. import settings
 from . import progs
 from .registry import Registry, Risk, Tool, ToolContext, params
 
@@ -30,6 +32,7 @@ PATTERNS = [r"strix\.venv\Scripts\strix.exe", r"Programs\strix\strix.exe"]
 CODE_HOSTS = ("github.com", "gitlab.com", "bitbucket.org", "codeberg.org")
 SEVERITY = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
 MODES = ("quick", "standard", "deep")
+SETTING = "strix_model"  # the model picked on the dashboard, kept in data/settings.json
 
 
 def conf(cfg: dict) -> dict:
@@ -53,21 +56,58 @@ def runs_dir(ctx: ToolContext) -> Path:
     return folder(ctx) / "strix_runs"
 
 
-def model(cfg: dict) -> str:
-    return str(conf(cfg).get("model") or os.environ.get("STRIX_LLM") or "")
+def model(cfg: dict, data_dir: Path | None = None) -> str:
+    """The model Strix scans with: the one picked on the dashboard (or by voice), else strix.model, else STRIX_LLM."""
+    picked = settings.load(data_dir).get(SETTING) if data_dir else ""
+    return str(picked or conf(cfg).get("model") or os.environ.get("STRIX_LLM") or "")
+
+
+def choices(cfg: dict) -> list[dict]:
+    """The models to pick from: JARVIS's own OpenRouter models (plus any added in brain.openrouter.models),
+    then any in strix.models ({"provider/model": "Name"}, for a non-OpenRouter key)."""
+    from ..brain.openrouter import MODELS, more_models
+
+    o = ((cfg.get("brain") or {}).get("openrouter") or {}).get("models") or {}
+    out = [{"id": "openrouter/" + k, "label": v.get("label") or k, "about": v.get("about") or ""}
+           for k, v in {**MODELS, **more_models(o)}.items()]
+    extra = conf(cfg).get("models") or {}
+    for k, v in extra.items() if isinstance(extra, dict) else []:
+        if "/" in str(k) and all(c["id"] != str(k) for c in out):
+            out.append({"id": str(k), "label": str(v or k), "about": ""})
+    return out
+
+
+def find_choice(cfg: dict, want: str) -> dict | None:
+    w = str(want or "").strip().lower()
+    return next((c for c in choices(cfg) if w and w in (c["id"].lower(), c["label"].lower(),
+                                                         c["id"].lower().removeprefix("openrouter/"))), None)
+
+
+def _not_a_choice(cfg: dict) -> str:
+    return "ERROR: Strix can't use that model. Pick one of: " + "; ".join(f"{c['label']} ({c['id']})" for c in choices(cfg))
+
+
+def pick_model(ctx: ToolContext, model: str) -> str:
+    hit = find_choice(ctx.cfg, model)
+    if not hit:
+        return _not_a_choice(ctx.cfg)
+    settings.save(Path(ctx.data_dir), **{SETTING: hit["id"]})
+    return f"Strix now scans with {hit['label']} ({hit['id']})."
 
 
 def _key(ctx: ToolContext, mdl: str) -> str:
-    if os.environ.get("LLM_API_KEY"):
-        return os.environ["LLM_API_KEY"]
+    """An openrouter/ model takes JARVIS's own OpenRouter key first (so a stray LLM_API_KEY for another
+    service can't be sent to OpenRouter); any other model takes LLM_API_KEY."""
     if mdl.startswith("openrouter/"):
         if os.environ.get("OPENROUTER_API_KEY"):
             return os.environ["OPENROUTER_API_KEY"]
         try:
-            return (Path(ctx.data_dir) / "openrouter.key").read_text(encoding="utf-8").strip()
+            key = (Path(ctx.data_dir) / "openrouter.key").read_text(encoding="utf-8").strip()
         except OSError:
-            return ""
-    return ""
+            key = ""
+        if key:
+            return key
+    return os.environ.get("LLM_API_KEY", "")
 
 
 def kind_of(target: str, ctx: ToolContext | None = None) -> str:
@@ -130,22 +170,29 @@ def runs(ctx: ToolContext, limit: int = 20) -> list[dict]:
 
 
 def status(ctx: ToolContext) -> dict:
-    b, mdl = exe(ctx.cfg), model(ctx.cfg)
+    b, mdl = exe(ctx.cfg), model(ctx.cfg, Path(ctx.data_dir))
     latest = runs(ctx, 10)
     return {"installed": bool(b), "path": b or "", "model": mdl, "key": bool(_key(ctx, mdl)),
             "folder": str(folder(ctx)), "runs": latest,
-            "findings": _findings(Path(latest[0]["folder"]))[:30] if latest else [], "modes": list(MODES),
+            "findings": _findings(Path(latest[0]["folder"]))[:30] if latest else [], "modes": list(MODES), "choices": choices(ctx.cfg),
             "budget": float(conf(ctx.cfg).get("max_budget_usd") or 2)}
 
 
-def scan(ctx: ToolContext, target: str, mode: str = "quick", instruction: str = "", budget_usd: float = 0) -> str:
+def scan(ctx: ToolContext, target: str, mode: str = "quick", instruction: str = "", budget_usd: float = 0,
+         model_id: str = "") -> str:
     b = exe(ctx.cfg)
     if not b:
         return "ERROR: Strix isn't connected yet. Set strix.command in config.yaml to its strix.exe."
     target = str(target or "").strip()
     if not target:
         return "ERROR: give Strix a target: a folder of code, a repository URL, or a web address you own."
-    mdl = model(ctx.cfg)
+    if model_id:
+        hit = find_choice(ctx.cfg, model_id)
+        if not hit:
+            return _not_a_choice(ctx.cfg)
+        mdl = hit["id"]
+    else:
+        mdl = model(ctx.cfg, Path(ctx.data_dir))
     if not mdl:
         return "ERROR: Strix has no AI model set. Put one in strix.model in config.yaml (e.g. openrouter/<model>)."
     key = _key(ctx, mdl)
@@ -218,8 +265,13 @@ def register(reg: Registry) -> None:
                  params(["target"], target={"type": "string", "description": "a code folder, repository URL, or authorized URL/host"},
                         mode={"type": "string", "enum": list(MODES)},
                         instruction={"type": "string", "description": "optional focus, e.g. 'check the login flow'"},
-                        budget_usd={"type": "number", "description": "most it may spend on the AI model (default from config)"}),
+                        budget_usd={"type": "number", "description": "most it may spend on the AI model (default from config)"},
+                        model_id={"type": "string", "description": "a model for this scan only (default: the picked one)"}),
                  scan, risk=Risk.CONFIRM, describe=lambda a: f"Strix {a.get('mode', 'quick')} scan of {a.get('target', '')}"))
+    reg.add(Tool("strix_model", "Change which AI model Strix scans with from now on (kept after a restart). Choices: "
+                 + "; ".join(f"{c['label']} ({c['id']})" for c in choices({})) + ".",
+                 params(["model"], model={"type": "string", "description": "the model's name or id"}), pick_model,
+                 describe=lambda a: f"Strix model: {a.get('model', '')}"))
     reg.add(Tool("strix_runs", "List the Strix scan runs with their targets and how many findings each has.",
                  params([]), list_runs))
     reg.add(Tool("strix_report", "Read one Strix run's findings and report (the newest if no run name is given).",
