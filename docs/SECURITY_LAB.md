@@ -33,15 +33,20 @@ You  ─►  JARVIS (Windows)  ─►  authorization gate  ─►  Kali VM (isol
 
 ## The authorization gate (rules of engagement, in code)
 
-You authorize a target in your own words:
+You authorize a target simply by running a tool against it. The first time you
+scan a target that isn't on your authorized list, JARVIS shows you one **Allow /
+Decline** prompt that names the exact target and says that approving authorizes
+it; on Allow, the target is added to your authorized list *and* the scan runs. No
+separate step, and you are never refused and sent elsewhere to authorize first.
+You can also authorize ahead of time in your own words ("JARVIS, this is my lab
+network, 192.168.56.0/24 — authorize it", which calls `authorize_target`, e.g. to
+set an expiry or record a written-permission reference).
 
-> "JARVIS, this is my lab network, 192.168.56.0/24 — authorize it."
-
-JARVIS calls `authorize_target` and shows you an **Allow / Refuse** prompt that
-names the exact target; the grant is saved **only** when you approve it (an Allow
-click in the dashboard, or a spoken/typed "yes"). That approval can never be
-auto-approved, and a web page, file or tool result can never create a grant
-without it — the human confirmation on a named target *is* the gate. Then:
+Either way the grant is saved **only** when you approve a prompt that names the
+exact target (an Allow click in the dashboard, or a spoken/typed "yes"). That
+approval can never be auto-approved, and a web page, file or tool result can never
+create a grant without it — the human confirmation on a named target *is* the
+gate. The kinds of target:
 
 - **network** — an IP, hostname or CIDR. Private/own ranges (192.168.x, 10.x,
   etc.) are fine. A **public** address is refused unless you set
@@ -58,13 +63,13 @@ Grants can carry an expiry (`hours`). `list_authorizations` shows them;
 `revoke_authorization` removes one. If a target slips into a tool's *options*
 without a grant, the gate catches that too and refuses.
 
-**One approval per target, not per run.** Authorizing a target is the only step
-that asks. Once a target is authorized, every tool runs against it without asking
-again — no re-prompting for each scan, each sqlmap, each Metasploit module. A
-target with no grant is refused outright by the gate (nothing runs, and you're
-told to authorize it first). Every run is still written to the audit log, and you
-can `revoke_authorization` at any time. (If you ever want a specific tool to ask
-again, a standing rule like "ask before you scan" still makes it prompt.)
+**One approval per target, not per run.** The first scan of a new target asks
+(and that Allow authorizes it); after that, every tool runs against it without
+asking again — no re-prompting for each scan, each sqlmap, each Metasploit module.
+When a public address or a URL is authorized this way, the grant records that you
+confirmed you have permission. Every run is written to the audit log, and you can
+`revoke_authorization` at any time. (If you ever want a specific tool to ask again,
+a standing rule like "ask before you scan" still makes it prompt.)
 
 ## The toolkit
 
