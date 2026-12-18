@@ -119,6 +119,7 @@ def test_pick_model_from_jarvis(tmp_path, monkeypatch):
     rec = json.loads((tmp_path / "data" / "strix" / "strix_runs" / "demo-run" / "run.json").read_text())
     assert rec["env"]["model"] == "openrouter/deepseek/deepseek-v4-pro-0813"
     # one scan with another model leaves the picked one as it was
+    monkeypatch.setenv("LLM_API_KEY", "sk-test-123")  # a non-OpenRouter model takes LLM_API_KEY
     strix.scan(ctx, "myapp", model_id="Own model")
     rec = json.loads((tmp_path / "data" / "strix" / "strix_runs" / "demo-run" / "run.json").read_text())
     assert rec["env"]["model"] == "acme/own-model"
