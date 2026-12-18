@@ -441,7 +441,7 @@ HUNT_KEEP_DAYS = 7
 
 
 def parse_hayabusa(lines: list[str]) -> list[dict]:
-    """Hayabusa's JSONL output (json-timeline -L) as detections: rule, level, when, details, ATT&CK tactics."""
+    """Hayabusa's JSONL output (dfir-timeline -t jsonl; json-timeline -L before 4.5) as detections: rule, level, when, details, ATT&CK tactics."""
     out = []
     for line in lines:
         line = line.strip()
@@ -504,9 +504,20 @@ class Hunt:
                 r = self.runner(["wevtutil", "epl", ch, str(self.dir / f"{i:02d}.evtx"), f"/q:*[System[TimeCreated[timediff(@SystemTime) <= {ms}]]]", "/ow:true"])
                 got += r.returncode == 0
             out = self.dir / "detections.jsonl"
-            r = self.runner([str(exe), "json-timeline", "--directory", str(self.dir), "--output", str(out), "--JSONL-output",
-                             "--no-wizard", "--UTC", "--quiet", "--no-summary", "--clobber", "--min-level", "low", "--profile", "verbose"],
-                            str(exe.parent))  # its rules folder is found from where it runs
+            common = ["--directory", str(self.dir), "--output", str(out), "--no-wizard", "--quiet", "--no-summary",
+                      "--clobber", "--min-level", "low", "--profile", "verbose"]
+            # Hayabusa 4.5+ has one dfir-timeline command (-t picks the format, --utc is lower case);
+            # older ones had json-timeline with --JSONL-output and --UTC.
+            styles = {"dfir": ["dfir-timeline", *common, "--utc", "-t", "jsonl"],
+                      "json": ["json-timeline", *common, "--UTC", "--JSONL-output"]}
+            order = [st.get("hb_style", "dfir")] + [k for k in styles if k != st.get("hb_style", "dfir")]
+            for style in order:
+                out.unlink(missing_ok=True)
+                r = self.runner([str(exe), *styles[style]], str(exe.parent))  # its rules folder is found from where it runs
+                said = (r.stderr or "") + (r.stdout or "")
+                if not (r.returncode != 0 and re.search(r"unrecognized subcommand|unexpected argument|invalid value", said)):
+                    st["hb_style"] = style
+                    break
             if r.returncode != 0 and not out.exists():
                 st["note"] = f"Hayabusa failed: {(r.stderr or r.stdout or '').strip()[-200:]}"
                 _save(self.path, st)
