@@ -29,7 +29,10 @@ MAX_PAIR_TRIES = 5
 CHUNK = 4000  # Telegram allows 4096 characters per message
 
 HELP = ("I'm JARVIS, on your PC at home. Write what you want done, as on the dashboard. "
-        "When I ask before doing something, reply yes or no. /stop stops what I'm doing; /new starts a fresh conversation.")
+        "When I ask before doing something, reply yes or no. /stop stops what I'm doing; /new starts a fresh conversation. "
+        "Under attack: /lockdown cuts this PC's internet (Telegram stays) and locks the screen; /calm goes back to "
+        "watching; /guard shows Guard mode.")
+GUARD_CMDS = ("/lockdown", "/calm", "/guard", "/allclear")
 
 
 class Telegram:
@@ -181,6 +184,9 @@ class Telegram:
         if text in ("/start", "/help"):
             self.send(cid, HELP)
             return
+        if text.split()[0].lower() in GUARD_CMDS:
+            threading.Thread(target=self._guard, args=(cid, text.split()[0].lower()), daemon=True).start()
+            return
         if text == "/stop":
             self.send(cid, "Stopping." if self.core.stop() else "I'm not doing anything right now.")
             return
@@ -201,6 +207,29 @@ class Telegram:
             self._save(state)
         self.pair_code = None
         self.send(cid, "Paired. " + HELP)
+
+    def _guard(self, cid: int, cmd: str) -> None:
+        """Guard mode from the phone (tools/guardmode.py). Straight to the tool: no model in between, so it works
+        while JARVIS is busy and can't be talked out of it. Lifting a lockdown is only possible on the PC."""
+        from ..tools import guardmode
+
+        ctx = self.core.agent.ctx
+        if cmd == "/lockdown":
+            out = guardmode.lockdown(ctx)
+        elif cmd == "/calm":
+            out = guardmode.calm(ctx)
+        elif cmd == "/allclear":
+            out = ("All clear only works on the PC itself: Apps > Defense > All clear, and Windows asks for admin. "
+                   "That way nobody who got into the PC or into your Telegram can lift a lockdown.")
+        else:
+            out = guardmode.guard_mode(ctx, "status")
+        out = out.removeprefix("ERROR: ")
+        self.send(cid, out)
+        if cmd in ("/lockdown", "/calm"):
+            try:
+                self.core.add("jarvis", f"From Telegram ({cmd}): {out}", alert="defense")
+            except Exception:
+                pass
 
     def _ask(self, cid: int, text: str) -> None:
         if text == "/new":

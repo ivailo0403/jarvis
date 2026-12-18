@@ -91,3 +91,39 @@ A free ipinfo token in `defense.ipinfo_token` raises the lookup limit.
 
 *Block* on a line (or "block that address") asks you first, then Windows shows its own admin prompt.
 It adds two firewall rules, `JARVIS block <ip> in` and `... out`. *Unblock* removes them.
+
+## Guard mode: when an attack is real
+
+Guard mode defends this PC; it never touches the other side. Two steps:
+
+- **Guard** starts by itself on a new *high* alarm (a bait file opened, logs erased, Sysmon or Defender
+  switched off, a high Sigma rule, password guessing, a Defender threat). It blocks the attacker's internet
+  address (the same `JARVIS block <ip>` rules as the Block button), resets that address's open connections,
+  freezes (suspends) the program the alarm names, and tells you in the chat and on Telegram. Windows' own
+  processes and the security tools are never frozen, nor is JARVIS itself. Port scans don't start it: the
+  firewall already drops them. Marked-normal and dismissed alarms don't either.
+- **Lockdown** happens only when you say so: `/lockdown` on Telegram, *Lock down* on the Defense screen, or
+  asking JARVIS. Every internet address in and out is blocked except Telegram's (so your phone still reaches
+  JARVIS), your DNS servers and your home network; open internet connections are reset; the screen locks.
+
+`/calm` (or *Back to watching*) ends Guard mode when the alarm was you; what was blocked or frozen stays until
+you undo it. *All clear* lifts a lockdown and *End it* / *Resume* deal with a frozen program; those three only
+work on the PC itself and Windows asks for admin each time. That is on purpose: anything running as you, an
+intruder too, could otherwise lift them. `/allclear` on Telegram explains this instead of acting.
+
+`defense.guard`: `auto` (default), `manual` (Guard only when you ask), or `off`.
+
+One-time setup, in PowerShell as administrator (setup_deep_defense.ps1 also runs it):
+
+    powershell -ExecutionPolicy Bypass -File scripts\defense\setup_guard_mode.ps1
+
+It installs a small helper, `C:\ProgramData\JarvisDefense\guard\guard.ps1`, that only administrators may
+change, and a task, *JARVIS Guard*, that Windows runs as SYSTEM when JARVIS writes one Application-log event
+(source `JarvisGuard`, event 7700) and every 2 minutes. JARVIS only drops a request file in `guard\requests`;
+the helper knows two fixed actions (guard, lockdown), checks every address and process id, and never undoes
+anything. What it did is in `guard\log.txt` and under *What the helper did* on the Defense screen.
+Telegram's address list comes from core.telegram.org at setup (a built-in copy is the fallback) plus a DNS
+look-up of api.telegram.org at lockdown time.
+
+Limits: a third-party firewall that replaces Windows' own ignores these rules; open IPv6 connections can't be
+reset (new ones are blocked); a lockdown also cuts the cloud brain, so JARVIS answers with the local model.

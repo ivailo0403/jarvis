@@ -1770,6 +1770,35 @@ SCREENS.defense = tools => {
     if (j && j.state === "done") { say(j.result); SCREENS.defense.ref && SCREENS.defense.ref(); }
   };
 
+  const guardAct = async (action, pid) => {
+    const j = await run("guard_mode", pid ? { action, pid } : { action }, { wait: 180, quiet: true });
+    if (j && j.state === "done") { say(j.result); SCREENS.defense.ref && SCREENS.defense.ref(); }
+  };
+
+  // Guard mode (tools/guardmode.py): Guard starts by itself on a real alarm; Lockdown only when you press it.
+  const guardCard = g => {
+    if (!g) return null;
+    const MODE = { watch: ["Watching", "d-ok", "Guard starts by itself on a new high alarm: it blocks the attacker's address and freezes the program."],
+      guard: ["GUARD MODE ON", "d-high", "The attacker's address is blocked and the program frozen. Lock down to cut the internet too, or go back to watching if this was you."],
+      lockdown: ["LOCKDOWN", "d-high", "Every internet connection is blocked except Telegram and your home network. All clear lifts it (Windows asks for admin)."] };
+    const [title, cls, say1] = MODE[g.mode] || MODE.watch;
+    const setting = g.setting === "auto" ? "" : g.setting === "manual" ? " Automatic Guard is off (defense.guard: manual)." : " Guard mode is off (defense.guard: off).";
+    return h("section", { class: "card dguard " + cls },
+      h("div", { class: "dlevel" }, h("b", {}, title), h("small", {}, (g.since ? "since " + ago(g.since) + ". " : "") + say1 + setting)),
+      g.installed ? h("div", { class: "fa" },
+        g.mode !== "lockdown" ? btn("Lock down", () => guardAct("lockdown"), "sm", "Cut every internet connection except Telegram and your home network, and lock the screen") : null,
+        g.mode === "lockdown" ? btn("All clear", () => guardAct("all_clear"), "sm", "Lift the lockdown. Windows asks for admin.") : null,
+        g.mode === "guard" ? btn("Back to watching", () => guardAct("calm"), "sm", "It was you: stop Guard mode (blocked addresses and frozen programs stay until you undo them)") : null,
+        g.mode === "watch" ? btn("Guard now", () => guardAct("guard"), "sm") : null)
+        : note("One-time: run scripts/defense/setup_guard_mode.ps1 in PowerShell as administrator, then restart JARVIS.", true),
+      g.frozen.length ? h("div", { class: "dtable" }, g.frozen.map(p => h("div", { class: "drow dfz" }, h("i", { class: "tag dlv d-high" }, "FROZEN"),
+        h("span", { title: p.why }, (p.path || "").split("\\").pop() || "pid " + p.pid, h("small", {}, `pid ${p.pid} · ${p.path || ""} · ${p.why || ""}`)),
+        h("span", { class: "fa" }, btn("End it", () => guardAct("end", p.pid), "sm", "Close this program for good (Windows asks for admin)"),
+          btn("Resume", () => guardAct("resume", p.pid), "sm", "It's fine: let it run again (Windows asks for admin)"))))) : null,
+      g.blocked.length ? note("Blocked by Guard: " + g.blocked.join(", ") + ". Unblock them in the list below.") : null,
+      g.log && g.log.length ? h("details", {}, h("summary", {}, "What the helper did"), h("pre", { class: "dlog" }, g.log.join("\n"))) : null);
+  };
+
   const wrap = xscreen("defense", (body, d, refresh) => {
     SCREENS.defense.ref = refresh;
     tools.textContent = "";
@@ -1782,6 +1811,7 @@ SCREENS.defense = tools => {
       h("div", { class: "sstats" }, stat("Addresses", String(d.attackers)), stat("Blocked packets", String(c.blocked)), stat("Port scans", String(c.scans)),
         stat("Failed sign-ins", String(c.logins)), stat("Threats", String(c.threats)), stat("Unusual outgoing", String(c.outgoing)),
         stat("Attacker behaviour", String(c.sigma || 0)), stat("Tampering", String(c.tamper || 0)))));
+    if (d.guard) body.append(guardCard(d.guard));
     const on = (ok, yes, no) => h("span", { class: "dstate " + (ok ? "d-ok" : "d-mid") }, ok ? yes : no);
     const baitOn = d.bait_files.filter(b => b.there).length, mp = d.defender || {};
     body.append(card("Deep watch", h("div", { class: "ddeep" },

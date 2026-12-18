@@ -122,5 +122,6 @@ if (-not $NoBait) {
   ($bait.Keys -join "`r`n") | Set-Content "$root\bait.txt" -Encoding UTF8
 }
 Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+& (Join-Path $PSScriptRoot 'setup_guard_mode.ps1') -User $User -Inner
 Write-Host "Done. Restart JARVIS; the Defense screen shows Sysmon, Sigma rules and the bait files as on." -ForegroundColor Cyan
 Write-Host "Don't open the bait files yourself: every read raises an alarm." -ForegroundColor Yellow
