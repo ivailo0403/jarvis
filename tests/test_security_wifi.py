@@ -81,6 +81,12 @@ def test_old_vm_without_the_helper_gets_a_how_to_fix(ctx, monkeypatch):
     assert "install_wifi_helper.sh" in out and "doesn't have" in out
 
 
-def test_wifi_is_refused_without_a_grant(ctx, monkeypatch):
+def test_wifi_authorizes_its_own_network_on_approval(ctx, monkeypatch):
+    # No separate grant: reaching the tool means the user approved the Allow prompt, which authorizes
+    # the network (own_network) and runs. (A new network's prompt is CONFIRM + never_auto + ask_user.)
     monkeypatch.setattr(security, "_vm", lambda c: FakeVM())
-    assert security.wifi_scan(ctx, "ACME_FiberNet").startswith("BLOCKED")
+    assert A.store(ctx).find("wifi", "ACME_FiberNet") is None
+    out = security.wifi_scan(ctx, "ACME_FiberNet")
+    assert "ACME_FiberNet" in out
+    g = A.store(ctx).find("wifi", "ACME_FiberNet")
+    assert g is not None and g.own_network and g.basis == "owned"

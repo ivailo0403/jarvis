@@ -1478,7 +1478,7 @@ SCREENS.security = tools => {
     authOut.textContent = (job && job.result) || "—";
   };
   const authCard = card("Authorized targets",
-    note("A scan runs only against a target you have authorized here: a machine, network, site or file that is yours, or that you hold written permission to test. You say it in your own words; it is saved only on your OK, and every use is logged."),
+    note("Scans run only against targets you authorize. You don't have to add one here first: start a scan and, if the target isn't on this list yet, you get one Allow / Decline prompt that authorizes it and runs. Approve only for a machine, network, site or file that is yours or that you have written permission to test. Everything authorized shows here and every use is logged; you can revoke any of them below."),
     h("div", { class: "cardtools" }, btn("Refresh", refreshAuth, "sm")), authOut);
   const addTool = A.cat.tools.find(t => t.name === "authorize_target");
   if (addTool) authCard.append(h("details", {}, h("summary", {}, "Authorize a target"), schemaForm(addTool, "security")));
