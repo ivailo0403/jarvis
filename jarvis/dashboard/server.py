@@ -429,8 +429,16 @@ class Dashboard:
                 Image.open(_io.BytesIO(mask)).load()
             except Exception:
                 return 400, {"error": "that wasn't a valid image"}
-            folder = core.agent.ctx.workspace / "pictures"
+            # The uploaded photo and brushed mask are inputs, not outputs: keep them out of the pictures
+            # gallery (a hidden folder), and keep only the most recent handful so they don't pile up.
+            folder = core.agent.ctx.workspace / ".recolour"
             folder.mkdir(parents=True, exist_ok=True)
+            old = sorted(folder.glob("*.png"))
+            for f in old[:-18]:
+                try:
+                    f.unlink()
+                except OSError:
+                    pass
             stamp = time.strftime("%Y%m%d-%H%M%S")
             pp, mp = folder / f"{stamp}-brush-photo.png", folder / f"{stamp}-brush-mask.png"
             pp.write_bytes(photo)
