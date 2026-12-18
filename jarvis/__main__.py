@@ -89,10 +89,11 @@ def load_voice(cfg: dict, need_ears: bool):
         from .voice.audio import set_input_device
 
         set_input_device(v.get("input_device"))
-        from .voice.stt import WhisperSTT
+        from .voice.stt import WhisperSTT, build_vocabulary
 
         with console.status("Loading speech recognition..."):
-            ears = WhisperSTT(v["stt"]["model"], v["stt"]["device"], v["stt"].get("language"))
+            ears = WhisperSTT(v["stt"]["model"], v["stt"]["device"], v["stt"].get("language"),
+                              hotwords=build_vocabulary(cfg))
     if v["tts"].get("enabled"):
         try:
             from .voice.tts import build_speaker

@@ -131,6 +131,9 @@ voice:
     model: large-v3-turbo   # auto-drops to "small" if there's no NVIDIA GPU
     device: auto            # auto | cuda | cpu
     language: en            # en, bg, or leave empty to auto-detect
+    # Words Whisper keeps mishearing - your WiFi name, contacts, places, product names. JARVIS
+    # already knows its own name and tool/app words; add yours here so they transcribe correctly.
+    vocabulary: []          # e.g. [ACME_FiberNet, Petar, Reykjavik, Akaunting]
   tts:
     enabled: true
     engine: kokoro             # kokoro = natural (needs its files in voices/), piper = fastest, more robotic
