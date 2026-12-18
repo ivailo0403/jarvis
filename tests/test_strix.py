@@ -119,9 +119,9 @@ def test_pick_model_from_jarvis(tmp_path, monkeypatch):
     rec = json.loads((tmp_path / "data" / "strix" / "strix_runs" / "demo-run" / "run.json").read_text())
     assert rec["env"]["model"] == "openrouter/deepseek/deepseek-v4-pro-0813"
     # one scan with another model leaves the picked one as it was
-    strix.scan(ctx, "myapp", model_id="openrouter/anthropic/claude-fable-5.2")
+    strix.scan(ctx, "myapp", model_id="Own model")
     rec = json.loads((tmp_path / "data" / "strix" / "strix_runs" / "demo-run" / "run.json").read_text())
-    assert rec["env"]["model"] == "openrouter/anthropic/claude-fable-5.2"
+    assert rec["env"]["model"] == "acme/own-model"
     assert strix.status(ctx)["model"] == "openrouter/deepseek/deepseek-v4-pro-0813"
     assert strix.scan(ctx, "myapp", model_id="nope/nothing").startswith("ERROR")
 
