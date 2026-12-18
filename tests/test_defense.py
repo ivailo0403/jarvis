@@ -217,6 +217,21 @@ def test_signs_of_tampering_and_bait_reads_are_high(env):
     assert D.tamper_incidents({"sysmon": "Running", "defender": {"realtime": True, "antivirus": True}}, now - 3600) == []
 
 
+def test_only_recent_events_name_a_process_to_freeze(env):
+    # Windows reuses process ids: an id from an older event may belong to another program by now.
+    now = time.time()
+    raw = {"bait": [{"t": _iso(now - 3000), "file": "C:\\Users\\me\\Desktop\\bank-logins.txt", "user": "me", "pid": 111, "process": "C:\\Temp\\old.exe"},
+                    {"t": _iso(now - 30), "file": "C:\\Users\\me\\Desktop\\bank-logins.txt", "user": "me", "pid": 222, "process": "C:\\Temp\\new.exe"}]}
+    bait = next(i for i in D.tamper_incidents(raw, now - 3600) if i["kind"] == "bait")
+    assert bait["pids"] == [222] and bait["pidpaths"] == [(222, "C:\\Temp\\new.exe")] and bait["count"] == 2
+    hit = lambda t, pid: {"t": t, "rule": "Suspicious Child", "level": "high", "tactics": [], "details": "x", "pid": pid,
+                          "proc": "C:\\Windows\\System32\\schtasks.exe <- C:\\Windows\\System32\\cmd.exe"}
+    inc = D.sigma_incidents([hit(now - 3000, 333)])[0]
+    assert inc["pids"] == [] and inc["pidpaths"] == []
+    inc = D.sigma_incidents([hit(now - 3000, 333), hit(now - 5, 444)])[0]
+    assert inc["pids"] == [444] and inc["pidpaths"] == [(444, "C:\\Windows\\System32\\schtasks.exe")]
+
+
 def test_tampering_reaches_the_report_and_the_screen(env):
     env["raw"].update({"sysmon": "Running", "wiped": [{"t": _iso(time.time() - 60), "log": "Security"}]})
     d = env["watch"].report(24, fresh=True)

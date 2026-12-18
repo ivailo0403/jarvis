@@ -24,6 +24,7 @@ import json
 import logging
 import os
 import platform
+import re
 import subprocess
 import time
 import uuid
@@ -150,6 +151,10 @@ def _lock_screen() -> bool:
 
 
 # ---------------------------------------------------------------- the two steps
+def _exe(path: str) -> str:
+    return Path(path.replace("\\", "/")).name.lower()
+
+
 def targets(incidents: list[dict]) -> tuple[list[str], list[dict]]:
     """Internet addresses to block and programs to freeze, from the alarms that set Guard off."""
     from .defense import local_kind, valid_ip
@@ -158,11 +163,15 @@ def targets(incidents: list[dict]) -> tuple[list[str], list[dict]]:
     me = {os.getpid(), os.getppid()}
     procs: dict[int, dict] = {}
     for i in incidents:
-        names = i.get("procs") or ([i["proc"]] if i.get("proc") else [])
-        for pid in i.get("pids") or []:
-            if isinstance(pid, int) and pid > 4 and pid not in me:
-                procs[pid] = {"pid": pid, "path": names[0].split(" <- ")[0] if names else "", "why": (i.get("detail") or "")[:120]}
-    frozen = [p for p in procs.values() if Path(p["path"].replace("\\", "/")).name.lower() not in PROTECTED]
+        pairs = [tuple(x) for x in i.get("pidpaths") or []]
+        if not pairs:  # older incidents: only when there is exactly one program to pair the ids with
+            names = i.get("procs") or ([i["proc"]] if i.get("proc") else [])
+            pairs = [(pid, names[0].split(" <- ")[0]) for pid in i.get("pids") or []] if len(names) == 1 else []
+        for pid, path in pairs:
+            # Only with the program's name: the helper checks that this pid still runs that program.
+            if isinstance(pid, int) and pid > 4 and pid not in me and path:
+                procs[pid] = {"pid": pid, "path": path, "why": (i.get("detail") or "")[:120]}
+    frozen = [p for p in procs.values() if _exe(p["path"]) not in PROTECTED]
     return ips, frozen
 
 
@@ -173,7 +182,7 @@ def guard(ctx: ToolContext, incidents: list[dict], tell: Callable[[str], None] |
     d = state(ctx)
     ok, why = (True, "")
     if ips or frozen:
-        ok, why = send_request("guard", sender, ips=ips, pids=[p["pid"] for p in frozen])
+        ok, why = send_request("guard", sender, ips=ips, pids=[{"pid": p["pid"], "name": _exe(p["path"])} for p in frozen])
     if d["mode"] != "lockdown":
         d["mode"] = "guard"
     d["since"] = d.get("since") or time.time()
@@ -258,7 +267,11 @@ def release(ctx: ToolContext, pid: int, how: str, elevated: Callable[[str], tupl
     entry = next((p for p in d["frozen"] if int(p["pid"]) == pid), None)
     if not entry:
         return f"ERROR: Guard didn't freeze a program with pid {pid}."
-    cmd = f"Stop-Process -Id {pid} -Force" if how == "end" else RESUME_PS.format(pid=pid)
+    exe = re.sub(r"[^\w.\- ]", "", _exe(entry.get("path") or ""))
+    # Windows reuses process ids: end it only if the id still runs the program Guard froze.
+    check = (f"$p = Get-Process -Id {pid} -ErrorAction Stop; "
+             f"if ('{exe}' -and ($p.ProcessName + '.exe').ToLower() -ne '{exe}') {{ throw ('pid {pid} is now ' + $p.ProcessName + ', not {exe}: left alone') }}; ")
+    cmd = check + f"Stop-Process -Id {pid} -Force" if how == "end" else RESUME_PS.format(pid=pid)
     ok, why = (elevated or _elevated)(cmd)
     if not ok and "Cannot find a process" not in why:
         return f"ERROR: {why}"
@@ -286,8 +299,38 @@ def helper_log(lines: int = 12) -> list[str]:
         return []
 
 
+def _reconcile(ctx: ToolContext, d: dict, log_lines: list[str]) -> None:
+    """Drop frozen entries the helper never froze (already gone, now another program, refused)."""
+    from datetime import datetime
+
+    keep, changed = [], False
+    for p in d["frozen"]:
+        verdict = None
+        for line in log_lines:
+            if f"pid {p['pid']}" not in line and f"pid '{p['pid']}'" not in line:
+                continue
+            try:
+                t = datetime.strptime(line[:19], "%Y-%m-%d %H:%M:%S").timestamp()
+            except ValueError:
+                continue
+            if t >= float(p.get("at", 0)) - 5:
+                verdict = "froze" if " froze " in line else "no"
+        if verdict == "no":
+            changed = True
+            _note(d, f"The helper didn't freeze pid {p['pid']} (gone or another program by then)")
+        else:
+            keep.append({**p, "confirmed": verdict == "froze"})
+    if changed:
+        d["frozen"] = keep
+        _save(ctx, d)
+    else:
+        d["frozen"] = keep
+
+
 def status(ctx: ToolContext) -> dict:
     d = state(ctx)
+    if d["frozen"]:
+        _reconcile(ctx, d, helper_log(200))
     return {"log": helper_log(),"mode": d["mode"], "since": d.get("since"), "frozen": d["frozen"], "blocked": d["blocked"],
             "history": d["history"][-8:], "installed": installed(), "setting": mode_setting(ctx.cfg),
             "setup": "scripts/defense/setup_guard_mode.ps1"}
