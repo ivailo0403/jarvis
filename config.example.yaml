@@ -105,6 +105,18 @@ messages:
 browser:
   channel: chrome       # chrome | msedge. JARVIS uses its own profile (data/browser); log in to sites there once.
 
+# Coding jobs: "fix the bug in my shop repo" hands the work to a coding agent on a new branch in
+# its own folder (Documents/JARVIS/code); JARVIS runs the tests and reports, and nothing is pushed
+# until you say so. With nothing set here it uses Claude Code when that is installed.
+# coder:
+#   agent: auto             # auto | claude | command
+#   command: [aider, --message-file, "{goal_file}", --yes, --no-stream]   # another agent, as a list
+#   minutes: 20             # the longest a job may run
+#   budget_usd: 2.0         # the most one Claude Code job may spend
+#   model: ""               # for Claude Code: sonnet, opus, ... (empty = its own default)
+#   tests: {shop: "npm test"}             # folder name -> test command, where pytest is not it
+#   repos: {site: "D:/work/site"}         # repositories outside Documents, Desktop and Downloads
+
 # The ethical-hacking lab (Apps > Security lab on the dashboard). Its tools are on by default
 # (add "security" to tools.disabled to hide them). All of them run INSIDE the Kali VM, never on
 # this PC, and every scan goes through the authorization gate: a target is touched only after you

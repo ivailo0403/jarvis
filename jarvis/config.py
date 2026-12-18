@@ -37,6 +37,11 @@ DEFAULTS: dict = {
     "security": {"vm": {"host": "", "port": 22, "user": "jarvis",
                         "key": "data/security/kali_id_ed25519",
                         "workspace": "/home/jarvis/work", "connect_timeout": 10}},
+    # Coding jobs (jarvis/coder.py): a coding agent works on a new branch in its own folder. agent: auto | claude |
+    # command. command: another agent's command line as a list ('{goal_file}' is replaced by a file holding the goal).
+    # tests: {folder name: test command} where the built-in pytest call does not fit. repos: {name: folder}.
+    "coder": {"enabled": True, "agent": "auto", "command": [], "minutes": 20, "budget_usd": 2.0, "model": "",
+              "bare": True, "gh": True, "tests": {}, "repos": {}},
     "apps": {"aliases": {}},
     "voice": {
         "stt": {"model": "large-v3-turbo", "device": "auto", "language": "en"},
