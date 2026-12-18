@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>JARVIS</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23030608'/%3E%3Ccircle cx='16' cy='16' r='10' fill='none' stroke='%233de5ff' stroke-width='3.5' stroke-dasharray='17 4'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23030608'/%3E%3Ccircle cx='16' cy='16' r='10' fill='none' stroke='%234fc3f7' stroke-width='3.5' stroke-dasharray='17 4'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/static/apps.css?v=__V__">
 <style>
 @font-face{font-family:'Chakra Petch';font-weight:400;font-display:swap;src:url(/static/fonts/ChakraPetch-Regular.woff2) format('woff2')}
@@ -13,320 +13,300 @@
 @font-face{font-family:'Chakra Petch';font-weight:700;font-display:swap;src:url(/static/fonts/ChakraPetch-Bold.woff2) format('woff2')}
 @font-face{font-family:'JetBrains Mono';font-weight:100 800;font-display:swap;src:url(/static/fonts/JetBrainsMono.woff2) format('woff2')}
 
-/* Dark HUD palette: cyan for JARVIS, amber when he needs you, red for danger, green for all good. */
-:root{color-scheme:dark;--bg:#050508;--ink:#d6ebf9;--dim:#86b4d4;--cy:#4fc3f7;--cy2:#a9defa;--red:#ff4d6a;--grn:#3ddc97;--amb:#f59e0b;
-  --line:rgba(100,180,255,.22);--faint:rgba(100,180,255,.08);--panel:linear-gradient(180deg,rgba(0,15,40,.88),rgba(0,8,20,.86));--head:rgba(0,15,40,.6);--well:rgba(0,6,16,.85);
+/* The monitor wall: every tile is a "camera" with corner brackets; cyan is JARVIS, amber needs you, red is danger,
+   green is all good, and each group of apps has its own colour so an app is found by its icon and colour. */
+:root{color-scheme:dark;--bg:#030507;--ink:#dbeaf5;--dim:#8ba5b8;--cy:#4fc3f7;--cy2:#a9defa;--red:#ff5c74;--grn:#3ddc97;--amb:#f5a524;
+  --line:rgba(120,180,230,.18);--faint:rgba(120,180,230,.08);--panel:linear-gradient(180deg,rgba(12,22,34,.92),rgba(6,12,20,.92));--head:rgba(10,20,32,.7);--well:rgba(2,6,12,.9);
+  --make:#a78bfa;--media:#f472b6;--work:#fbbf24;--people:#34d399;--files:#38bdf8;--biz:#fb923c;--sec:#ff6b7f;--day:#2dd4bf;--pc:#4fc3f7;
   --mono:'JetBrains Mono',ui-monospace,'Cascadia Mono',Consolas,monospace;--sans:'Chakra Petch','Bahnschrift','Segoe UI',system-ui,sans-serif}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 var(--sans)}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 var(--sans)}
 button,input,textarea,select{font:inherit;color:inherit}
 button{cursor:pointer}
 button:disabled{cursor:not-allowed;opacity:.45}
 :focus-visible{outline:2px solid var(--cy);outline-offset:2px}
 [hidden]{display:none!important}
 a{color:var(--cy)}
+.i{width:24px;height:24px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 
-#bg{position:fixed;inset:0;pointer-events:none;background:
-  radial-gradient(70% 55% at 50% 30%,rgba(20,90,150,.16),transparent 70%),
-  radial-gradient(40% 40% at 85% 90%,rgba(20,90,150,.08),transparent 70%)}
+#bg{position:fixed;inset:0;pointer-events:none;background:radial-gradient(70% 60% at 50% 35%,rgba(30,90,150,.15),transparent 70%)}
 #stars{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
-#scan{position:fixed;inset:0;pointer-events:none;z-index:40;background:repeating-linear-gradient(0deg,rgba(160,205,235,.018) 0 1px,transparent 1px 3px);
-  box-shadow:inset 0 0 120px 30px rgba(5,5,8,.85)}
-
+#scan{position:fixed;inset:0;pointer-events:none;z-index:40;background:repeating-linear-gradient(0deg,rgba(160,205,235,.022) 0 1px,transparent 1px 3px)}
 .app{position:relative;z-index:1;min-height:100%}
 
-/* top bar: who and how JARVIS is, and the time */
-.bar{position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:18px;padding:14px clamp(18px,3vw,44px);
-  background:linear-gradient(180deg,rgba(5,5,8,.92),rgba(5,5,8,.55));backdrop-filter:blur(10px);border-bottom:1px solid var(--faint)}
-.brand{display:flex;align-items:center;gap:12px;color:#fff;text-decoration:none}
-.brand svg{flex:none;width:30px;height:30px}
-.brand b{font:600 15px/1 var(--mono);letter-spacing:.28em;color:var(--cy)}
-.link{display:flex;align-items:center;gap:8px;font:12px var(--mono);letter-spacing:.2em;text-transform:uppercase;color:var(--dim)}
-.barinfo{display:flex;gap:22px;margin-left:auto;font:12px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--dim)}
-.barinfo span{white-space:nowrap}
-.clock{margin-left:auto;text-align:right;font:500 24px/1.05 var(--mono);letter-spacing:.06em;color:#fff}
-.clock small{display:block;font:11px var(--mono);letter-spacing:.18em;text-transform:uppercase;color:var(--dim)}
+/* top bar */
+.bar{position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:22px;padding:12px clamp(16px,2vw,28px);border-bottom:1px solid var(--line);background:rgba(3,6,10,.9);backdrop-filter:blur(10px)}
+.brand{display:flex;align-items:center;gap:10px;font:600 16px var(--mono);letter-spacing:.3em;color:var(--cy);text-decoration:none}
+.brand svg{width:30px;height:30px}
+.tabs{display:flex;gap:4px;margin-left:10px}
+.tabs a{position:relative;display:flex;align-items:center;gap:8px;padding:9px 14px;border-radius:10px;color:var(--dim);font:500 15px var(--sans);text-decoration:none;white-space:nowrap}
+.tabs a .i{width:20px;height:20px}
+.tabs a:hover{color:#fff;background:var(--faint)}
+.tabs a[aria-current=page]{color:#fff;background:rgba(79,195,247,.14);box-shadow:inset 0 -2px 0 var(--cy)}
+.badge{min-width:18px;padding:0 5px;border-radius:9px;background:var(--amb);font:600 11px/18px var(--mono);text-align:center;color:#160c00}
+.badge.red{background:var(--red);color:#fff}
+.status{margin-left:auto;display:flex;align-items:center;gap:8px;font:13px var(--mono);color:var(--dim);white-space:nowrap}
+.status.ok{color:var(--grn)}.status.bad{color:var(--red)}
+.clock{font:500 24px/1 var(--mono);color:#fff}
 .dot{flex:none;display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--dim)}
-.dot.ok{background:var(--grn);box-shadow:0 0 8px 1px var(--grn)}
-.dot.bad{background:var(--red);box-shadow:0 0 8px 1px var(--red)}
+.dot.ok{background:var(--grn);box-shadow:0 0 8px var(--grn)}
+.dot.bad{background:var(--red);box-shadow:0 0 8px var(--red)}
 .dot.wait{background:var(--cy);animation:blink 1.2s ease-in-out infinite}
 @keyframes blink{50%{opacity:.25}}
 
-/* bottom dock: the pages, with the talk orb in the middle (like the reference HUD) */
-.dockbar{position:fixed;left:50%;bottom:18px;z-index:35;transform:translateX(-50%);display:flex;align-items:center;gap:2px;padding:7px 10px;
-  border:1px solid rgba(100,180,255,.3);border-radius:40px;background:linear-gradient(180deg,rgba(0,15,40,.92),rgba(0,8,20,.92));
-  backdrop-filter:blur(14px);box-shadow:0 18px 50px rgba(0,0,0,.7),inset 0 0 30px rgba(20,90,150,.18)}
-.dockbar a{position:relative;display:flex;align-items:center;gap:9px;padding:11px 16px;border-radius:30px;color:var(--dim);text-decoration:none;
-  font:500 13px var(--mono);letter-spacing:.16em;text-transform:uppercase;white-space:nowrap}
-.dockbar a svg{flex:none;width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.6;stroke-linejoin:round}
-.dockbar a:hover{color:var(--cy2)}
-.dockbar a[aria-current=page]{color:#fff;background:rgba(79,195,247,.14);box-shadow:inset 0 0 0 1px rgba(79,195,247,.35)}
-.orb{flex:none;display:grid;place-items:center;width:58px;height:58px;margin:0 8px;border:1px solid rgba(79,195,247,.55);border-radius:50%;
-  background:radial-gradient(circle at 50% 40%,rgba(79,195,247,.35),rgba(0,30,60,.9) 70%);box-shadow:0 0 24px rgba(79,195,247,.35),inset 0 0 18px rgba(79,195,247,.3);color:#fff}
-.orb svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.8}
-.orb:hover:not(:disabled){box-shadow:0 0 34px rgba(79,195,247,.6),inset 0 0 18px rgba(79,195,247,.4)}
-.orb.live{border-color:var(--red);background:radial-gradient(circle at 50% 40%,rgba(255,77,106,.5),rgba(40,0,10,.9) 70%);box-shadow:0 0 34px rgba(255,77,106,.6)}
-.orb:disabled{opacity:.5}
-.badge{position:absolute;top:2px;right:4px;min-width:18px;padding:0 5px;border-radius:9px;background:var(--amb);font:600 11px/18px var(--mono);letter-spacing:0;text-align:center;color:#120a00}
-.badge.red{background:var(--red);color:#fff}
+.shell{padding:18px clamp(16px,2vw,28px) 120px}
+.pagehead{display:flex;align-items:center;gap:14px;margin:4px 0 18px}
+.pagehead h1{margin:0;font:600 28px/1.15 var(--sans);color:#fff}
+.pagehead .sub{color:var(--dim);font-size:16px}
+.back{display:grid;place-items:center;width:38px;height:38px;border:1px solid var(--line);border-radius:10px;color:var(--ink)}
+.back:hover{border-color:var(--cy)}
 
-/* page */
-.shell{display:flex;flex-direction:column;min-height:calc(100vh - 64px);padding:24px clamp(18px,3vw,44px) 120px}
-.top{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 16px;margin-bottom:22px}
-.top h1{margin:0;font:600 32px/1.15 var(--sans);letter-spacing:.01em;color:#fff}
-.top .sub{color:var(--dim);font-size:17px}
-.view{flex:1;min-height:0}
+/* a monitor: panel with camera corner brackets */
+.mon{position:relative;display:flex;flex-direction:column;min-height:0;padding:12px 14px;border:1px solid var(--line);border-radius:6px;background:var(--panel);overflow:hidden;color:inherit;text-decoration:none}
+.mon::before,.mon::after{content:'';position:absolute;width:10px;height:10px;pointer-events:none;color:var(--c,var(--cy));opacity:.85}
+.mon::before{left:5px;top:5px;border-left:2px solid;border-top:2px solid}
+.mon::after{right:5px;bottom:5px;border-right:2px solid;border-bottom:2px solid}
+a.mon:hover,button.mon:hover{border-color:color-mix(in srgb,var(--c,var(--cy)) 60%,transparent);box-shadow:0 0 30px color-mix(in srgb,var(--c,var(--cy)) 18%,transparent)}
+.cam{display:flex;align-items:center;gap:8px;font:11px var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--dim)}
+.cam .i{width:16px;height:16px}
+.cam a{margin-left:auto;letter-spacing:.06em;text-transform:none;font-size:12px;text-decoration:none}
+.rec{margin-left:auto;display:flex;align-items:center;gap:5px;color:var(--red)}
+.rec i{width:7px;height:7px;border-radius:50%;background:var(--red);box-shadow:0 0 6px var(--red);animation:blink 1.4s ease-in-out infinite}
+.rec.ok{color:var(--grn)}.rec.ok i{background:var(--grn);box-shadow:0 0 6px var(--grn)}
+.rec.amb{color:var(--amb)}.rec.amb i{background:var(--amb);box-shadow:0 0 6px var(--amb)}
+.rec.dim{color:var(--dim)}.rec.dim i{background:var(--dim);box-shadow:none;animation:none}
 
-/* glass panels floating in space; the HUD corners mark the main one on each page */
-.panel{position:relative;display:flex;flex-direction:column;min-height:0;background:var(--panel);border:1px solid var(--line);border-radius:10px;
-  backdrop-filter:blur(14px);box-shadow:0 20px 60px rgba(0,0,0,.6)}
-.hud{border-color:rgba(100,180,255,.3);box-shadow:0 30px 80px rgba(0,0,0,.65),0 0 60px rgba(20,90,150,.18)}
-.hud::before,.hud::after{content:'';position:absolute;width:18px;height:18px;pointer-events:none}
-.hud::before{left:-1px;top:-1px;border-left:2px solid var(--cy);border-top:2px solid var(--cy);border-top-left-radius:10px}
-.hud::after{right:-1px;bottom:-1px;border-right:2px solid var(--cy);border-bottom:2px solid var(--cy);border-bottom-right-radius:10px}
-.ph{flex:none;display:flex;align-items:center;gap:10px;padding:13px 18px;border-bottom:1px solid var(--line);background:var(--head);border-radius:10px 10px 0 0}
-.ph h2{margin:0;font:600 13px/1.2 var(--mono);letter-spacing:.22em;text-transform:uppercase;color:var(--cy)}
-.ph small{margin-left:auto;font:12px var(--mono);color:var(--dim)}
-.scroll{flex:1;min-height:0;overflow-y:auto;scrollbar-width:thin;scrollbar-color:rgba(79,195,247,.3) transparent}
-.empty{padding:14px 0;color:var(--dim);font-size:15px}
-.box{padding:0 20px 12px}
-.box>h3{display:flex;align-items:baseline;gap:10px;margin:0 -20px 4px;padding:13px 20px;border-bottom:1px solid var(--line);background:var(--head);border-radius:10px 10px 0 0;
-  font:600 13px/1.3 var(--mono);letter-spacing:.22em;text-transform:uppercase;color:var(--cy)}
-.box>h3 a,.box>h3 small{margin-left:auto;font:500 12px var(--mono);letter-spacing:.08em;text-transform:none;color:var(--dim);text-decoration:none}
-.box>h3 a:hover{color:var(--cy2);text-decoration:underline}
-.box>.lead:first-of-type{margin-top:12px}
-.lead{margin:0 0 12px;color:var(--dim);font-size:15px}
+/* app icon: a rounded square in its group's colour */
+.ic{display:grid;place-items:center;flex:none;width:50px;height:50px;border-radius:12px;color:var(--c);background:color-mix(in srgb,var(--c) 14%,transparent);border:1px solid color-mix(in srgb,var(--c) 42%,transparent)}
+.ic .i{width:28px;height:28px}
+.ic.lg{width:64px;height:64px;border-radius:16px;box-shadow:0 0 24px color-mix(in srgb,var(--c) 25%,transparent)}
+.ic.lg .i{width:34px;height:34px}
+.apptile{--c:var(--pc);display:flex;flex-direction:row;align-items:center;gap:12px}
+.apptile b{display:block;font:600 17px/1.2 var(--sans);color:#fff}
+.apptile small{display:block;font-size:13.5px;line-height:1.3;color:var(--dim)}
+.apptile small.c{color:var(--c)}
+.apptile .live{position:absolute;top:10px;right:12px}
 
-.ib{min-height:40px;padding:6px 14px;border:1px solid var(--line);border-radius:8px;background:rgba(79,195,247,.07);font:600 15px var(--sans);letter-spacing:.01em;color:var(--cy2);text-align:left}
-.ib:hover:not(:disabled){border-color:var(--cy)}
-.ib[aria-pressed=true]{color:#fff;border-color:var(--cy);background:rgba(79,195,247,.16)}
-.ib.go,.ib.primary{border-color:var(--cy);background:var(--cy);color:#02161d}
-.ib.primary:hover:not(:disabled){background:var(--cy2)}
+/* home wall */
+.wall{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));grid-auto-rows:128px;gap:12px}
+.core{grid-column:span 3;grid-row:span 3;padding:14px 18px}
+.big{grid-column:span 2;grid-row:span 2}
+.wall>.wide{grid-column:span 4;grid-row:span 2}
+.mid3{grid-column:span 3;grid-row:span 2}
+.corein{flex:1;display:grid;grid-template-columns:auto minmax(0,1fr);gap:22px;align-items:center;min-height:0}
+.orb{position:relative;width:210px;height:210px;border-radius:50%;background:radial-gradient(circle at 50% 42%,rgba(79,195,247,.32),rgba(0,22,46,.95) 62%);box-shadow:0 0 50px rgba(79,195,247,.25),inset 0 0 40px rgba(79,195,247,.18)}
+#neural{position:absolute;inset:0;width:100%;height:100%;border-radius:50%}
+.orb .ringbox{position:absolute;inset:-16px;width:auto;height:auto}
+.last{display:flex;flex-direction:column;gap:10px;min-height:0;overflow:hidden}
+.last .q{font-size:14px;color:var(--dim);overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.last .a{padding-left:12px;border-left:2px solid var(--cy);font-size:17px;color:#fff;overflow:hidden;display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;white-space:pre-wrap}
+.last .a.idle{border-left-color:var(--line);color:var(--dim)}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.sugg{padding:6px 12px;border:1px solid var(--line);border-radius:18px;background:rgba(79,195,247,.04);font:14px var(--sans);color:var(--ink)}
+.sugg:hover{border-color:var(--cy);color:#fff}
+#asks0 .ask{margin:0}
+.radarbox{flex:1;display:flex;align-items:center;gap:16px}
+.radar{width:150px;height:150px;flex:none;border-radius:50%;background:radial-gradient(circle,rgba(61,220,151,.08),transparent 70%)}
+.radar circle,.radar path{fill:none;stroke:rgba(61,220,151,.28);stroke-width:.8}
+.radar .beam{transform-origin:60px 60px;animation:spin 4s linear infinite}
+.radar .beam path{fill:rgba(61,220,151,.18);stroke:none}
+.radar .me{fill:#fff;stroke:none}
+.radar .blip{stroke:none;fill:var(--grn)}.radar .blip.mid{fill:var(--amb)}.radar .blip.bad{fill:var(--red)}
+.d-mid .radar circle,.d-mid .radar path{stroke:rgba(245,165,36,.3)}.d-mid .radar .beam path{fill:rgba(245,165,36,.18)}
+.d-bad .radar circle,.d-bad .radar path{stroke:rgba(255,92,116,.35)}.d-bad .radar .beam path{fill:rgba(255,92,116,.2)}
+.bigword{font:600 28px/1.1 var(--sans);color:var(--grn)}
+.bigword.mid{color:var(--amb)}.bigword.bad{color:var(--red)}.bigword.dim{color:var(--dim)}
+.radarbox p,.strixbox p{margin:6px 0 0;color:var(--dim);font-size:14.5px}
+.strixbox{flex:1;display:flex;flex-direction:column;gap:8px;margin-top:10px;min-height:0}
+.strixbox .apptile{flex:none}
+.prog{height:6px;border-radius:3px;background:color-mix(in srgb,var(--c,var(--cy)) 16%,transparent);overflow:hidden}
+.prog u{display:block;height:100%;width:40%;border-radius:3px;background:var(--c,var(--cy));animation:slide 1.6s ease-in-out infinite}
+@keyframes slide{from{transform:translateX(-100%)}to{transform:translateX(250%)}}
+.feed{font:12.5px/1.6 var(--mono);color:var(--dim);overflow:hidden}
+.feed em{font-style:normal;color:var(--c,var(--cy))}
+.stream{margin-top:8px;font:13px/1.55 var(--mono);overflow:hidden}
+.srow{display:grid;grid-template-columns:auto auto minmax(0,1fr);gap:10px;padding:3px 0}
+.srow time{color:rgba(139,165,184,.75)}
+.srow em{font-style:normal;color:var(--cy)}
+.srow.ok em{color:var(--grn)}.srow.no em,.srow.err em{color:var(--red)}.srow.amb em{color:var(--amb)}
+.srow span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.srow.no span{color:var(--dim);text-decoration:line-through;text-decoration-color:rgba(255,92,116,.6)}
+.runs{margin-top:8px;display:grid;gap:8px;overflow:hidden}
+.run{--c:var(--pc);display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center;color:inherit;text-decoration:none}
+.run .ic{width:38px;height:38px;border-radius:10px}.run .ic .i{width:20px;height:20px}
+.run b{display:block;font-weight:500;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.run small{color:var(--dim);font-size:13px}
+.run em{font:12px var(--mono);font-style:normal;color:var(--dim)}
+.run em.ok{color:var(--grn)}.run em.no{color:var(--red)}.run em.cy{color:var(--c)}
+.empty{color:var(--dim);font-size:15px;padding:8px 0}
 
-/* the status ring: its segments are the helper systems, its motion is what JARVIS is doing */
-.ringbox{position:relative;flex:none;width:200px;height:200px}
+/* the floating ask bar, on every page */
+.app::after{content:"";position:fixed;left:0;right:0;bottom:0;height:120px;z-index:34;pointer-events:none;background:linear-gradient(rgba(3,5,7,0),var(--bg) 55%)}
+.askbar{position:fixed;left:50%;bottom:18px;z-index:35;transform:translateX(-50%);width:min(900px,calc(100vw - 32px))}
+.compose{display:flex;align-items:center;gap:10px;padding:8px;border:1px solid rgba(79,195,247,.45);border-radius:18px;background:rgba(4,10,18,.96);
+  box-shadow:0 20px 60px rgba(0,0,0,.7),0 0 40px rgba(30,90,150,.25)}
+.compose.drop{outline:2px dashed var(--cy);outline-offset:3px}
+.compose .gt{color:var(--cy);margin-left:6px}
+.compose textarea{flex:1;resize:none;height:50px;max-height:140px;padding:13px 4px;border:0;background:none;font-size:18px;line-height:1.35;outline:none}
+.compose textarea::placeholder{color:var(--dim)}
+.rb{display:grid;place-items:center;flex:none;width:50px;height:50px;border-radius:12px;border:1px solid var(--line);background:rgba(255,255,255,.03);color:var(--ink)}
+.rb:hover:not(:disabled){border-color:var(--cy)}
+.rb.mic{border-radius:50%;border-color:var(--cy);background:radial-gradient(circle at 50% 40%,rgba(79,195,247,.5),rgba(0,30,60,.95) 70%);color:#fff}
+.rb.go{background:var(--cy);border-color:var(--cy);color:#03141c}
+#attach.has{border-color:var(--cy);color:var(--cy)}
+#mic.live,#send.stop{border-color:var(--red);background:rgba(255,92,116,.25);color:#fff}
+.prev{display:flex;align-items:center;gap:10px;margin-bottom:8px;padding:6px 8px;border:1px solid var(--line);border-radius:10px;background:rgba(4,10,18,.96);font:13px var(--mono);color:var(--dim)}
+.prev img{flex:none;width:40px;height:40px;object-fit:cover;border-radius:6px}
+.prev span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.prevx{flex:none;margin-left:auto;width:28px;height:28px;border:1px solid var(--line);border-radius:6px;background:transparent;font-size:16px;line-height:1}
+.finds{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px}
+.finds a{--c:var(--pc);display:flex;align-items:center;gap:8px;padding:6px 12px 6px 6px;border:1px solid var(--line);border-radius:12px;background:rgba(4,10,18,.96);color:#fff;text-decoration:none}
+.finds a .ic{width:32px;height:32px;border-radius:8px}.finds a .ic .i{width:18px;height:18px}
+.finds a:hover,.finds a.sel{border-color:var(--c)}
+.hint{min-height:20px;padding:6px 14px 0;font:12.5px var(--mono);color:var(--dim);text-shadow:0 1px 4px #000}
+.hint.warn{color:var(--red)}
+
+/* the status ring around the orb */
+.ringbox{position:relative}
 .ring{width:100%;height:100%;display:block;overflow:visible}
 .ring circle{fill:none}
-.dial{stroke:rgba(79,195,247,.3);stroke-width:1;stroke-dasharray:1 5}
-.inner{stroke:rgba(79,195,247,.14);stroke-width:1}
-.seg{stroke:rgba(79,195,247,.16);stroke-width:8;transition:stroke .3s}
+.dial{stroke:rgba(79,195,247,.35);stroke-width:1;stroke-dasharray:1 5}
+.seg{stroke:rgba(79,195,247,.16);stroke-width:5;transition:stroke .3s}
 .seg.up{stroke:var(--cy);filter:drop-shadow(0 0 6px rgba(79,195,247,.55))}
 .seg.boot{animation:draw .9s ease-out both}
 @keyframes draw{from{stroke-dasharray:0 360}}
-.sweep{stroke:#fff;stroke-width:8;stroke-linecap:round;stroke-dasharray:26 334;opacity:0;transform-origin:100px 100px}
+.sweep{stroke:#fff;stroke-width:5;stroke-linecap:round;stroke-dasharray:26 334;opacity:0;transform-origin:100px 100px}
 .ringbox[data-s=thinking] .sweep{opacity:.95;animation:spin 1.15s linear infinite}
 .ringbox[data-s=starting] .sweep{opacity:.55;animation:spin 2.2s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
-.ringbox[data-s=listening] .seg.up{stroke:var(--red);filter:drop-shadow(0 0 6px rgba(255,51,85,.7))}
-.ringbox[data-s=asking] .seg.up{stroke:var(--amb);filter:drop-shadow(0 0 6px rgba(255,181,71,.6))}
-.ringbox[data-s=listening] .ring{animation:breathe 1.1s ease-in-out infinite}
-@keyframes breathe{50%{transform:scale(1.035)}}
+.ringbox[data-s=listening] .seg.up{stroke:var(--red);filter:drop-shadow(0 0 6px rgba(255,92,116,.7))}
+.ringbox[data-s=asking] .seg.up{stroke:var(--amb);filter:drop-shadow(0 0 6px rgba(245,165,36,.6))}
 .ringbox[data-s=asleep] .seg{stroke:rgba(111,138,153,.22);filter:none}
-.ringbox[data-s=fault] .seg{stroke:rgba(255,51,85,.45);filter:none}
-.mid{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:4px;text-align:center}
-.mid b{font:600 30px/1.05 var(--sans);color:#fff;letter-spacing:.01em;max-width:150px}
+.ringbox[data-s=fault] .seg{stroke:rgba(255,92,116,.45);filter:none}
+.ringbox .mid{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:4px;text-align:center;pointer-events:none}
+.ringbox .mid b{font:600 30px/1.05 var(--sans);color:#fff;text-shadow:0 0 18px rgba(0,0,0,.8)}
 .ringbox[data-s=listening] .mid b,.ringbox[data-s=fault] .mid b{color:var(--red)}
 .ringbox[data-s=asking] .mid b{color:var(--amb)}
 .ringbox[data-s=asleep] .mid b{color:var(--dim)}
-.mid span{font:12px/1.35 var(--mono);color:var(--dim);max-width:124px}
+.ringbox .mid span{font:12px/1.35 var(--mono);color:var(--cy2);max-width:140px;text-shadow:0 0 10px #000}
 .bars{display:none;gap:4px;height:22px;align-items:center;margin-bottom:4px}
 .ringbox[data-s=speaking] .bars{display:flex}
 .bars i{width:4px;height:100%;background:var(--cy);border-radius:2px;animation:talk .7s ease-in-out infinite;transform-origin:center}
 .bars i:nth-child(2){animation-delay:.12s}.bars i:nth-child(3){animation-delay:.24s}.bars i:nth-child(4){animation-delay:.36s}.bars i:nth-child(5){animation-delay:.48s}
 @keyframes talk{0%,100%{transform:scaleY(.25)}50%{transform:scaleY(1)}}
 
-/* home */
-.home{display:grid;gap:20px;align-content:start}
-.homegrid{display:grid;grid-template-columns:minmax(0,2fr) minmax(320px,1fr);gap:20px}
-.stack{display:grid;gap:20px;align-content:start}
-.core .ph h2{letter-spacing:.3em}
-.core .ph .link{margin-left:8px}
-.corebody{display:grid;grid-template-columns:300px minmax(0,1fr);gap:28px;align-items:center;padding:20px 28px}
-.neural{position:relative;display:grid;place-items:center;width:300px;height:300px}
-#neural{position:absolute;inset:0;width:100%;height:100%}
-.neural .ringbox{width:210px;height:210px}
-.askbox h2{margin:0 0 4px;font:500 24px/1.3 var(--sans);color:#fff}
-.askbox .lead{margin-bottom:16px;font-size:16px}
-.cmd{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px}
-.cmd .well{display:flex;align-items:center;gap:12px;height:58px;padding:0 18px;border:1px solid rgba(79,195,247,.45);border-radius:10px;background:var(--well);box-shadow:0 0 0 4px rgba(79,195,247,.05),inset 0 0 30px rgba(20,90,150,.15)}
-.cmd .well:focus-within{border-color:var(--cy);box-shadow:0 0 0 4px rgba(79,195,247,.12),inset 0 0 30px rgba(20,90,150,.15)}
-.cmd .well i{font:600 18px var(--mono);font-style:normal;color:var(--cy)}
-.cmd input{flex:1;height:100%;border:0;background:none;font-size:18px;outline:none}
-.cmd input::placeholder{color:var(--dim)}
-.cmd .ib{height:58px;padding:0 26px;text-align:center}
-.chips{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
-.chip{padding:7px 14px;border:1px solid var(--line);border-radius:20px;background:rgba(79,195,247,.04);font:15px var(--sans);color:var(--ink)}
-.chip:hover{border-color:var(--cy);color:#fff}
-#asks0 .ask{margin:16px 0 0}
-.corefoot{display:flex;align-items:center;gap:12px;padding:12px 18px;border-top:1px solid var(--line)}
-.corefoot b{font:500 16px var(--mono);letter-spacing:.32em;text-transform:uppercase;color:var(--cy)}
-.corefoot span{margin-left:auto;font:12px var(--mono);letter-spacing:.1em;color:var(--dim)}
-.mgrid{display:grid;grid-template-columns:1fr 1fr;margin:0 -20px -12px}
-.metric{padding:14px 20px 16px;border-top:1px solid var(--faint)}
-.metric:nth-child(odd){border-right:1px solid var(--faint)}
-.metric:nth-child(-n+2){border-top:0}
-.metric small{display:block;font:11px var(--mono);letter-spacing:.2em;text-transform:uppercase;color:var(--dim)}
-.metric b{display:block;margin-top:4px;font:400 30px/1.1 var(--mono);color:#fff}
-.metric b em{font-size:14px;font-style:normal;color:var(--dim);margin-left:4px}
-.metric i{display:block;height:3px;margin-top:10px;border-radius:2px;background:rgba(79,195,247,.12);overflow:hidden}
-.metric i u{display:block;height:100%;width:0;background:var(--cy);transition:width .6s}
-.metric.hot b{color:var(--red)}.metric.hot i u{background:var(--red)}
-.defcard,.strip>a{color:inherit;text-decoration:none}
-.defcard:hover,.strip>a:hover{border-color:rgba(79,195,247,.45)}
-.defrow{display:grid;grid-template-columns:120px minmax(0,1fr);gap:18px;align-items:center;padding-top:14px}
-.radar{width:120px;height:120px;border-radius:50%;background:radial-gradient(circle,rgba(20,90,150,.25),rgba(0,8,20,.6) 70%);box-shadow:inset 0 0 30px rgba(20,90,150,.25)}
-.radar circle,.radar path{fill:none;stroke:rgba(100,180,255,.22);stroke-width:.8}
-.radar .beam{transform-origin:60px 60px;animation:spin 4s linear infinite}
-.radar .beam path{fill:url(#none);fill:rgba(79,195,247,.16);stroke:none}
-.radar .me{fill:#fff;stroke:none}
-.radar .blip{stroke:none;fill:var(--cy)}.radar .blip.mid{fill:var(--amb)}.radar .blip.bad{fill:var(--red)}
-.big{font:600 26px/1.15 var(--sans);color:#fff}
-.big.ok{color:var(--grn)}.big.mid{color:var(--amb)}.big.bad{color:var(--red)}
-.defrow p{margin:6px 0 0;color:var(--dim);font-size:15px}
-.cols{display:grid;grid-template-columns:1.1fr 1fr 1.2fr;gap:20px}
-.strip{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}
-.li{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:14px;align-items:center;padding:12px 0;border-top:1px solid var(--faint);color:inherit;text-decoration:none}
-.li:first-of-type{border-top:0}
-.li b{display:block;font-weight:500;overflow-wrap:anywhere}
-.li small{display:block;color:var(--dim);font-size:14px}
-.li em{font:13px var(--mono);font-style:normal;color:var(--dim);white-space:nowrap}
-.li em.ok{color:var(--grn)}.li em.cy{color:var(--cy)}.li em.no{color:var(--red)}
-.li button{border:0;background:none;color:var(--dim);font-size:20px;line-height:1;padding:2px 6px;border-radius:4px}
-.li button:hover{color:var(--red)}
-.ico{display:grid;place-items:center;width:42px;height:40px;border:1px solid var(--line);border-radius:8px;background:rgba(79,195,247,.08);font:600 12px var(--mono);color:var(--cy)}
-.ico.amb{color:var(--amb);border-color:rgba(245,158,11,.4);background:rgba(245,158,11,.08)}
-.ico.red{color:var(--red);border-color:rgba(255,77,106,.4);background:rgba(255,77,106,.08)}
-.prog{height:3px;margin-top:8px;border-radius:2px;background:rgba(79,195,247,.12);overflow:hidden}
-.prog u{display:block;height:100%;width:40%;background:linear-gradient(90deg,transparent,var(--cy),transparent);animation:slide 1.6s ease-in-out infinite}
-@keyframes slide{from{transform:translateX(-100%)}to{transform:translateX(250%)}}
-.stream{padding-top:6px;font:13px/1.5 var(--mono)}
-.srow{display:grid;grid-template-columns:auto auto minmax(0,1fr);gap:10px;padding:6px 0}
-.srow time{color:rgba(134,180,212,.65)}
-.srow em{font-style:normal;color:var(--cy)}
-.srow.ok em{color:var(--grn)}.srow.no em,.srow.err em{color:var(--red)}.srow.amb em{color:var(--amb)}
-.srow span{color:var(--ink);overflow-wrap:anywhere}
-.srow.no span{color:var(--dim);text-decoration:line-through;text-decoration-color:rgba(255,77,106,.6)}
-.sech{display:flex;align-items:baseline;margin:6px 0 -6px}
-.sech h3{margin:0;font:600 13px var(--mono);letter-spacing:.22em;text-transform:uppercase;color:var(--cy)}
-.sech a{margin-left:auto;font-size:15px;text-decoration:none}
+/* buttons and asks */
+.ib{min-height:40px;padding:6px 14px;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.04);font:600 15px var(--sans);color:var(--ink);text-align:center}
+.ib:hover:not(:disabled){border-color:var(--cy)}
+.ib[aria-pressed=true]{color:#fff;border-color:var(--cy);background:rgba(79,195,247,.16)}
+.ib.primary{border-color:var(--cy);background:var(--cy);color:#03141c}
+.ask{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:6px 12px;align-items:center;padding:12px 14px;border:1px solid var(--amb);border-radius:10px;background:rgba(245,165,36,.08)}
+.ask>.i{color:var(--amb);width:22px;height:22px}
+.ask h3{display:none}
+.ask pre{margin:0;font:14.5px/1.45 var(--sans);white-space:pre-wrap;overflow-wrap:anywhere;max-height:120px;overflow:auto}
+.ask div{display:flex;gap:8px}
+.ask .ib{min-height:38px;padding:0 16px}
+.ask .yes{border-color:var(--amb);background:var(--amb);color:#160c00}
 
-/* brain switch (home and Settings) */
-.seg3{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
-.seg3 .ib{min-height:36px;padding:4px;text-align:center;font-size:14px}
-.seg3 .ib[aria-checked=true]{color:#02161d;border-color:var(--cy);background:var(--cy)}
-.brainnote{margin:10px 0 0;color:var(--dim);font-size:15px}
-.brainnote b{font-weight:600;color:var(--cy2)}.brainnote b.off{color:var(--red)}
-
-/* chat */
-.chatv{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:22px;height:calc(100vh - 262px);min-height:480px}
-.talk{min-height:0}
-#log{display:flex;flex-direction:column;gap:18px;padding:24px 30px}
-.msg{max-width:72ch}
-.msg .who{margin-bottom:3px;font:13px var(--mono);color:var(--dim)}
+/* chat page */
+.chatv{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:16px;height:calc(100vh - 250px);min-height:420px}
+.talk{padding:0}
+.scroll{flex:1;min-height:0;overflow-y:auto;scrollbar-width:thin;scrollbar-color:rgba(79,195,247,.3) transparent}
+#log{display:flex;flex-direction:column;gap:16px;padding:22px 26px}
+.msg{max-width:74ch}
+.msg .who{margin-bottom:3px;font:12.5px var(--mono);color:var(--dim)}
 .msg .txt{white-space:pre-wrap;overflow-wrap:anywhere}
-.msg.user{align-self:flex-end;padding:11px 16px;border:1px solid var(--line);border-radius:12px 12px 2px 12px;background:rgba(79,195,247,.08)}
-.msg.jarvis{padding:2px 0 2px 18px;border-left:2px solid var(--cy)}
+.msg.user{align-self:flex-end;padding:10px 15px;border-radius:14px 14px 4px 14px;background:rgba(79,195,247,.14)}
+.msg.jarvis{padding:10px 15px;border:1px solid var(--faint);border-radius:14px 14px 14px 4px;background:rgba(255,255,255,.035)}
 .msg.jarvis .who{color:var(--cy)}
-.msg.jarvis .txt{font-size:18px;color:#fff}
-.msg.tool{margin:-8px 0;padding-left:20px}
-.msg.tool .txt{font:14px/1.5 var(--mono);color:var(--dim)}
-.msg.tool .txt::before{content:'\25B8  ';color:var(--cy)}
-.start{display:grid;gap:14px;justify-items:start;padding:10px 0}
-.start p{margin:0;max-width:46ch;font-size:20px;color:var(--cy2)}
-.start div{display:flex;flex-wrap:wrap;gap:10px}
-.start .ib{border-radius:20px;font-weight:500;color:var(--ink)}
-
-.ask{flex:none;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px 16px;align-items:center;margin:0 24px 16px;padding:14px 18px;border:1px solid var(--amb);border-radius:10px;background:rgba(255,181,71,.07)}
-.ask h3{margin:0;font:600 15px var(--sans);color:var(--amb)}
-.ask pre{grid-column:1;margin:0;font:14px/1.5 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;max-height:150px;overflow:auto}
-.ask div{grid-column:2;grid-row:1/3;display:flex;gap:8px}
-.ask .ib{min-height:44px;padding:0 20px;text-align:center}
-.ask .yes{border-color:var(--amb);background:var(--amb);color:#120a00}
-
-.compose{flex:none;display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;gap:10px;padding:16px 22px 4px;border-top:1px solid var(--line)}
-.compose.drop{outline:2px dashed var(--cy);outline-offset:-4px}
-.compose textarea{resize:none;min-height:56px;max-height:150px;padding:15px 16px;border:1px solid rgba(79,195,247,.4);border-radius:10px;background:var(--well);font-size:17px;line-height:1.4}
-.compose textarea::placeholder{color:var(--dim)}
-.compose textarea:focus{outline:none;border-color:var(--cy)}
-.compose .ib{min-width:72px;min-height:56px;align-self:end;text-align:center}
-.compose .prev{grid-column:1/-1;display:flex;align-items:center;gap:10px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--well);font:13px var(--mono);color:var(--dim)}
-.compose .prev img{flex:none;width:40px;height:40px;object-fit:cover;border-radius:4px}
-.compose .prev span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.compose .prevx{flex:none;margin-left:auto;width:28px;height:28px;border:1px solid var(--line);border-radius:4px;background:transparent;font-size:16px;line-height:1}
-#attach.has{border-color:var(--cy);color:var(--cy)}
-#mic.live,#qmic.live,#send.stop{border-color:var(--red);background:rgba(255,51,85,.2);color:#fff}
-.msg .shot{display:block;max-width:240px;max-height:220px;margin:6px 0 2px;border:1px solid var(--line);border-radius:6px}
+.msg.jarvis .txt{font-size:17px;color:#fff}
+.msg.tool{margin:-6px 0;padding-left:6px}
+.msg.tool .txt{font:13.5px/1.5 var(--mono);color:var(--dim)}
+.msg.tool .txt::before{content:'\2713  ';color:var(--grn)}
+.msg .shot{display:block;max-width:240px;max-height:220px;margin:6px 0 2px;border:1px solid var(--line);border-radius:8px}
 .msg .clip{font:13px var(--mono);color:var(--dim)}
-.hint{flex:none;min-height:30px;padding:4px 22px 12px;font:13px var(--mono);color:var(--dim)}
-.hint.warn{color:var(--red)}
-.side{display:flex;flex-direction:column;gap:18px;min-height:0;overflow-y:auto;scrollbar-width:thin}
-.side .ib{width:100%;margin-top:8px}
+.start{display:grid;gap:14px;justify-items:start}
+.start p{margin:0;max-width:46ch;font-size:19px;color:var(--cy2)}
+.start div{display:flex;flex-wrap:wrap;gap:8px}
+#asks{display:grid;gap:8px;padding:0 18px 14px}
+.side{display:flex;flex-direction:column;gap:16px;min-height:0;overflow-y:auto}
+.side .mon{flex:none;gap:10px}
+.side .ib{width:100%}
+.note{margin:0;font:13px/1.5 var(--mono);color:var(--dim);overflow-wrap:anywhere}
+.mem1{padding:8px 0;border-top:1px solid var(--faint)}
+.mem1:first-child{border-top:0}
 
-/* memory and log */
-.twocol{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:22px;height:calc(100vh - 262px);min-height:480px}
-.find{flex:none;display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;padding:14px 18px;border-bottom:1px solid var(--line)}
-.find input{min-height:46px;padding:8px 14px;border:1px solid var(--line);border-radius:8px;background:var(--well);font-size:16px}
-.find input::placeholder{color:var(--dim)}
+/* panels for Memory and Settings */
+.panel{position:relative;display:flex;flex-direction:column;min-height:0;border:1px solid var(--line);border-radius:6px;background:var(--panel)}
+.ph{flex:none;display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--line);background:var(--head)}
+.ph h2{margin:0;font:600 12px/1.2 var(--mono);letter-spacing:.18em;text-transform:uppercase;color:var(--dim)}
+.ph small{margin-left:auto;font:12px var(--mono);color:var(--dim)}
+.twocol{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;height:calc(100vh - 250px);min-height:420px}
+.find{flex:none;display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;padding:14px 16px;border-bottom:1px solid var(--line)}
+.find input{min-height:46px;padding:8px 14px;border:1px solid var(--line);border-radius:10px;background:var(--well);font-size:16px}
 .find input:focus{outline:none;border-color:var(--cy)}
 .find .ib{min-height:46px}
-.mem{padding:12px 18px;border-top:1px solid var(--faint);font-size:16px;overflow-wrap:anywhere}
+.mem{padding:12px 16px;border-top:1px solid var(--faint);font-size:16px;overflow-wrap:anywhere}
 .mem:first-child{border-top:0}
 .mem small{display:block;margin-top:2px;font:12px var(--mono);color:var(--dim)}
-.memnote{flex:none;padding:10px 18px;border-bottom:1px solid var(--faint);font:13px/1.45 var(--mono);color:var(--dim)}
+.memnote{flex:none;padding:10px 16px;border-bottom:1px solid var(--faint);font:13px/1.45 var(--mono);color:var(--dim)}
 .memnote.warn{color:var(--red)}
-.scroll>.empty{padding:16px 18px}
-.act{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:14px;align-items:baseline;padding:10px 18px;border-top:1px solid var(--faint);font-size:15px}
+.scroll>.empty{padding:16px}
+.act{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:14px;align-items:baseline;padding:10px 16px;border-top:1px solid var(--faint);font-size:15px}
 .act:first-child{border-top:0}
 .act time{font:13px var(--mono);color:var(--dim)}
 .act span{overflow-wrap:anywhere}
 .act em{font:13px var(--mono);font-style:normal;color:var(--dim);white-space:nowrap}
 .act.ok em{color:var(--cy)}
 .act.no em,.act.err em{color:var(--red)}
-.act.no span{color:var(--dim);text-decoration:line-through;text-decoration-color:rgba(255,51,85,.6)}
-
-/* settings */
-.sets{display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:22px;align-items:start}
-.sets .box{padding-bottom:20px}
-.row{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--faint)}
-.row .v{margin-left:auto;font:13px var(--mono);color:var(--dim)}
-.row.down .v{color:var(--red)}
-.note{margin:8px 0 0;font:13px/1.5 var(--mono);color:var(--dim);overflow-wrap:anywhere}
-.pick{display:grid;gap:6px;margin-top:14px;font-size:15px;color:var(--dim)}
-.pick select{min-height:42px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:#04141e;font:14px var(--mono);color:var(--cy2)}
-.keyform{display:flex;gap:8px;margin-top:10px}
-.keyform input{flex:1;min-height:42px;padding:6px 12px;border:1px solid var(--line);border-radius:8px;background:var(--well);font:14px var(--mono)}
-.keyform .ib{min-height:42px}
-.linkbtn{margin-top:8px;padding:2px 0;border:0;background:none;font:14px var(--sans);color:var(--dim);text-decoration:underline;text-underline-offset:3px}
+.act.no span{color:var(--dim);text-decoration:line-through;text-decoration-color:rgba(255,92,116,.6)}
+.sets{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:16px;align-items:start}
+.sets .mon{gap:10px;padding:16px 18px 18px}
+.sets h3{display:flex;align-items:center;gap:10px;margin:0;font:600 18px var(--sans);color:#fff}
+.sets h3 .ic{width:40px;height:40px;border-radius:10px}.sets h3 .ic .i{width:22px;height:22px}
+.lead{margin:0;color:var(--dim);font-size:15px}
+.seg3{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.seg3 .ib{min-height:40px;padding:4px}
+.seg3 .ib[aria-checked=true]{color:#03141c;border-color:var(--cy);background:var(--cy)}
+.brainnote{margin:0;color:var(--dim);font-size:15px}
+.brainnote b{font-weight:600;color:var(--cy2)}.brainnote b.off{color:var(--red)}
+.sysrow{display:flex;align-items:center;gap:12px;padding:9px 0;border-top:1px solid var(--faint)}
+.sysrow:first-child{border-top:0}
+.sysrow .v{margin-left:auto;font:13px var(--mono);color:var(--dim)}
+.sysrow.down .v{color:var(--red)}
+.pick{display:grid;gap:6px;font-size:15px;color:var(--dim)}
+.pick select{min-height:42px;padding:6px 10px;border:1px solid var(--line);border-radius:10px;background:#06111b;font:14px var(--mono);color:var(--cy2)}
+.keyform{display:flex;gap:8px}
+.keyform input{flex:1;min-height:42px;padding:6px 12px;border:1px solid var(--line);border-radius:10px;background:var(--well);font:14px var(--mono)}
+.linkbtn{align-self:start;padding:2px 0;border:0;background:none;font:14px var(--sans);color:var(--dim);text-decoration:underline;text-underline-offset:3px}
 .linkbtn:hover{color:var(--cy2)}
-.ctl{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+.ctl{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .ctl .wide,.ctl p{grid-column:1/-1}
 .ctl p{margin:0;color:var(--dim);font-size:15px}
-.ctl .ib{text-align:center}
-#quit[data-sure="1"]{border-color:var(--red);color:#fff;background:rgba(255,51,85,.2)}
+#quit[data-sure="1"]{border-color:var(--red);color:#fff;background:rgba(255,92,116,.25)}
+.lost{position:fixed;left:50%;bottom:110px;transform:translateX(-50%);z-index:50;padding:12px 18px;border:1px solid var(--red);border-radius:8px;background:rgba(20,4,8,.96);font:14px var(--mono);color:#fff}
 
-.lost{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:50;padding:12px 18px;border:1px solid var(--red);border-radius:8px;background:rgba(20,4,8,.96);font:14px var(--mono);color:#fff}
-
-@media (max-width:1280px){
-  .homegrid{grid-template-columns:minmax(0,1fr)}.stack{grid-template-columns:1fr 1fr}
-  .cols{grid-template-columns:1fr 1fr}.cols>:last-child{grid-column:1/-1}
-  .chatv{grid-template-columns:minmax(0,1fr)}.chatv .side{display:none}
-  .barinfo{display:none}
+@media (max-width:1400px){
+  .wall{grid-template-columns:repeat(6,minmax(0,1fr))}
+  .core{grid-column:span 4}.big{grid-column:span 2}.wall>.wide{grid-column:span 3}.mid3{grid-column:span 3}
+  .tabs a span{display:none}
 }
 @media (max-width:1000px){
-  .dockbar a span{display:none}.dockbar a{padding:12px 14px}
-  .corebody{grid-template-columns:minmax(0,1fr);justify-items:center}.askbox{width:100%}
-  .stack,.strip{grid-template-columns:minmax(0,1fr)}
+  .wall{grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:auto}
+  .wall>.core,.wall>.big,.wall>.wide,.wall>.mid3{grid-column:1/-1;grid-row:auto}#smalltiles>.apptile{min-height:96px}
+  .wall>.big,.wall>.wide,.wall>.mid3{min-height:220px}
+  .corein{grid-template-columns:minmax(0,1fr);justify-items:center}
+  .chatv{grid-template-columns:minmax(0,1fr)}.chatv .side{display:none}
   .twocol{grid-template-columns:minmax(0,1fr);height:auto}.twocol .panel{height:60vh}
+  .status span{display:none}
 }
 @media (max-width:640px){
-  .shell{padding:16px 12px 110px}.top h1{font-size:24px}.clock small{display:none}
-  .cols{grid-template-columns:minmax(0,1fr)}
-  .neural{width:260px;height:260px}.neural .ringbox{width:180px;height:180px}
-  .dockbar{bottom:10px;padding:5px 6px}.dockbar a{padding:10px}.orb{width:50px;height:50px;margin:0 4px}
-  .chatv{height:calc(100vh - 230px)}.compose{grid-template-columns:1fr 1fr 1fr}.compose textarea{grid-column:1/-1}
-  .ask{grid-template-columns:minmax(0,1fr)}.ask div{grid-column:1;grid-row:auto}
+  .bar{gap:10px}.brand span{display:none}.tabs{margin:0}.tabs a{padding:9px}.clock{display:none}
+  .wall{grid-template-columns:minmax(0,1fr)}
+  .orb{width:180px;height:180px}
   .sets{grid-template-columns:minmax(0,1fr)}
+  .ask{grid-template-columns:auto minmax(0,1fr)}.ask div{grid-column:1/-1}
 }
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.ringbox[data-s=thinking] .sweep{opacity:.95}}
 </style>
@@ -336,147 +316,108 @@ a{color:var(--cy)}
 <div class="app">
   <header class="bar">
     <a class="brand" href="#home" aria-label="JARVIS home">
-      <svg viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="14" fill="none" stroke="#4fc3f7" stroke-width="2.5" stroke-dasharray="18 4"/><circle cx="17" cy="17" r="4" fill="#4fc3f7"/></svg>
-      <b>JARVIS</b>
+      <svg viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="14" fill="none" stroke="#4fc3f7" stroke-width="2.5" stroke-dasharray="18 4"/><circle cx="17" cy="17" r="4" fill="#4fc3f7"/></svg><span>JARVIS</span>
     </a>
-    <span class="link" id="link" title="Connection between this window and JARVIS"><i class="dot" id="linkdot"></i><span id="linktxt">connecting</span></span>
-    <div class="barinfo"><span id="railbrain"></span><span id="railvoice"></span></div>
-    <div class="clock"><span id="clock"></span><small id="date"></small></div>
+    <nav class="tabs views" aria-label="Pages">
+      <a href="#home" data-view="home" data-icon="house" aria-current="page"><span>Home</span></a>
+      <a href="#chat" data-view="chat" data-icon="message-square"><span>Chat</span><i class="badge" id="chatbadge" hidden></i></a>
+      <a href="#apps" data-view="apps" data-icon="layout-grid"><span>All apps</span></a>
+      <a href="#security" data-view="security" data-icon="shield"><span>Security</span><i class="badge" id="secbadge" hidden></i></a>
+      <a href="#memory" data-view="memory" data-icon="brain"><span>Memory</span></a>
+      <a href="#settings" data-view="settings" data-icon="settings"><span>Settings</span></a>
+    </nav>
+    <div class="status" id="link" title="Connection between this window and JARVIS"><i class="dot" id="linkdot"></i><span id="linktxt">connecting</span></div>
+    <div class="clock" id="clock" title=""></div>
   </header>
 
-  <nav class="dockbar views" aria-label="Pages">
-    <a href="#home" data-view="home" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-7 9 7v9h-6v-6H9v6H3z"/></svg><span>Home</span></a>
-    <a href="#chat" data-view="chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg><span>Chat</span><i class="badge" id="chatbadge" hidden></i></a>
-    <a href="#apps" data-view="apps"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7"/><rect x="13" y="4" width="7" height="7"/><rect x="4" y="13" width="7" height="7"/><rect x="13" y="13" width="7" height="7"/></svg><span>Apps</span></a>
-    <button class="orb" type="button" id="qmic" disabled title="Hold to talk" aria-label="Hold to talk"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
-    <a href="#security" data-view="security"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></svg><span>Security</span><i class="badge" id="secbadge" hidden></i></a>
-    <a href="#memory" data-view="memory"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg><span>Memory</span></a>
-    <a href="#settings" data-view="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg><span>Settings</span></a>
-  </nav>
-
   <div class="shell">
-    <div class="top"><h1 id="ptitle">JARVIS</h1><span class="sub" id="psub"></span></div>
+    <div class="pagehead" id="pagehead" hidden><a class="back" id="back" href="#home" aria-label="Back" data-icon="chevron-left"></a><h1 id="ptitle"></h1><span class="sub" id="psub"></span></div>
 
-    <!-- Home: what JARVIS is doing, what needs you, and the way into everything else -->
-    <main class="view home" id="homeview">
-      <div class="homegrid">
-        <section class="panel hud core" aria-label="JARVIS status">
-          <div class="ph"><h2>&#11041; JARVIS AI</h2><span class="link"><i class="dot ok" id="coredot"></i><span id="corestate">online</span></span><small id="coresys"></small></div>
-          <div class="corebody">
-            <div class="neural">
-              <canvas id="neural" aria-hidden="true"></canvas>
-              <div class="ringbox" id="ringbox" data-s="idle">
-                <svg class="ring" viewBox="0 0 200 200" aria-hidden="true">
-                  <g transform="rotate(-90 100 100)">
-                    <circle class="dial" cx="100" cy="100" r="97"/>
-                    <g id="segs"></g>
-                    <circle class="sweep" cx="100" cy="100" r="84" pathLength="360"/>
-                  </g>
-                </svg>
-                <div class="mid">
-                  <div class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
-                  <b id="stateword">Starting</b><span id="statesub"></span>
-                </div>
+    <!-- Home: the monitor wall -->
+    <main class="view wall" id="homeview">
+      <section class="mon core" aria-label="JARVIS">
+        <div class="cam" data-icon="bot">Cam 01 / JARVIS core<span class="rec" id="corerec"><i></i><span id="corestate">Live</span></span></div>
+        <div class="corein">
+          <div class="orb">
+            <canvas id="neural" aria-hidden="true"></canvas>
+            <div class="ringbox" id="ringbox" data-s="idle">
+              <svg class="ring" viewBox="0 0 200 200" aria-hidden="true">
+                <g transform="rotate(-90 100 100)">
+                  <circle class="dial" cx="100" cy="100" r="97"/>
+                  <g id="segs"></g>
+                  <circle class="sweep" cx="100" cy="100" r="88" pathLength="360"/>
+                </g>
+              </svg>
+              <div class="mid">
+                <div class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+                <b id="stateword">Starting</b><span id="statesub"></span>
               </div>
             </div>
-            <div class="askbox">
-              <h2>What do you need?</h2>
-              <p class="lead" id="qlead">Type it here, or hold the talk key in any window.</p>
-              <form class="cmd" id="qform">
-                <label class="well"><i aria-hidden="true">&gt;</i><input id="qtext" placeholder="Ask JARVIS anything" aria-label="Ask JARVIS" autocomplete="off"></label>
-                <button class="ib primary" type="submit" id="qsend">Send</button>
-              </form>
-              <div class="chips" id="chips"></div>
-              <div id="asks0"></div>
-              <div class="ctl" id="wakebox" hidden><button class="ib primary wide" type="button" id="wake">Wake JARVIS</button></div>
-            </div>
           </div>
-          <div class="corefoot"><i class="dot" id="footdot"></i><b id="footword">Ready</b><span id="took"></span></div>
-        </section>
-
-        <div class="stack">
-          <section class="panel box" aria-label="This PC">
-            <h3>Metrics <small>this PC</small></h3>
-            <div class="mgrid" id="vitals"></div>
-          </section>
-          <a class="panel box defcard" href="#apps/defense" aria-label="Defense">
-            <h3>Defense <small>open</small></h3>
-            <div class="defrow">
-              <svg class="radar" id="radar" viewBox="0 0 120 120" aria-hidden="true">
-                <circle cx="60" cy="60" r="56"/><circle cx="60" cy="60" r="38"/><circle cx="60" cy="60" r="20"/>
-                <path d="M60 4v112M4 60h112"/>
-                <g class="beam"><path d="M60 60L60 4A56 56 0 0 1 99.6 20.4Z"/></g>
-                <g id="blips"></g><circle class="me" cx="60" cy="60" r="2.5"/>
-              </svg>
-              <div><div class="big" id="hdef">Checking</div><p id="hdefnote"></p></div>
-            </div>
-          </a>
+          <div class="last" id="last">
+            <div class="q" id="lastq"></div>
+            <div class="a idle" id="lasta">Ask me anything in the bar at the bottom, or hold the talk key.</div>
+            <div class="chips" id="chips"></div>
+            <div id="asks0"></div>
+            <button class="ib primary" type="button" id="wake" hidden>Wake JARVIS</button>
+          </div>
         </div>
-      </div>
+      </section>
 
-      <div class="cols">
-        <section class="panel box" aria-label="Running now"><h3>Running now <a href="#apps/runs">All runs</a></h3><div id="hjobs"></div></section>
-        <section class="panel box" aria-label="Reminders"><h3>Up next <a href="#apps/reminders">Reminders</a></h3><div id="reminders"></div></section>
-        <section class="panel box" aria-label="What JARVIS did"><h3>Data stream <a href="#memory">Full log</a></h3><div class="stream" id="hacts"></div></section>
-      </div>
+      <a class="mon big" id="deftile" href="#apps/defense" style="--c:var(--grn)" aria-label="Defense">
+        <div class="cam">Cam 02 / Defense<span class="rec ok" id="defrec"><i></i>Watching</span></div>
+        <div class="radarbox">
+          <svg class="radar" viewBox="0 0 120 120" aria-hidden="true">
+            <circle cx="60" cy="60" r="56"/><circle cx="60" cy="60" r="36"/><circle cx="60" cy="60" r="16"/>
+            <path d="M60 4v112M4 60h112"/>
+            <g class="beam"><path d="M60 60L60 4A56 56 0 0 1 99.6 20.4Z"/></g>
+            <g id="blips"></g><circle class="me" cx="60" cy="60" r="3"/>
+          </svg>
+          <div><div class="bigword" id="hdef">Checking</div><p id="hdefnote"></p></div>
+        </div>
+      </a>
 
-      <div class="strip">
-        <section class="panel box" aria-label="Brain">
-          <h3>Brain <a href="#settings">Settings</a></h3>
-          <div class="seg3" id="hbrainseg" role="radiogroup" aria-label="Which brain answers" style="margin-top:14px">
-            <button class="ib" type="button" role="radio" data-mode="local" aria-checked="false">Local</button>
-            <button class="ib" type="button" role="radio" data-mode="auto" aria-checked="false">Auto</button>
-            <button class="ib" type="button" role="radio" data-mode="claude" aria-checked="false">Cloud</button>
-          </div>
-          <p class="brainnote" id="hbrain"></p>
-        </section>
-        <a class="panel box" href="#settings" aria-label="Phone">
-          <h3>Phone <small>Telegram</small></h3>
-          <div class="big" id="hphone" style="margin-top:12px">Not set up</div><p class="brainnote" id="hphonenote"></p>
-        </a>
-        <a class="panel box" href="#memory" aria-label="Memory">
-          <h3>Memory <small id="hmemkind"></small></h3>
-          <div class="big" id="hmem" style="margin-top:12px">Ready</div><p class="brainnote">Search what JARVIS remembers, or teach him a fact.</p>
-        </a>
-      </div>
+      <a class="mon big" id="strixtile" href="#apps/strix" style="--c:var(--sec)" aria-label="Strix">
+        <div class="cam">Cam 03 / Strix<span class="rec" id="strixrec" hidden><i></i>Scanning</span></div>
+        <div class="strixbox" id="strixbox"></div>
+      </a>
 
-      <div class="sech"><h3>Quick launch</h3><a href="#apps" id="allapps">All apps</a></div>
-      <div class="ltiles" id="hlaunch"></div>
+      <div id="smalltiles" style="display:contents"></div>
+
+      <section class="mon mid3" aria-label="Running now">
+        <div class="cam">Running now<a href="#apps/runs">All runs</a></div>
+        <div class="runs" id="hjobs"></div>
+      </section>
+      <section class="mon wide" aria-label="What JARVIS did">
+        <div class="cam">Data stream / everything JARVIS did<a href="#memory">Full log</a></div>
+        <div class="stream" id="hacts"></div>
+      </section>
     </main>
 
     <!-- Chat -->
     <main class="view chatv" id="talkview" hidden>
-      <section class="panel hud talk" aria-label="Conversation">
+      <section class="mon talk" aria-label="Conversation">
         <div class="scroll" id="scroll"><div id="log" aria-live="polite"></div></div>
         <div id="asks"></div>
-        <form class="compose" id="form">
-          <div class="prev" id="prev" hidden><img id="previmg" alt="Photo to send"><span id="prevname"></span><button type="button" id="prevx" class="prevx" title="Remove photo" aria-label="Remove photo">&times;</button></div>
-          <textarea id="text" rows="1" placeholder="Message JARVIS" aria-label="Message JARVIS" autocomplete="off"></textarea>
-          <button class="ib" type="button" id="attach" title="Attach a photo" aria-label="Attach a photo">Photo</button>
-          <button class="ib" type="button" id="mic" disabled title="Hold to talk">Hold to talk</button>
-          <button class="ib primary" type="submit" id="send">Send</button>
-          <input type="file" id="file" accept="image/*" hidden>
-        </form>
-        <div class="hint" id="hint"></div>
       </section>
       <div class="side">
-        <section class="panel box" aria-label="This conversation">
-          <h3>This conversation</h3>
+        <section class="mon" aria-label="This conversation">
+          <div class="cam">This conversation</div>
           <p class="lead" id="heard"></p>
           <button class="ib" id="speak" aria-pressed="false">Voice replies: off</button>
           <button class="ib" id="fresh">New conversation</button>
           <p class="note">A new conversation saves this one to memory first.</p>
         </section>
-        <section class="panel box" aria-label="Remembered">
-          <h3>Remembered <a href="#memory">Memory</a></h3>
+        <section class="mon" aria-label="Remembered">
+          <div class="cam">Remembered<a href="#memory">Memory</a></div>
           <div id="sidemem"></div>
         </section>
       </div>
     </main>
 
-    <!-- Memory and the log of everything JARVIS did on this PC -->
+    <!-- Memory and the log of everything JARVIS did -->
     <main class="view twocol" id="memview" hidden>
-      <section class="panel hud" aria-label="Memory">
+      <section class="panel" aria-label="Memory">
         <div class="ph"><h2>Memory</h2><small id="membackend"></small></div>
         <form class="find" id="memform">
           <input id="memq" placeholder="Search, or type a fact to keep" aria-label="Search memory or type a fact to keep" autocomplete="off">
@@ -494,8 +435,8 @@ a{color:var(--cy)}
 
     <!-- Settings -->
     <main class="view sets" id="setview" hidden>
-      <section class="panel hud box" aria-label="Brain">
-        <h3>Brain</h3>
+      <section class="mon" style="--c:var(--cy)" aria-label="Brain">
+        <h3><span class="ic" data-icon="brain"></span>Brain</h3>
         <p class="lead">Which brain answers you.</p>
         <div class="seg3" id="brainseg" role="radiogroup" aria-label="Which brain answers">
           <button class="ib" type="button" role="radio" data-mode="local" aria-checked="true">Local</button>
@@ -525,14 +466,14 @@ a{color:var(--cy)}
         <p class="note" id="model"></p>
       </section>
 
-      <section class="panel box" aria-label="Systems">
-        <h3>Systems</h3>
-        <p class="lead">The helper programs JARVIS runs on this PC.</p>
+      <section class="mon" style="--c:var(--grn)" aria-label="Systems">
+        <h3><span class="ic" data-icon="activity"></span>Systems</h3>
+        <p class="lead">The helper programs JARVIS runs on this PC. <span id="took"></span></p>
         <div id="systems"></div>
       </section>
 
-      <section class="panel box" aria-label="Phone">
-        <h3>Phone</h3>
+      <section class="mon" style="--c:var(--people)" aria-label="Phone">
+        <h3><span class="ic" data-icon="smartphone"></span>Phone</h3>
         <p class="lead" id="tgnote">Talk to JARVIS from your phone: make a bot with @BotFather in Telegram, then paste its token here.</p>
         <form class="keyform" id="tgform">
           <input id="tgkey" type="password" placeholder="Telegram bot token" aria-label="Telegram bot token" autocomplete="off" spellcheck="false">
@@ -542,8 +483,8 @@ a{color:var(--cy)}
         <button class="linkbtn" type="button" id="tgoff" hidden>Disconnect Telegram</button>
       </section>
 
-      <section class="panel box" aria-label="Power">
-        <h3>Power</h3>
+      <section class="mon" style="--c:var(--amb)" aria-label="Power">
+        <h3><span class="ic" data-icon="power"></span>Power</h3>
         <div class="ctl">
           <button class="ib wide" id="autostart" aria-pressed="false" hidden>Start with Windows: off</button>
           <button class="ib" id="power">Sleep</button>
@@ -553,18 +494,15 @@ a{color:var(--cy)}
       </section>
     </main>
 
-    <!-- Apps: a launcher of every module, and the open app's own screen -->
+    <!-- Apps: every app as a tile, and the open app's own screen -->
     <main class="appsv view" id="appsview" hidden>
       <section class="launcher" id="launcher" hidden>
-        <label class="appfind" id="appfind"><span aria-hidden="true">&#8981;</span><input id="appq" placeholder="Find an app" aria-label="Find an app" autocomplete="off"></label>
+        <label class="appfind" id="appfind"><span data-icon="search"></span><input id="appq" placeholder="Find an app" aria-label="Find an app" autocomplete="off"></label>
         <div id="lgroups"></div>
       </section>
       <div class="appopen" id="appopen">
-        <nav class="panel dock" aria-label="Apps">
-          <div class="ph"><a class="ib sm" href="#apps" id="applaunch">All apps</a></div>
-          <div class="scroll" id="applist"></div>
-        </nav>
-        <section class="panel hud stage" aria-labelledby="apptitle">
+        <nav class="dock" aria-label="Apps" hidden><div id="applist"></div></nav>
+        <section class="mon stage" aria-labelledby="apptitle">
           <div class="ph"><h2 id="apptitle">Programs</h2><small id="appsub"></small><div class="apptools" id="apptools"></div></div>
           <div class="apphint" id="apphint" role="status" aria-live="polite"></div>
           <div id="asks2"></div>
@@ -573,9 +511,26 @@ a{color:var(--cy)}
       </div>
     </main>
   </div>
+
+  <!-- The ask bar: talk to JARVIS from any page, or type an app's name to open it -->
+  <div class="askbar">
+    <div class="finds" id="finds" hidden></div>
+    <div class="prev" id="prev" hidden><img id="previmg" alt="Photo to send"><span id="prevname"></span><button type="button" id="prevx" class="prevx" title="Remove photo" aria-label="Remove photo">&times;</button></div>
+    <form class="compose" id="form">
+      <button class="rb" type="button" id="attach" title="Attach a photo" aria-label="Attach a photo" data-icon="paperclip"></button>
+      <span class="gt" data-icon="chevron-right"></span>
+      <textarea id="text" rows="1" placeholder="Ask JARVIS anything, or type an app's name" aria-label="Ask JARVIS, or find an app" autocomplete="off"></textarea>
+      <button class="rb mic" type="button" id="mic" disabled title="Hold to talk" aria-label="Hold to talk" data-icon="mic"></button>
+      <button class="rb go" type="submit" id="send" aria-label="Send" data-icon="send"></button>
+      <input type="file" id="file" accept="image/*" hidden>
+    </form>
+    <div class="hint" id="hint"></div>
+  </div>
 </div>
 <div class="lost" id="lost" role="status" hidden>Lost contact with JARVIS. Start it again from the desktop shortcut.</div>
 
+<script src="/static/icons.js?v=__V__"></script>
+<script src="/static/catalog.js?v=__V__"></script>
 <script>
 "use strict";
 const TOKEN = "__TOKEN__";
@@ -616,26 +571,31 @@ function route() {
   const page = PAGES[view];
   S.view = view;
   for (const p of new Set(Object.values(PAGES).map(p => p.el))) $(p).hidden = p !== page.el;
-  document.querySelectorAll(".dockbar a").forEach(a => a.setAttribute("aria-current", a.dataset.view === view ? "page" : "false"));
+  const sec = /^(strix|defense|security)$/.test(sub || ""), tab = sec ? "security" : view;  // security apps live under the Security tab
+  document.querySelectorAll(".tabs a").forEach(a => a.setAttribute("aria-current", a.dataset.view === tab ? "page" : "false"));
+  $("pagehead").hidden = view === "home";
+  $("back").href = sub ? (sec ? "#security" : "#apps") : "#home";
   heading();
   if (window.Apps && window.Apps.open && page.el === "appsview") window.Apps.open(sub || "", view);
   if (view === "chat") { $("scroll").scrollTop = $("scroll").scrollHeight; if (!S.booting) $("text").focus(); }
-  if (view === "home" && S.booted) loadDefense();
+  if (view === "home" && S.booted) { loadDefense(); if (window.Apps && Apps.wall) Apps.wall(); }
   Neural.show(view === "home");
 }
 window.route = route;
 window.addEventListener("hashchange", route);
 /* The page title; an open app sets its own (Apps.open calls this with its name). */
-function heading(title, sub) {
+function heading(title, sub, ico) {
   const p = PAGES[S.view];
-  if (S.view === "home") { title = greeting(); sub = homeLine(); }
-  $("ptitle").textContent = title || p.title || "JARVIS";
+  if (S.view === "home") return;
+  const h = $("ptitle"); h.textContent = "";
+  if (ico) h.appendChild(ico);
+  h.appendChild(document.createTextNode(title || p.title || "JARVIS"));
   $("psub").textContent = sub != null ? sub : (S.view === "chat" ? (S.last_seconds != null ? `Last answer took ${S.last_seconds} s` : "") : p.sub || "");
 }
 window.heading = heading;
 
 /* ---- clock and greeting ---- */
-function greeting() {
+function greeting() {  // the core tile's hello before anything is asked
   const h = new Date().getHours();
   const hello = h < 5 ? "Working late" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
   return S.user ? `${hello}, ${S.user}.` : `${hello}.`;
@@ -654,14 +614,20 @@ function homeLine() {
 function tick() {
   const now = new Date();
   $("clock").textContent = now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
-  $("date").textContent = now.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
-  if (S.view === "home") heading();
+  $("clock").title = now.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
+  if (S.view === "home" && !$("lastq").textContent) $("lasta").textContent = greeting() + " " + homeLine();
 }
 function setOnline(on) {
   S.online = on;
-  $("linkdot").className = "dot " + (on ? "ok" : "bad");
-  $("linktxt").textContent = on ? "Live link" : "Offline";
+  linkWord();
   $("lost").hidden = (on && !S.quit) || !S.booted;
+}
+function linkWord() {  // the top bar says in a few words whether JARVIS is all there
+  const off = S.services.filter(s => !s.up && !s.starting).length, st = shownState();
+  const [cls, text] = !S.online ? ["bad", "Offline"] : st === "fault" ? ["bad", "Not started"] : st === "starting" ? ["wait", "Starting"]
+    : st === "asleep" ? ["", "Asleep"] : off ? ["bad", `${off} system${off === 1 ? "" : "s"} off`] : ["ok", "All systems on"];
+  $("linkdot").className = "dot " + cls; $("linktxt").textContent = text;
+  $("link").className = "status " + (cls === "wait" ? "" : cls);
 }
 function busy() { return S.state === "thinking" && !S.booting; }
 
@@ -702,16 +668,13 @@ function renderRing() {
     : moving ? "one moment" : st === "asleep" ? "press Wake below"
     : st === "asking" ? "allow or refuse" : st === "listening" ? "go ahead"
     : coming ? down.join(", ").toLowerCase() + " still starting" : down.length ? down.join(", ") + " is off"
+    : st === "idle" && S.brain_mode ? "Brain: " + ({ local: "Local", auto: "Auto", claude: cloudNow().c.label || "Cloud" })[S.brain_mode.mode]
     : S.services.length ? `${on} of ${S.services.length} systems on` : "";
-  $("took").textContent = S.last_seconds != null ? `last answer ${S.last_seconds} s` : "";
-  const FOOT = { idle: "Ready", thinking: "Processing…", listening: "Listening…", speaking: "Speaking…", asleep: "Asleep",
-                 starting: "Starting…", fault: "Fault", asking: "Awaiting your call" };
-  $("footword").textContent = moving ? (S.waking ? "Waking…" : "Going to sleep…") : FOOT[st] || st;
-  $("footdot").className = "dot " + (st === "fault" ? "bad" : st === "asleep" ? "" : st === "idle" ? "ok" : "wait");
-  $("corestate").textContent = st === "fault" ? "fault" : st === "asleep" ? "asleep" : st === "starting" ? "starting" : "online";
-  $("coredot").className = "dot " + (st === "fault" ? "bad" : st === "asleep" ? "" : st === "starting" ? "wait" : "ok");
-  $("coresys").textContent = S.services.length ? `core / ${on} of ${S.services.length} systems` : "core";
+  $("took").textContent = S.last_seconds != null ? `The last answer took ${S.last_seconds} s.` : "";
+  $("corestate").textContent = st === "fault" ? "Fault" : st === "asleep" ? "Asleep" : st === "starting" ? "Starting" : st === "asking" ? "Needs you" : "Live";
+  $("corerec").className = "rec" + (st === "fault" ? "" : st === "asking" ? " amb" : st === "asleep" || st === "starting" ? " dim" : " ok");
   Neural.mode(st);
+  linkWord();
   $("heard").textContent = S.last_seconds != null ? `The last answer took ${S.last_seconds} s.` : "Nothing asked yet.";
   const n = S.pending.length;
   $("chatbadge").hidden = !n; $("chatbadge").textContent = n;
@@ -720,7 +683,7 @@ function renderRing() {
 function renderSystems() {
   const box = $("systems"); box.textContent = "";
   S.services.forEach(s => {
-    const row = el("div", "row" + (s.up || s.starting ? "" : " down"));
+    const row = el("div", "sysrow" + (s.up || s.starting ? "" : " down"));
     row.append(el("i", "dot " + (s.up ? "ok" : s.starting ? "wait" : "bad")), el("span", "", NAMES[s.name] || s.name),
                el("span", "v", s.up ? "on" : s.starting ? "starting" : "off"));
     box.appendChild(row);
@@ -728,7 +691,7 @@ function renderSystems() {
   if (!S.services.length) box.appendChild(el("p", "note", "Helper servers are managed outside JARVIS."));
   const d = S.documents;
   if (d) {
-    const row = el("div", "row");
+    const row = el("div", "sysrow");
     const n = x => Number(x || 0).toLocaleString("en-GB");
     const text = d.files ? `${n(d.files)} files` + (d.reading || d.vectors < d.passages ? ", reading" : "") : (d.reading ? "reading" : "not read yet");
     row.title = `${n(d.passages)} passages, ${n(d.vectors)} searchable by meaning`;
@@ -738,19 +701,10 @@ function renderSystems() {
   if (S.boot_error) box.appendChild(el("p", "note", `JARVIS couldn't start: ${S.boot_error}. Details are in data\\logs\\dashboard.log.`));
 }
 function renderVitals() {
-  const v = S.vitals, box = $("vitals"); if (!v) return;
-  box.textContent = "";
-  const cell = (name, value, unit, pct) => {
-    const m = el("div", "metric" + (pct >= 88 ? " hot" : "")), b = el("b", "", value), bar = el("i"), fill = el("u");
-    if (unit) b.appendChild(el("em", "", unit));
-    m.append(el("small", "", name), b);
-    if (pct != null) { fill.style.width = Math.max(2, Math.min(100, pct)) + "%"; bar.appendChild(fill); m.appendChild(bar); }
-    box.appendChild(m);
-  };
-  cell("Processor", String(v.cpu), "%", v.cpu);
-  cell("Memory", String(v.ram_used), `of ${v.ram_total} GB`, v.ram_pct);
-  cell(`Disk ${v.drive.replace(/[\\/]+$/, "")} free`, String(v.disk_free), "GB", v.disk_pct);
-  cell("Last answer", S.last_seconds != null ? String(S.last_seconds) : "–", S.last_seconds != null ? "s" : "", null);
+  const v = S.vitals; if (!v) return;
+  const hot = v.cpu >= 88 || v.ram_pct >= 88 || v.disk_pct >= 92;
+  S.pcline = [`CPU ${v.cpu}%, memory ${v.ram_used} of ${v.ram_total} GB`, hot];
+  if (window.Apps && Apps.pcLine) Apps.pcLine();
 }
 function renderControls() {
   const sp = $("speak");
@@ -766,24 +720,20 @@ function renderControls() {
   au.textContent = "Start with Windows: " + (S.autostart ? "on" : "off");
   pw.textContent = S.changing ? "Working…" : sleeping ? "Wake" : "Sleep";
   pw.dataset.wake = sleeping ? "1" : "";
-  $("wakebox").hidden = !sleeping; $("wake").disabled = S.changing;
+  $("wake").hidden = !sleeping; $("wake").disabled = S.changing;
   $("wake").textContent = S.changing ? "Waking…" : "Wake JARVIS";
-  [$("mic"), $("qmic")].forEach(mic => {
-    mic.disabled = !S.voice_ready || sleeping || S.booting;
-    mic.title = S.voice_ready ? "Hold the button and speak" : (S.voice_note || "Voice is still loading");
-  });
+  const mic = $("mic");
+  mic.disabled = !S.voice_ready || sleeping || S.booting;
+  mic.title = S.voice_ready ? (S.ptt_key ? `Hold to talk, or hold ${keyName(S.ptt_key)} in any window` : "Hold to talk") : (S.voice_note || "Voice is still loading");
   const sendB = $("send"), stop = busy();
-  sendB.textContent = stop ? "Stop" : "Send"; sendB.classList.toggle("stop", stop);
+  if (sendB.dataset.stop !== String(stop)) {
+    sendB.dataset.stop = String(stop); sendB.textContent = ""; sendB.appendChild(icon(stop ? "square" : "send"));
+  }
+  sendB.classList.toggle("stop", stop);
+  sendB.setAttribute("aria-label", stop ? "Stop" : "Send");
   sendB.disabled = S.booting || (sleeping && !stop);
-  sendB.title = stop ? "Stop before the next action" : "";
-  $("qsend").disabled = S.booting || sleeping;
-  $("qlead").textContent = S.voice_ready && S.ptt_key ? `Type it here, or hold ${keyName(S.ptt_key)} in any window and talk.`
-    : "Type it here, or drop a photo in Chat.";
-  $("railvoice").textContent = S.voice_ready && S.ptt_key ? `Talk key: ${keyName(S.ptt_key)}` : S.voice_ready ? "Voice ready" : "Voice loading";
+  sendB.title = stop ? "Stop before the next action" : "Send";
   $("membackend").textContent = S.memory === "openviking" ? "long-term" : S.memory === "local" ? "simple" : S.memory || "";
-  $("hmemkind").textContent = $("membackend").textContent;
-  $("hmem").textContent = S.memory_warn ? "Needs a look" : S.memory ? "Ready" : "Starting";
-  $("hmem").className = "big" + (S.memory_warn ? " mid" : "");
   const mn = $("memnote"); mn.hidden = !S.memory_note; mn.textContent = S.memory_note || ""; mn.className = "memnote" + (S.memory_warn ? " warn" : "");
   if (!setHint.t) setHint();
 }
@@ -832,7 +782,7 @@ function fillModels(list) {
 function renderBrain() {
   const b = S.brain_mode;
   if (!b) return;
-  document.querySelectorAll("#brainseg [data-mode], #hbrainseg [data-mode]").forEach(x => {
+  document.querySelectorAll("#brainseg [data-mode]").forEach(x => {
     x.setAttribute("aria-checked", x.dataset.mode === b.mode ? "true" : "false");
     x.disabled = S.booting;
   });
@@ -846,9 +796,6 @@ function renderBrain() {
   note.textContent = say + " ";
   const st = el("b", ready ? "" : "off", ready ? `${p.name} connected.` : `${p.name} not connected.`);
   note.appendChild(st);
-  const hb = $("hbrain"); hb.textContent = say + " ";
-  if (b.mode !== "local" && !ready) hb.appendChild(el("b", "off", `${p.name} key missing.`));
-  $("railbrain").textContent = "Brain: " + ({ local: "Local", auto: "Auto", claude: who })[b.mode];
   if (document.activeElement !== $("cmodel")) {
     fillModels(b.models || []);
     if (c.model && $("cmodel").value !== c.model) $("cmodel").value = c.model;
@@ -873,19 +820,24 @@ function renderPhone() {
   }
   $("tgnote").textContent = note;
   $("tgpair").textContent = t.phones ? "Pair another phone" : "Pair a phone";
-  $("hphone").textContent = !on ? "Not set up" : t.pair_code ? "Pairing" : t.phones ? "Paired" : "Bot connected";
-  $("hphonenote").textContent = !on ? "Set up Telegram in Settings to talk to JARVIS from your phone."
-    : t.phones ? `Your Telegram bot answers ${t.phones === 1 ? "1 phone" : t.phones + " phones"}.` : "Pair a phone in Settings.";
 }
-function renderAll() { renderRing(); renderSystems(); renderVitals(); renderControls(); renderAsks(); renderBrain(); renderPhone(); }
+function renderAll() { renderBrain(); renderRing(); renderSystems(); renderVitals(); renderControls(); renderAsks(); renderPhone(); }
 
 /* ---- Defense at a glance (Home) ---- */
 const DEF = { info: ["All quiet", "ok"], low: ["Nothing serious", "ok"], medium: ["Worth a look", "mid"], high: ["Act now", "bad"] };
 async function loadDefense() {
-  let d; try { d = await api("/api/x/defense"); } catch (e) { S.defense = null; $("hdef").textContent = "Not running"; $("hdef").className = "big"; $("hdefnote").textContent = "Open Defense to see why."; return; }
+  const tile = $("deftile"), rec = $("defrec");
+  let d; try { d = await api("/api/x/defense"); } catch (e) {
+    S.defense = null; $("hdef").textContent = "Not running"; $("hdef").className = "bigword dim";
+    $("hdefnote").textContent = "Open Defense to see why."; rec.hidden = true; tile.className = "mon big"; return;
+  }
   S.defense = d;
   const [word, cls] = DEF[d.level] || ["Checking", ""], c = d.counts || {};
-  $("hdef").textContent = word; $("hdef").className = "big " + cls;
+  $("hdef").textContent = word; $("hdef").className = "bigword " + cls;
+  tile.className = "mon big" + (cls === "mid" ? " d-mid" : cls === "bad" ? " d-bad" : "");
+  tile.style.setProperty("--c", cls === "bad" ? "var(--red)" : cls === "mid" ? "var(--amb)" : "var(--grn)");
+  rec.hidden = false; rec.className = "rec " + (cls === "bad" ? "" : cls === "mid" ? "amb" : "ok");
+  rec.lastChild.textContent = cls === "bad" ? "Alert" : cls === "mid" ? "Look" : "Watching";
   const bits = [];
   if (c.blocked) bits.push(`${c.blocked} blocked`);
   if (c.scans) bits.push(`${c.scans} port scan${c.scans === 1 ? "" : "s"}`);
@@ -895,7 +847,6 @@ async function loadDefense() {
   radar(d.incidents || []);
   const sb = $("secbadge"), hot = d.level === "medium" || d.level === "high";
   sb.hidden = !hot; sb.textContent = "!"; sb.className = "badge" + (d.level === "high" ? " red" : "");
-  if (S.view === "home") heading();
 }
 
 function radar(list) {  // each address that knocked is a blip: closer to the middle means more serious
@@ -905,7 +856,7 @@ function radar(list) {  // each address that knocked is a blip: closer to the mi
     let h = 0; for (const c of String(i.ip || i.kind || "")) h = (h * 31 + c.charCodeAt(0)) >>> 0;
     const ang = (h % 360) * Math.PI / 180, r = R[i.level] || 44;
     const c = document.createElementNS("http://www.w3.org/2000/svg", "circle");
-    c.setAttribute("cx", (60 + Math.cos(ang) * r).toFixed(1)); c.setAttribute("cy", (60 + Math.sin(ang) * r).toFixed(1));
+    c.setAttribute("cx", (60 + Math.cos(ang) * r).toFixed(1)); c.setAttribute("cy", (60 + Math.sin(ang) * r).toFixed(1));  // r: centre 60, rings 16/36/56
     c.setAttribute("r", i.level === "high" ? 3.2 : 2.4);
     c.setAttribute("class", "blip " + ((DEF[i.level] || [])[1] || ""));
     g.appendChild(c);
@@ -985,15 +936,16 @@ function suggestions() {
 }
 function showStart() {
   const chips = $("chips");
+  chips.hidden = !!$("lastq").textContent;
   if (!chips.childElementCount) suggestions().forEach(t => {
-    const b = el("button", "chip", t); b.type = "button"; b.onclick = () => { location.hash = "#chat"; send(t); }; chips.appendChild(b);
+    const b = el("button", "sugg", t); b.type = "button"; b.onclick = () => { location.hash = "#chat"; send(t); }; chips.appendChild(b);
   });
   const log = $("log"); if (log.children.length || S.booting) return;
   const box = el("div", "start"), row = el("div");
   box.id = "start";
   box.appendChild(el("p", "", "Tell me what you need. I can open and control apps, work with files, browse, and remember what matters to you."));
   suggestions().forEach(t => {
-    const b = el("button", "ib", t); b.type = "button"; b.onclick = () => send(t); row.appendChild(b);
+    const b = el("button", "sugg", t); b.type = "button"; b.onclick = () => send(t); row.appendChild(b);
   });
   box.appendChild(row); log.appendChild(box);
 }
@@ -1020,6 +972,8 @@ function addMessage(m) {
   }
   if (m.text) box.appendChild(el("div", "txt", m.text));
   $("log").appendChild(box);
+  if (m.role === "user") { $("lastq").textContent = "You: " + (m.text || "a photo"); $("lasta").textContent = "…"; $("lasta").className = "a idle"; $("chips").hidden = true; }
+  else if (m.role === "jarvis" && m.text) { $("lasta").textContent = m.text; $("lasta").className = "a"; if (!$("lastq").textContent) $("lastq").textContent = "JARVIS"; }
   if (stick || m.role === "user") $("scroll").scrollTop = $("scroll").scrollHeight;
   if (m.role === "tool") refreshActionsSoon();
 }
@@ -1035,7 +989,7 @@ function renderAsks() {  // Home, Chat and the Apps view each show the open "may
       yes.type = no.type = "button";
       yes.onclick = () => answer(p.id, true); no.onclick = () => answer(p.id, false);
       row.append(yes, no);
-      a.append(el("h3", "", "JARVIS wants to"), el("pre", "", p.summary), row);
+      a.append(icon("shield-check"), el("pre", "", "JARVIS wants to: " + p.summary), row);
       box.appendChild(a);
     });
   });
@@ -1053,7 +1007,8 @@ async function send(text) {
   if (photo) { body.image = photo.data; S.sentPhotos.push(photo.url); if (S.sentPhotos.length > 8) S.sentPhotos.shift(); }
   try {
     await api("/api/chat", body);
-    $("text").value = ""; grow(); clearPhoto();
+    $("text").value = ""; grow(); clearPhoto(); finds("");
+    if (S.view !== "home" && S.view !== "chat") location.hash = "#chat";
     return true;
   }
   catch (e) {
@@ -1110,7 +1065,7 @@ async function loadActions() {
   const box = $("actions"), home = $("hacts"); box.textContent = ""; home.textContent = "";
   if (!data.actions.length) {
     box.appendChild(el("div", "empty", "Nothing yet. Everything JARVIS does on this PC is listed here."));
-    home.appendChild(el("div", "empty", "Nothing yet today. Ask for something above."));
+    home.appendChild(el("div", "empty", "Nothing yet. Ask for something in the bar below."));
     return;
   }
   data.actions.forEach((a, i) => {
@@ -1118,7 +1073,7 @@ async function loadActions() {
     const row = el("div", "act" + (refused ? " no" : a.error ? " err" : d === "approved" ? " ok" : ""));
     row.append(el("time", "", (a.ts || "").slice(11, 19)), el("span", "", a.summary || a.tool), el("em", "", label));
     box.appendChild(row);
-    if (i < 9) {
+    if (i < 7) {
       const li = el("div", "srow" + (refused ? " no" : a.error ? " err" : d === "approved" ? " amb" : " ok"));
       li.append(el("time", "", (a.ts || "").slice(11, 19)), el("em", "", label), el("span", "", a.summary || a.tool));
       home.appendChild(li);
@@ -1127,20 +1082,9 @@ async function loadActions() {
 }
 async function loadReminders() {
   let data; try { data = await api("/api/reminders"); } catch (e) { return; }
-  const list = data.reminders || [], box = $("reminders");
-  box.textContent = "";
-  if (!list.length) { box.appendChild(el("div", "empty", "No reminders. Say \u201cremind me at 5 to call Sam\u201d.")); return; }
-  list.slice(0, 4).forEach((r, i) => {
-    const row = el("div", "li"), x = el("button", "", "\u00d7");
-    x.title = "Cancel"; x.setAttribute("aria-label", "Cancel " + r.text);
-    x.onclick = async () => { try { await api("/api/reminders/cancel", { id: r.id }); } catch (e) {} loadReminders(); };
-    const what = el("div"), when = r.when.replace(" (", ", ").replace(/\)$/, "");
-    what.append(el("b", "", r.text), el("small", "", when + (r.repeat ? `, repeats ${r.repeat}` : "")));
-    const t = /\b(\d{1,2}:\d{2})\b/.exec(r.when);
-    row.append(el("span", "ico" + (i === 0 ? " amb" : ""), t ? t[1] : "REM"), what, x);
-    box.appendChild(row);
-  });
-  if (list.length > 4) box.appendChild(el("div", "empty", `${list.length - 4} more under Reminders.`));
+  const list = data.reminders || [];
+  S.reminders = list;
+  if (window.Apps && Apps.wall) Apps.wall();
 }
 async function loadMemories(q) {
   const box = $("memories");
@@ -1149,12 +1093,7 @@ async function loadMemories(q) {
   if (!q) {
     const side = $("sidemem"); side.textContent = "";
     if (!data.memories.length) side.appendChild(el("div", "empty", "Nothing yet. It builds up as we talk."));
-    data.memories.slice(0, 5).forEach(text => {
-      const li = el("div", "li"), what = el("div");
-      what.append(el("b", "", text.replace(/\s{2}\(viking:\/\/[^)]+\)\s*$/s, "")));
-      li.append(el("span", "ico", "MEM"), what, el("em", "", ""));
-      side.appendChild(li);
-    });
+    data.memories.slice(0, 5).forEach(text => side.appendChild(el("div", "mem1", text.replace(/\s{2}\(viking:\/\/[^)]+\)\s*$/s, ""))));
   }
   if (!data.memories.length) {
     box.appendChild(el("div", "empty", q ? "Nothing in memory matches that." : "No memories yet. They build up as we talk, or type a fact above and press Remember."));
@@ -1187,7 +1126,7 @@ function connect() {
     else if (e.type === "voice") { S.voice_ready = e.ready; S.voice_note = e.note || ""; renderControls(); }
     else if (e.type === "power") { S.changing = e.changing; S.waking = e.wake; poll(); }
     else if (e.type === "brain") { const { type, ...info } = e; S.brain_mode = info; renderBrain(); }
-    else if (e.type === "cleared") { $("log").textContent = ""; showStart(); }
+    else if (e.type === "cleared") { $("log").textContent = ""; $("lastq").textContent = ""; $("lasta").className = "a idle"; tick(); showStart(); }
     else if (e.type === "heard_nothing") setHint("I didn't catch that. Hold the key a moment longer and try again.", true);
   };
 }
@@ -1207,7 +1146,7 @@ async function boot() {
       sessionStorage.setItem("jarvisPage", st.page); location.reload(); return;
     }
     Object.assign(S, st);
-    $("log").textContent = "";
+    $("log").textContent = ""; $("lastq").textContent = "";
     (st.transcript || []).forEach(addMessage);
     showStart();
     clearInterval(boot.t); if (st.booting) boot.t = setInterval(poll, 1000);
@@ -1227,7 +1166,6 @@ async function pickBrain(e) {
   catch (err) { setHint(err.message, true); }
 }
 $("brainseg").addEventListener("click", pickBrain);
-$("hbrainseg").addEventListener("click", pickBrain);
 $("cmodel").addEventListener("change", async () => {
   try {
     S.brain_mode = await api("/api/brain", { model: $("cmodel").value });
@@ -1258,19 +1196,40 @@ $("tgform").addEventListener("submit", async e => {
 $("tgpair").onclick = async () => { try { S.telegram = await api("/api/telegram/pair", {}); renderPhone(); } catch (err) { setHint(err.message, true); } };
 $("tgoff").onclick = async () => { try { S.telegram = await api("/api/telegram", { token: "" }); renderPhone(); setHint("Telegram disconnected."); } catch (err) {} };
 
-$("qform").addEventListener("submit", async e => {
-  e.preventDefault();
-  const t = $("qtext").value;
-  if (!t.trim()) { $("qtext").focus(); return; }
-  location.hash = "#chat";
-  if (await send(t)) $("qtext").value = "";
-});
 $("form").addEventListener("submit", e => {
   e.preventDefault();
   if (busy() && !(S.pending.length && $("text").value.trim())) stopNow(); else send($("text").value);  // "yes" answers a waiting ask
 });
-$("text").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send($("text").value); } });
-$("text").addEventListener("input", grow);
+$("text").addEventListener("keydown", e => {
+  const box = $("finds"), all = [...box.querySelectorAll("a")], at = all.findIndex(a => a.classList.contains("sel"));
+  if (!box.hidden && all.length && (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Tab")) {
+    e.preventDefault();
+    const next = (at + (e.key === "ArrowUp" ? all.length - 1 : 1)) % all.length;
+    all.forEach((a, i) => a.classList.toggle("sel", i === next)); return;
+  }
+  if (e.key === "Escape") { finds(""); return; }
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    if (at >= 0) { location.hash = all[at].getAttribute("href"); $("text").value = ""; grow(); finds(""); return; }
+    send($("text").value);
+  }
+});
+$("text").addEventListener("input", () => { grow(); finds($("text").value); });
+/* Typing an app's name in the ask bar offers it; Enter still asks JARVIS unless you pick one with the arrow keys. */
+function finds(q) {
+  const box = $("finds"); box.textContent = "";
+  q = q.trim().toLowerCase();
+  const hits = q.length < 2 || typeof APP === "undefined" ? [] : Object.values(APP).filter(a =>
+    a.name.toLowerCase().includes(q) || a.tag.toLowerCase().includes(q) || a.id.includes(q)).slice(0, 4);
+  hits.forEach(a => {
+    const link = el("a"); link.href = "#apps/" + a.id;
+    link.style.setProperty("--c", `var(${a.color})`);
+    link.append(appIcon(a.id), el("span", "", "Open " + a.name));
+    link.onclick = () => { $("text").value = ""; grow(); finds(""); };
+    box.appendChild(link);
+  });
+  box.hidden = !hits.length;
+}
 $("attach").onclick = () => $("file").click();
 $("file").addEventListener("change", e => { if (e.target.files && e.target.files[0]) loadPhoto(e.target.files[0]); });
 $("prevx").onclick = () => { clearPhoto(); setHint(""); };
@@ -1278,7 +1237,7 @@ $("text").addEventListener("paste", e => {
   const item = [...(e.clipboardData && e.clipboardData.items || [])].find(i => i.type.startsWith("image/"));
   if (item) { e.preventDefault(); loadPhoto(item.getAsFile()); }
 });
-[$("form"), $("homeview")].forEach(zone => {  // drop a photo on Chat's message box or anywhere on Home
+[$("form"), $("homeview")].forEach(zone => {  // drop a photo on the ask bar or anywhere on Home
   ["dragenter", "dragover"].forEach(ev => zone.addEventListener(ev, e => { e.preventDefault(); $("form").classList.add("drop"); }));
   ["dragleave", "drop"].forEach(ev => zone.addEventListener(ev, e => { if (ev === "drop" || e.target === zone) $("form").classList.remove("drop"); }));
   zone.addEventListener("drop", e => {
@@ -1297,7 +1256,7 @@ async function power() {
   try { await api(wake ? "/api/wake" : "/api/sleep", {}); } catch (e) { setHint(e.message, true); }
 }
 $("power").onclick = power;
-$("wake").onclick = power;
+$("wake").onclick = () => { $("power").dataset.wake = "1"; power(); };
 $("quit").onclick = async () => {
   const b = $("quit");
   if (b.dataset.sure !== "1") {  // two presses, so a slip doesn't cost a minute of starting up again
@@ -1313,24 +1272,26 @@ $("keep").onclick = async () => {
   catch (e) { setHint("Couldn't save that: " + e.message, true); }
 };
 let micOn = false;
-[$("mic"), $("qmic")].forEach(mic => {
+{
+  const mic = $("mic");
   mic.addEventListener("pointerdown", async e => {
     if (mic.disabled || micOn) return;
-    micOn = true; mic.classList.add("live"); if (mic.id === "mic") mic.textContent = "Listening";
+    micOn = true; mic.classList.add("live"); mic.setAttribute("aria-label", "Listening");
     try { mic.setPointerCapture(e.pointerId); await api("/api/listen/start", {}); }
-    catch (err) { micOn = false; mic.classList.remove("live"); if (mic.id === "mic") mic.textContent = "Hold to talk"; setHint(err.message, true); }
+    catch (err) { micOn = false; mic.classList.remove("live"); mic.setAttribute("aria-label", "Hold to talk"); setHint(err.message, true); }
   });
   const micUp = async () => {
     if (!micOn) return;
-    micOn = false; mic.classList.remove("live"); if (mic.id === "mic") mic.textContent = "Hold to talk";
-    if (mic.id === "qmic" && S.view === "home") location.hash = "#chat";
+    micOn = false; mic.classList.remove("live"); mic.setAttribute("aria-label", "Hold to talk");
     try { await api("/api/listen/stop", {}); } catch (e) {}
   };
   mic.addEventListener("pointerup", micUp); mic.addEventListener("pointercancel", micUp);
-});
+}
 
 setInterval(tick, 1000); setInterval(poll, 3000); setInterval(loadActions, 8000); setInterval(loadReminders, 30000);
 setInterval(() => { if (S.view === "home" && S.booted) loadDefense(); }, 60000);
+/* every element with data-icon gets its picture */
+document.querySelectorAll("[data-icon]").forEach(n => n.prepend(icon(n.dataset.icon)));
 tick(); route(); boot().then(connect);
 </script>
 <script src="/static/apps.js?v=__V__"></script>

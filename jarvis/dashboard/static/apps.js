@@ -3,38 +3,8 @@
 "use strict";
 (() => {
 const A = { cat: null, app: "programs", jobs: new Map(), tool: "", tape: [], dir: "", filesFilter: "" };
-const LIST = [
-  ["Make", [["workshop", "WSH", "Workshop", "Furniture: drawing, cut list, hardware, 3D"],
-            ["pictures", "PIC", "Pictures", "Make pictures on your graphics card"],
-            ["upscayl", "UPS", "Upscale", "Make pictures bigger and sharper"],
-            ["video", "VID", "Video", "Cut, join, subtitle, download"],
-            ["3d", "3D", "3D models", "Blender and FreeCAD"],
-            ["openscad", "SCD", "OpenSCAD", "Measured parts as code"],
-            ["sketch", "SKT", "Sketches", "Excalidraw whiteboard"],
-            ["motion", "MOT", "Motion", "Animated video from HTML + GSAP"]]],
-  ["Media", [["obs", "OBS", "OBS Studio", "Record, stream, scenes"],
-             ["music", "MUS", "Music", "Pear Desktop: play, skip, search"],
-             ["audiobooks", "ABK", "Audiobooks", "Ebooks into audiobooks"]]],
-  ["Work", [["store", "STO", "Store", "Sums, materials, offers"],
-            ["documents", "DOC", "Documents", "Search everything you wrote"],
-            ["files", "FIL", "Files", "Browse and open"]]],
-  ["People", [["mail", "MAI", "Mail", "Read, write and sort email"],
-              ["messages", "MSG", "WhatsApp and calls", "Message or ring a number"],
-              ["phone", "TEL", "Phone line", "JARVIS makes and answers calls himself"],
-              ["contacts", "CON", "Contacts", "Names, emails and numbers"]]],
-  ["Files", [["sync", "SYN", "Sync", "Cloud drives and Syncthing"]]],
-  ["Business", [["shop", "SHP", "Shop dashboard", "Sales, stock and money at a glance"],
-                ["business", "BIZ", "Business apps", "ERP, CRM, accounts, inbox, marketing"]]],
-  ["Security", [["security", "SEC", "Security lab", "Scan your own network, test your own apps"],
-                ["strix", "STX", "Strix", "AI agents that test your code and apps"],
-                ["defense", "DEF", "Defense", "Who is knocking on this PC, and from where"]]],
-  ["Day", [["weather", "WEA", "Weather", "Forecast and briefing"],
-           ["reminders", "REM", "Reminders", "Reminders and timers"]]],
-  ["This PC", [["programs", "PRG", "Programs", "Start programs, switch windows"],
-               ["usage", "SPD", "Speed and cost", "How fast it answers, what Claude costs"],
-               ["tools", "ALL", "Every tool", "All of JARVIS's actions, plug-ins too"],
-               ["runs", "RUN", "Runs", "Everything you ran from here"]]],
-];
+/* The apps, their groups and icons live in catalog.js (the page uses them too). */
+const LIST = CATALOG.map(([group, , items]) => [group, items.map(x => x.slice(0, 4))]);
 const TITLES = Object.fromEntries(LIST.flatMap(([, items]) => items.map(([id, , name, sub]) => [id, [name, sub]])));
 
 /* ---- small helpers ---- */
@@ -136,6 +106,7 @@ function keep(job) {
   if (job.state === "done" && ["pictures", "video", "3d", "store", "workshop", "upscayl", "openscad", "sketch", "motion"].includes(job.app) && job.files && job.files.length) refreshRecent();
 }
 window.Apps = { onJob: e => { const { type, ...job } = e; keep(job); }, show: () => window.route(), reload: () => load(true), open: (sub, view) => route(sub, view),
+  wall: () => wall(), pcLine: () => pcLine(),
   onPhone: e => { if (A.app === "phone" && A.phoneRefresh) A.phoneRefresh(); if (e.done && e.text) say(e.text); } };
 
 function jobsBox(app) { const box = h("div", { class: "jobs", "data-app": app }); fillJobs(box); return box; }
@@ -254,57 +225,107 @@ function route(sub, view) {
   $("launcher").hidden = !!one; $("appopen").hidden = !one;
   if (!one) { drawLauncher(view === "security" ? "Security" : ""); load(); return; }
   if (sub !== A.app || !$("appbody").childElementCount) { A.app = sub; draw(); }
-  window.heading && window.heading(TITLES[sub][0], TITLES[sub][1]);
+  window.heading && window.heading(TITLES[sub][0], TITLES[sub][1], appIcon(sub, "lg"));
   renderDock();
   load();
 }
 
-/* The launcher: every app as a tile, grouped, with a search box. Home's Quick launch uses the same tiles. */
-const ltile = ([id, tag, name, sub]) => h("a", { class: "ltile" + (/^(strix|defense|security)$/.test(id) ? " sec" : ""), href: "#apps/" + id, "data-app": id },
-  h("i", { class: "tag" }, tag), h("span", {}, h("b", {}, name), h("small", {}, sub)));
+/* The launcher: every app as a tile with its icon, in its group's colour, with a search box. */
+const SEC = /^(strix|defense|security)$/;
+const ltile = ([id, , name, sub]) => h("a", { class: "mon apptile ltile", href: "#apps/" + id, "data-app": id, style: `--c:var(${APP[id].color})` },
+  appIcon(id), h("span", {}, h("b", {}, name), h("small", {}, sub)));
 function drawLauncher(only) {
   const box = $("lgroups"), q = ($("appq").value || "").trim().toLowerCase();
   box.textContent = "";
-  const groups = only ? LIST.filter(([g]) => g === only) : [LIST.find(([g]) => g === "Security"), ...LIST.filter(([g]) => g !== "Security")];
+  const groups = only ? CATALOG.filter(([g]) => g === only) : CATALOG;
   let shown = 0;
-  groups.forEach(([group, items]) => {
-    const hit = items.filter(([, , name, sub]) => !q || (name + " " + sub).toLowerCase().includes(q));
+  groups.forEach(([group, color, items]) => {
+    const hit = items.filter(([id, tag, name, sub]) => !q || (name + " " + sub + " " + tag).toLowerCase().includes(q));
     if (!hit.length) return;
     shown += hit.length;
-    box.append(h("section", { class: "lgroup" }, only ? null : h("h3", {}, group), h("div", { class: "ltiles" }, hit.map(ltile))));
+    box.append(h("section", { class: "lgroup", style: `--c:var(${color})` }, only ? null : h("h3", {}, group),
+      h("div", { class: "ltiles" }, hit.map(ltile))));
   });
   $("appfind").hidden = !!only;
   if (only === "Security") {
-    const d = S.defense, c = (d && d.counts) || {};
+    const d = S.defense, lvl = d ? ({ medium: "mid", high: "bad" }[d.level] || "") : "dim";
     box.prepend(note("Strix tests your own apps for holes. Defense watches who knocks on this PC. The Security lab runs scans from the Kali VM."));
-    if (d) box.prepend(h("a", { class: "panel box secsum", href: "#apps/defense" }, h("h3", {}, "Defense now", h("small", {}, "open")),
-      h("div", { class: "big " + ({ medium: "mid", high: "bad" }[d.level] || "ok") }, $("hdef").textContent), h("p", { class: "brainnote" }, $("hdefnote").textContent)));
+    box.prepend(h("a", { class: "mon secsum", href: "#apps/defense", style: `--c:var(--${lvl === "bad" ? "red" : lvl === "mid" ? "amb" : "grn"})` },
+      h("div", { class: "cam" }, "Defense now"), h("div", { class: "bigword " + lvl }, $("hdef").textContent), h("p", {}, $("hdefnote").textContent)));
   }
-  if (!shown) box.append(note("No app matches that."));
+  if (!shown) box.append(note("No app matches that. Press Enter in the bar below to ask JARVIS instead."));
 }
 $("appq").addEventListener("input", () => drawLauncher(location.hash.startsWith("#security") ? "Security" : ""));
-(function quick() {
-  const box = $("hlaunch"), want = ["strix", "defense", "workshop", "pictures", "video", "files"];
-  const all = LIST.flatMap(([, items]) => items);
-  box.append(...want.map(id => all.find(x => x[0] === id)).filter(Boolean).map(ltile));
-  $("allapps").textContent = `All ${all.length} apps`;
-})();
-/* Home's Running now: live runs first, then the newest finished ones. */
+
+/* Home's small tiles: the apps used most, each with one live line where there is something to say. */
+const WALL = ["reminders", "mail", "weather", "programs", "workshop", "pictures", "video", "3d", "files", "messages"];
+function wall() {
+  const box = $("smalltiles"); if (!box) return;
+  const line = id => {
+    if (id === "reminders") {
+      const r = (S.reminders || [])[0];
+      return r ? [r.text + ", " + r.when.replace(/\s*\(.*$/, ""), "c"] : ["None set", ""];
+    }
+    if (id === "mail") return A.cat ? (A.cat.mail && A.cat.mail.set ? ["Connected", "c"] : ["Not set up", ""]) : [TITLES.mail[1], ""];
+    if (id === "programs") return S.pcline ? [S.pcline[0], S.pcline[1] ? "hot" : ""] : [TITLES.programs[1], ""];
+    const live = [...A.jobs.values()].find(j => j.app === id && (j.state === "queued" || j.state === "running"));
+    return live ? ["Working: " + (live.summary || live.tool), "c"] : [TITLES[id][1], ""];
+  };
+  if (!box.childElementCount) {
+    WALL.forEach(id => box.append(h("a", { class: "mon apptile", href: "#apps/" + id, "data-app": id, style: `--c:var(${APP[id].color})` },
+      appIcon(id), h("span", {}, h("b", {}, id === "programs" ? "This PC" : id === "messages" ? "WhatsApp" : TITLES[id][0]), h("small")))));
+    box.append(h("a", { class: "mon apptile all", href: "#apps", style: "--c:var(--cy)" },
+      h("span", { class: "ic" }, icon("layout-grid")), h("span", {}, h("b", {}, `All ${LIST.flatMap(([, i]) => i).length} apps`), h("small", {}, "Every tool, by group"))));
+  }
+  box.querySelectorAll("[data-app]").forEach(a => {
+    const [text, cls] = line(a.dataset.app), s = a.querySelector("small");
+    s.textContent = text; s.className = cls;
+  });
+}
+function pcLine() { wall(); }
+
+/* Home's Running now: live runs first, then the newest finished ones. The Strix camera shows its own scan. */
 function homeJobs() {
   const box = $("hjobs"); if (!box) return;
   const live = j => j.state === "queued" || j.state === "running";
-  const list = [...A.jobs.values()].sort((a, b) => (live(b) - live(a)) || (b.ts - a.ts)).slice(0, 3);
+  const all = [...A.jobs.values()].sort((a, b) => (live(b) - live(a)) || (b.ts - a.ts)), list = all.slice(0, 3);
   box.textContent = "";
-  if (!list.length) { box.append(h("div", { class: "empty" }, "Nothing running. Start something from Apps, or just ask.")); return; }
-  const tagFor = app => (LIST.flatMap(([, i]) => i).find(x => x[0] === app) || [, "RUN"])[1];
+  if (!list.length) box.append(h("div", { class: "empty" }, "Nothing running. Start something from All apps, or just ask."));
   list.forEach(j => {
     const on = live(j), st = j.state === "done" ? "ok" : j.state === "failed" ? "no" : on ? "cy" : "";
-    box.append(h("a", { class: "li", href: "#apps/" + (TITLES[j.app] ? j.app : "runs") },
-      h("span", { class: "ico" + (j.ask && on ? " amb" : "") }, tagFor(j.app)),
+    const app = APP[j.app] ? j.app : "runs";
+    box.append(h("a", { class: "run", href: "#apps/" + app, style: `--c:var(${APP[app].color})` }, appIcon(app),
       h("div", {}, h("b", {}, j.summary || j.tool), h("small", {}, on ? (j.ask ? "Needs your OK" : "Working") : (STATES[j.state] || j.state) + (j.seconds != null ? `, ${j.seconds} s` : "")),
         on ? h("div", { class: "prog" }, h("u")) : null),
       h("em", { class: st }, on ? "live" : j.state === "done" ? "done" : j.state)));
   });
+  strixCam(all.find(j => j.app === "strix" && live(j)));
+  wall();
+}
+async function strixCam(scan) {
+  const box = $("strixbox"); if (!box) return;
+  $("strixrec").hidden = !scan;
+  if (scan) {
+    box.textContent = "";
+    const mins = Math.max(1, Math.round((Date.now() / 1000 - (scan.started || scan.ts)) / 60));
+    box.append(h("div", { class: "bigword", style: "color:var(--c)" }, "Scanning"), h("p", {}, scan.summary || "A Strix scan"),
+      h("div", { class: "prog" }, h("u")), h("p", {}, `${mins} min so far. Open Strix to follow it.`));
+    return;
+  }
+  if (strixCam.t && Date.now() - strixCam.t < 60000 && box.childElementCount) return;
+  strixCam.t = Date.now();
+  let d; try { d = await api("/api/x/strix"); } catch (e) { d = null; }
+  if ($("strixrec").hidden === false) return;
+  box.textContent = "";
+  const r = d && (d.runs || [])[0];
+  if (!d) box.append(h("div", { class: "bigword dim" }, "Not running"), h("p", {}, "Open Strix to see why."));
+  else if (!d.installed) box.append(h("div", { class: "bigword dim" }, "Not set up"), h("p", {}, "Open Strix to connect it."));
+  else if (!r) box.append(h("div", { class: "bigword dim" }, "No scans yet"), h("p", {}, "Open Strix to test one of your own apps."));
+  else {
+    const bad = r.findings > 0, worst = r.worst ? `, worst: ${r.worst}` : "";
+    box.append(h("div", { class: "bigword " + (bad ? (/crit|high/i.test(r.worst || "") ? "bad" : "mid") : "") }, bad ? `${r.findings} finding${r.findings === 1 ? "" : "s"}` : "Nothing found"),
+      h("p", {}, `Last scan: ${r.target || r.name || "a target"}${worst}.`), h("p", {}, r.mtime ? ago(r.mtime) : ""));
+  }
 }
 
 function renderDock() {
@@ -340,7 +361,7 @@ async function load(force) {
 
 function draw() {
   const body = $("appbody"), [name, sub] = TITLES[A.app];
-  $("apptitle").textContent = name; $("appsub").textContent = sub;
+  $("apptitle").textContent = name; $("appsub").textContent = sub;  // the page heading shows them; these are for screen readers
   const tools = $("apptools"); tools.textContent = "";
   body.textContent = ""; say("");
   if (!A.cat) { body.append(note("Loading…")); return; }
