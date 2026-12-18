@@ -438,6 +438,7 @@ HUNT_CHANNELS = ("Security", "System", "Microsoft-Windows-Sysmon/Operational", "
                  "Microsoft-Windows-TerminalServices-LocalSessionManager/Operational", "Microsoft-Windows-Windows Firewall With Advanced Security/Firewall")
 HUNT_LEVEL = {"crit": "high", "critical": "high", "high": "high", "med": "medium", "medium": "medium", "low": "low"}
 HUNT_KEEP_DAYS = 7
+HUNT_PARSER = 2  # bump when parse_hayabusa learns something: the next hunt re-reads the last day with it
 # Hayabusa's generic "(Sysmon Alert)" rules fire on every Sysmon event that sysmon-modular tags: hundreds a day
 # on a normal PC (measured: ~1,100 of ~1,700 medium/high hits in one day). The specific Sigma rules stay.
 HUNT_IGNORE_DEFAULT = ("(Sysmon Alert)",)
@@ -536,7 +537,8 @@ class Hunt:
                 st["note"] = "Hayabusa isn't installed (run scripts/defense/setup_deep_defense.ps1 as administrator)"
                 _save(self.path, st)
                 return st
-            start = max(st.get("last", 0) - 60, now - 24 * 3600)  # a minute of overlap; never more than a day
+            reparse = st.get("parser", 1) < HUNT_PARSER
+            start = now - 24 * 3600 if reparse else max(st.get("last", 0) - 60, now - 24 * 3600)  # a minute of overlap; never more than a day
             ms = int((now - start) * 1000)
             self.dir.mkdir(parents=True, exist_ok=True)
             for old in self.dir.glob("*.evtx"):
@@ -579,6 +581,9 @@ class Hunt:
                 # alerts at its own level.
                 st["baseline"] = sorted({d["rule"] for d in found})
                 st["baseline_at"] = now
+            if reparse:  # the day just re-read replaces what an older parser kept of it
+                st["items"] = [d for d in st["items"] if d["t"] < start]
+                st["parser"] = HUNT_PARSER
             seen = {(d["rule"], d["channel"], str(d["record"])) for d in st["items"]}
             new = [d for d in found if (d["rule"], d["channel"], str(d["record"])) not in seen]
             keep = now - HUNT_KEEP_DAYS * 86400
@@ -713,8 +718,13 @@ class Watch:
             return {"unsupported": True}
         import os
 
+        # Windows PowerShell's own module folders only: started from PowerShell 7, it would inherit 7's folders and
+        # autoload their PowerShellGet, whose manifest (full of Invoke-WebRequest) trips a Sigma rule every minute.
+        sysroot, progfiles = os.environ.get("SystemRoot", r"C:\Windows"), os.environ.get("ProgramFiles", r"C:\Program Files")
+        modules = rf"{progfiles}\WindowsPowerShell\Modules;{sysroot}\system32\WindowsPowerShell\v1.0\Modules"
         r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", PS_COLLECT], capture_output=True,
-                           text=True, timeout=60, env={**os.environ, "JD_HOURS": str(hours), "JD_BAIT": "|".join(bait_files(cfg))},
+                           text=True, timeout=60, env={**os.environ, "PSModulePath": modules, "JD_HOURS": str(hours),
+                                                       "JD_BAIT": "|".join(bait_files(cfg))},
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         try:
             return json.loads(r.stdout.strip() or "{}")
