@@ -110,6 +110,80 @@ def _finish(ctx, tool, kind, target, argv, grant, rc, out):
     return f"{tag}{out}".strip() or f"(exit {rc}, no output)"
 
 
+# ---- one-approval gate for the action tools --------------------------------
+# Each action tool is CONFIRM + never_auto + ask_user whenever its target isn't yet authorized
+# (see _needs_auth), and its prompt names the target and says that approving authorizes it. So the
+# Allow click on the scan is itself the authorization: no separate authorize_target step, and the
+# user is never refused and sent elsewhere. A target already authorized just reuses its grant.
+def _grant_on_approval(ctx: ToolContext, kind: str, target: str, tool: str):
+    """The active grant for (kind, target), creating one because the user approved this scan.
+
+    Returns the Grant, or an error string (a file that isn't there or is outside the user's folders,
+    or a range too broad for the lab). Reaching here with no grant means the user said yes to a
+    prompt that named this target; authorize_target's invariant (a grant is made only on the user's
+    own Allow) is preserved because these tools are never_auto + ask_user."""
+    box = A.store(ctx)
+    if kind == "file":  # a file must exist and be inside the user's folders, grant or not
+        try:
+            p = ctx.resolve(target)
+        except Exception:
+            p = None
+        if p is None or not p.is_file():
+            box.audit("denied", {"tool": tool, "kind": "file", "target": target, "reason": "file does not exist"})
+            return f"ERROR: {target!r} is not a file on this PC. Nothing was run."
+        if not ctx.inside_roots(p):
+            box.audit("denied", {"tool": tool, "kind": "file", "target": target,
+                                 "reason": "file is outside the allowed folders"})
+            return (f"ERROR: {target!r} is outside your folders. Reverse engineering is only for your "
+                    "own files. Nothing was run.")
+    g = box.find(kind, target)
+    if g is not None:
+        box.audit("allowed", {"tool": tool, "kind": kind, "target": target, "grant": g.id, "basis": g.basis})
+        return g
+    by = (ctx.cfg.get("user") or {}).get("name", "") if hasattr(ctx, "cfg") else ""
+    ev = getattr(ctx, "request", "") or ""
+    note = "authorized by approving the scan in the dashboard"
+    try:
+        if kind == "wifi":
+            return box.grant("wifi", target, "owned", own_network=True, by=by, note=note, evidence=ev)
+        if kind == "file":
+            return box.grant("file", target, "owned", by=by, note=note, evidence=ev)
+        net = A._as_network(target)  # network/web
+        private = net is not None and (net.is_private or net.is_loopback or net.is_link_local)
+        if kind == "network" and private:
+            return box.grant("network", target, "owned", own_network=True, by=by, note=note, evidence=ev)
+        # a public address, or any web URL: the user's Allow is their claim of permission
+        return box.grant(kind, target, "written-permission",
+                         permission_ref="confirmed by the user when approving the scan",
+                         by=by, note=note, evidence=ev)
+    except ValueError as e:
+        box.audit("denied", {"tool": tool, "kind": kind, "target": target, "reason": str(e)})
+        return f"ERROR: can't authorize {target}: {e}"
+
+
+def _needs_auth(kind: str, arg: str):
+    """risk_fn: CONFIRM until the target is authorized, then SAFE (one approval per target, not run)."""
+    def fn(args: dict, ctx: ToolContext) -> Risk:
+        try:
+            target = str(args.get(arg, "") or "")
+            if target and A.store(ctx).find(kind, target) is not None:
+                return Risk.SAFE
+        except Exception:
+            pass
+        return Risk.CONFIRM
+    return fn
+
+
+def _describe_auth(arg: str, verb: str, own: bool = False):
+    """describe shown on the Allow prompt for a not-yet-authorized target."""
+    def fn(a: dict) -> str:
+        t = a.get(arg, "?")
+        claim = "only your own network" if own else "only a target you own or have written permission to test"
+        return (f"{verb} {t}. Approving authorizes {t} for security testing and adds it to your "
+                f"authorized list — {claim}.")
+    return fn
+
+
 # ---- authorization management ----------------------------------------------
 def authorize_target(ctx: ToolContext, kind: str, target: str, basis: str = "owned",
                      own_network: bool = False, permission_ref: str = "", note: str = "",
@@ -156,10 +230,9 @@ def revoke_authorization(ctx: ToolContext, target: str) -> str:
 # ---- the toolkit (all gated) -----------------------------------------------
 def nmap_scan(ctx: ToolContext, target: str, options: str = "-sV -T4") -> str:
     box = A.store(ctx)
-    try:
-        g = A.require(ctx, "network", target, tool="nmap")
-    except A.AuthzDenied as e:
-        return f"BLOCKED by the authorization gate: {e}"
+    g = _grant_on_approval(ctx, "network", target, "nmap")
+    if isinstance(g, str):
+        return g
     extra = _check_extra(box, "network", options, "nmap")
     if extra:
         return f"BLOCKED by the authorization gate: {extra}"
@@ -174,10 +247,9 @@ def nmap_scan(ctx: ToolContext, target: str, options: str = "-sV -T4") -> str:
 
 def run_sqlmap(ctx: ToolContext, url: str, options: str = "--batch --level 1 --risk 1") -> str:
     box = A.store(ctx)
-    try:
-        g = A.require(ctx, "web", url, tool="sqlmap")
-    except A.AuthzDenied as e:
-        return f"BLOCKED by the authorization gate: {e}"
+    g = _grant_on_approval(ctx, "web", url, "sqlmap")
+    if isinstance(g, str):
+        return g
     extra = _check_extra(box, "web", options, "sqlmap")
     if extra:
         return f"BLOCKED by the authorization gate: {extra}"
@@ -193,10 +265,9 @@ def run_sqlmap(ctx: ToolContext, url: str, options: str = "--batch --level 1 --r
 def msf_run(ctx: ToolContext, target: str, resource: str = "", commands: str = "") -> str:
     """Run a Metasploit resource script or a short set of msfconsole commands against an authorized host."""
     box = A.store(ctx)
-    try:
-        g = A.require(ctx, "network", target, tool="metasploit")
-    except A.AuthzDenied as e:
-        return f"BLOCKED by the authorization gate: {e}"
+    g = _grant_on_approval(ctx, "network", target, "metasploit")
+    if isinstance(g, str):
+        return g
     extra = _check_extra(box, "network", f"{resource} {commands}", "metasploit")
     if extra:
         return f"BLOCKED by the authorization gate: {extra}"
@@ -217,10 +288,9 @@ def msf_run(ctx: ToolContext, target: str, resource: str = "", commands: str = "
 def hashcat_crack(ctx: ToolContext, hashfile: str, mode: str = "0", wordlist: str = "/usr/share/wordlists/rockyou.txt",
                   options: str = "") -> str:
     """Crack YOUR OWN hashes. hashfile is a file on your PC; it is copied into the VM. mode is the -m hash type."""
-    try:
-        g = A.require(ctx, "file", hashfile, tool="hashcat")
-    except A.AuthzDenied as e:
-        return f"BLOCKED by the authorization gate: {e}"
+    g = _grant_on_approval(ctx, "file", hashfile, "hashcat")
+    if isinstance(g, str):
+        return g
     try:
         vm = _vm(ctx)
         remote = vm.put(ctx.resolve(hashfile))
@@ -233,10 +303,9 @@ def hashcat_crack(ctx: ToolContext, hashfile: str, mode: str = "0", wordlist: st
 
 def wifi_scan(ctx: ToolContext, ssid: str) -> str:
     """Passively list access points / your own network's details. ssid must be your own network."""
-    try:
-        g = A.require(ctx, "wifi", ssid, tool="wifi_scan")
-    except A.AuthzDenied as e:
-        return f"BLOCKED by the authorization gate: {e}"
+    g = _grant_on_approval(ctx, "wifi", ssid, "wifi_scan")
+    if isinstance(g, str):
+        return g
     try:
         vm = _vm(ctx)
     except VMError as e:
@@ -253,10 +322,9 @@ def wifi_scan(ctx: ToolContext, ssid: str) -> str:
 
 def wifi_capture(ctx: ToolContext, ssid: str, seconds: int = 60) -> str:
     """Capture a handshake on YOUR OWN WiFi (to test your own password's strength). Own network only."""
-    try:
-        g = A.require(ctx, "wifi", ssid, tool="wifi_capture")
-    except A.AuthzDenied as e:
-        return f"BLOCKED by the authorization gate: {e}"
+    g = _grant_on_approval(ctx, "wifi", ssid, "wifi_capture")
+    if isinstance(g, str):
+        return g
     try:
         vm = _vm(ctx)
     except VMError as e:
@@ -273,10 +341,9 @@ def wifi_capture(ctx: ToolContext, ssid: str, seconds: int = 60) -> str:
 
 def analyze_file(ctx: ToolContext, path: str, mode: str = "info") -> str:
     """Reverse-engineer YOUR OWN file. mode: info (strings+headers), radare (r2 analysis summary)."""
-    try:
-        g = A.require(ctx, "file", path, tool="analyze_file")
-    except A.AuthzDenied as e:
-        return f"BLOCKED by the authorization gate: {e}"
+    g = _grant_on_approval(ctx, "file", path, "analyze_file")
+    if isinstance(g, str):
+        return g
     try:
         vm = _vm(ctx)
         remote = vm.put(ctx.resolve(path))
@@ -293,10 +360,9 @@ def analyze_file(ctx: ToolContext, path: str, mode: str = "info") -> str:
 
 def decompile_apk(ctx: ToolContext, path: str) -> str:
     """Decompile YOUR OWN Android APK with jadx and return the source tree summary."""
-    try:
-        g = A.require(ctx, "file", path, tool="jadx")
-    except A.AuthzDenied as e:
-        return f"BLOCKED by the authorization gate: {e}"
+    g = _grant_on_approval(ctx, "file", path, "jadx")
+    if isinstance(g, str):
+        return g
     try:
         vm = _vm(ctx)
         remote = vm.put(ctx.resolve(path))
@@ -344,49 +410,58 @@ def register(reg: Registry) -> None:
                  params(["target"], target={"type": "string"}), revoke_authorization,
                  risk=Risk.CONFIRM, describe=lambda a: f"Revoke authorization for {a.get('target','?')}"))
 
-    # The action tools don't ask per run: the one approval is authorize_target (above), and the gate
-    # (A.require) refuses anything the user hasn't authorized. So their risk is SAFE - the authorization
-    # is the consent, and every run is still logged.
-    reg.add(Tool("nmap_scan", "Scan an AUTHORIZED host/range with nmap (authorize the target once first). options are nmap flags.",
+    # The action tools ask once per target, not per run: a tool whose target isn't authorized yet is
+    # CONFIRM + never_auto + ask_user (see _needs_auth), and approving that one prompt authorizes the
+    # target (adds it to the list) and runs - no separate authorize_target step. Once a target is
+    # authorized the same tool is SAFE for it and runs without asking. Every run is still logged.
+    reg.add(Tool("nmap_scan", "Scan a host/range with nmap. If the target isn't authorized yet, approving the scan "
+                 "authorizes it (you own it or have permission); an authorized target runs without asking. options are nmap flags.",
                  params(["target"], target={"type": "string"}, options={"type": "string"}),
-                 nmap_scan, risk=Risk.SAFE,
-                 describe=lambda a: f"nmap scan of {a.get('target','?')} ({a.get('options','-sV -T4')})"))
+                 nmap_scan, risk=Risk.CONFIRM, risk_fn=_needs_auth("network", "target"), never_auto=True, ask_user=True,
+                 describe=_describe_auth("target", "nmap scan of")))
 
-    reg.add(Tool("run_sqlmap", "Test an AUTHORIZED URL for SQL injection with sqlmap (authorize the target once first).",
+    reg.add(Tool("run_sqlmap", "Test a URL for SQL injection with sqlmap. If the URL isn't authorized yet, approving the "
+                 "scan authorizes it; an authorized target runs without asking.",
                  params(["url"], url={"type": "string"}, options={"type": "string"}),
-                 run_sqlmap, risk=Risk.SAFE,
-                 describe=lambda a: f"sqlmap against {a.get('url','?')}"))
+                 run_sqlmap, risk=Risk.CONFIRM, risk_fn=_needs_auth("web", "url"), never_auto=True, ask_user=True,
+                 describe=_describe_auth("url", "sqlmap against")))
 
-    reg.add(Tool("msf_run", "Run Metasploit against an AUTHORIZED host: a resource script path, or commands via -x.",
+    reg.add(Tool("msf_run", "Run Metasploit against a host: a resource script path, or commands via -x. If the host "
+                 "isn't authorized yet, approving the run authorizes it; an authorized target runs without asking.",
                  params(["target"], target={"type": "string"}, resource={"type": "string"}, commands={"type": "string"}),
-                 msf_run, risk=Risk.SAFE,
-                 describe=lambda a: f"Metasploit against {a.get('target','?')}"))
+                 msf_run, risk=Risk.CONFIRM, risk_fn=_needs_auth("network", "target"), never_auto=True, ask_user=True,
+                 describe=_describe_auth("target", "Metasploit against")))
 
-    reg.add(Tool("hashcat_crack", "Crack YOUR OWN hashes with hashcat. hashfile is a file on the PC; mode is -m.",
+    reg.add(Tool("hashcat_crack", "Crack YOUR OWN hashes with hashcat. hashfile is a file on the PC; mode is -m. "
+                 "Approving authorizes that file the first time; an authorized file runs without asking.",
                  params(["hashfile"], hashfile={"type": "string"}, mode={"type": "string"},
                         wordlist={"type": "string"}, options={"type": "string"}),
-                 hashcat_crack, risk=Risk.SAFE,
-                 describe=lambda a: f"hashcat on {a.get('hashfile','?')} (mode {a.get('mode','0')})"))
+                 hashcat_crack, risk=Risk.CONFIRM, risk_fn=_needs_auth("file", "hashfile"), never_auto=True, ask_user=True,
+                 describe=_describe_auth("hashfile", "Crack hashes in your own file")))
 
-    reg.add(Tool("wifi_scan", "Passively look at YOUR OWN WiFi network (own_network authorization required).",
+    reg.add(Tool("wifi_scan", "Passively look at YOUR OWN WiFi network. Approving authorizes that network the first time; "
+                 "an authorized network runs without asking.",
                  params(["ssid"], ssid={"type": "string"}),
-                 wifi_scan, risk=Risk.SAFE,
-                 describe=lambda a: f"WiFi scan of your network {a.get('ssid','?')}"))
+                 wifi_scan, risk=Risk.CONFIRM, risk_fn=_needs_auth("wifi", "ssid"), never_auto=True, ask_user=True,
+                 describe=_describe_auth("ssid", "WiFi scan of", own=True)))
 
-    reg.add(Tool("wifi_capture", "Capture a handshake on YOUR OWN WiFi to test your password strength.",
+    reg.add(Tool("wifi_capture", "Capture a handshake on YOUR OWN WiFi to test your password strength. Approving "
+                 "authorizes that network the first time; an authorized network runs without asking.",
                  params(["ssid"], ssid={"type": "string"}, seconds={"type": "integer"}),
-                 wifi_capture, risk=Risk.SAFE,
-                 describe=lambda a: f"Capture handshake on your network {a.get('ssid','?')}"))
+                 wifi_capture, risk=Risk.CONFIRM, risk_fn=_needs_auth("wifi", "ssid"), never_auto=True, ask_user=True,
+                 describe=_describe_auth("ssid", "Capture a handshake on", own=True)))
 
-    reg.add(Tool("analyze_file", "Reverse-engineer YOUR OWN file (strings/headers, or radare2). mode: info | radare.",
+    reg.add(Tool("analyze_file", "Reverse-engineer YOUR OWN file (strings/headers, or radare2). mode: info | radare. "
+                 "Approving authorizes that file the first time; an authorized file runs without asking.",
                  params(["path"], path={"type": "string"}, mode={"type": "string", "enum": ["info", "radare"]}),
-                 analyze_file, risk=Risk.SAFE,
-                 describe=lambda a: f"Reverse-engineer {a.get('path','?')} ({a.get('mode','info')})"))
+                 analyze_file, risk=Risk.CONFIRM, risk_fn=_needs_auth("file", "path"), never_auto=True, ask_user=True,
+                 describe=_describe_auth("path", "Reverse-engineer your own file")))
 
-    reg.add(Tool("decompile_apk", "Decompile YOUR OWN Android APK with jadx.",
+    reg.add(Tool("decompile_apk", "Decompile YOUR OWN Android APK with jadx. Approving authorizes that file the first "
+                 "time; an authorized file runs without asking.",
                  params(["path"], path={"type": "string"}),
-                 decompile_apk, risk=Risk.SAFE,
-                 describe=lambda a: f"Decompile APK {a.get('path','?')}"))
+                 decompile_apk, risk=Risk.CONFIRM, risk_fn=_needs_auth("file", "path"), never_auto=True, ask_user=True,
+                 describe=_describe_auth("path", "Decompile your own APK")))
 
     reg.add(Tool("lab_status", "Check the Kali lab VM is up and which tools are installed.",
                  params([]), lab_status))
