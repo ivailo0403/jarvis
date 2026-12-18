@@ -10,8 +10,9 @@ import re
 import time
 from typing import Any, Callable
 
-from . import journal, settings, toolpick, usage
+from . import journal, lessons, settings, toolpick, usage
 from .journal import Diary, Skills, worked_steps
+from .lessons import Lessons
 from .shrink import noisy, shrink
 from .brain import Brain, BrainError
 from .memory import Memory
@@ -79,6 +80,13 @@ class Agent:
         self.last_meter: dict[str, Any] | None = None
         if self.usage is not None and registry.get("usage_report") is None:
             usage.register(registry, self.usage)
+        # What went wrong, and lessons from it that wait for the user's yes (see lessons.py).
+        self.lessons = Lessons(ctx.data_dir / "lessons.json") if cfg.get("lessons", True) else None
+        if self.lessons is not None and registry.get("lessons") is None:
+            lessons.register(registry, self.lessons)
+        self.last_answer = ""
+        self.slip = ""  # how the current request went wrong by itself, if it did: stuck, steps or claimed
+        self.corrected: dict[str, Any] | None = None  # the mistake this request corrects, told to the brain once
         # The local brain sees only the tools that fit this request (see toolpick): these say which.
         self.last_tools: set[str] = set()  # used for the previous question; shown again for a follow-up
         self.last_request = ""
@@ -166,6 +174,9 @@ class Agent:
         if self.last_steps:
             lines.append(self.last_steps)
             self.last_steps = ""
+        if self.corrected:
+            lines.append(lessons.hint(self.corrected))
+            self.corrected = None
         page = BROWSER.where()
         if page:
             lines.append(f"Browser window shows: {page}")
@@ -244,6 +255,7 @@ class Agent:
         BROWSER.new_request()
         self._close_last_request()
         self.ctx.request = text
+        self._spot_correction(text)
         mode = "claude" if use_cloud else self.mode
         cloud_ready = bool(self.cloud and self.cloud.available())
         if mode == "claude" and not cloud_ready:
@@ -322,7 +334,7 @@ class Agent:
                             "way, or tell the user plainly that it didn't work.")})
                         self.on_tool("brain", "Checking that it really did it")
                         continue
-                    answer = f"That didn't work, sir. {failure}"
+                    answer, self.slip = f"That didn't work, sir. {failure}", "claimed"
                     self.history.append({"role": "assistant", "content": answer})
                     break
                 if nudged and not _used_tools(self.history[start + 1:]):
@@ -330,7 +342,7 @@ class Agent:
                     # had to be looked at, would be made up: say so plainly instead.
                     looking = bool(FRESH.search(text) or (ACT.search(text) and LOOK_ASK.search(text)))
                     if _claims(reply.text) or looking:
-                        answer = HONEST if _claims(reply.text) else HONEST_LOOK
+                        answer, self.slip = (HONEST if _claims(reply.text) else HONEST_LOOK), "claimed"
                         self.history.append({"role": "assistant", "content": answer})
                         break
                 if not nudged and _needs_tool(text, reply.text, self.history[start + 1:]):
@@ -387,6 +399,7 @@ class Agent:
                 steps = steps_summary(self.history[start:], head="What I tried")
                 answer = (f"I got stuck, so I stopped rather than keep repeating myself. {steps}. "
                           "Tell me what you see on the screen, or how you'd like me to go about it.")
+                self.slip = "stuck"
                 self.history.append({"role": "assistant", "content": answer})
                 break
             if loops.idle == THINK_AFTER and self._sees_next(mode, brain, cloud_ready):
@@ -395,7 +408,7 @@ class Agent:
                 self.history[-1]["content"] += "\n" + STUCK
             self._trim(final=False)
         else:
-            answer = "I stopped after too many steps. Tell me how you'd like to continue."
+            answer, self.slip = "I stopped after too many steps. Tell me how you'd like to continue.", "steps"
             self.history.append({"role": "assistant", "content": answer})
 
         self.memory.record("assistant", answer)
@@ -409,6 +422,7 @@ class Agent:
         self.last_tools = {c.name for m in self.history[start:] for c in (m.get("tool_calls") or [])
                            if c.name != "more_tools"}
         self.last_request = text
+        self.last_answer = answer
         self._trim()
         return answer
 
@@ -453,6 +467,19 @@ class Agent:
         self.current_tools = [s.name for s in self.shown]  # and keeps them, at the end, for the next questions
         return "Added for your next step: " + "; ".join(f"{s.name}: {s.description[:120]}" for s in found)
 
+    def _spot_correction(self, text: str) -> None:
+        """If this request says the last answer was wrong, write that down and tell the brain once."""
+        self.slip, self.corrected = "", None
+        if self.lessons is None or not getattr(self, "notes", True) or not self.last_request:
+            return
+        try:
+            if lessons.is_correction(text, self.last_answer):
+                self.corrected = self.lessons.note("corrected", self.last_request, tried=self.last_steps, said=text)
+                if self.corrected:
+                    self.last_tools = self.last_tools | {"lessons"}  # so the local brain is shown the tool this time
+        except Exception as e:  # a lesson never costs an answer
+            log.warning("lessons: %s", e)
+
     def _note(self, ask: str, answer: str, steps: list[dict[str, Any]], worked: bool, seconds: float) -> None:
         """Write the request in the diary, and keep its method if it worked. Never fails the answer."""
         if not self.notes:
@@ -464,6 +491,8 @@ class Agent:
             denied = any(m["role"] == "tool" and str(m.get("content", "")).startswith("DENIED") for m in steps)
             if worked and not denied and self.skills is not None:
                 self.skills.learn(ask, done, self.answered_by)
+            if self.slip and self.lessons is not None:
+                self.lessons.note(self.slip, ask, tried=steps_summary(steps, head="Tried"))
         except Exception as e:
             log.warning("diary/skills: %s", e)
 

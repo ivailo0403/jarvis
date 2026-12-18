@@ -5,8 +5,9 @@
    off the antivirus), and JARVIS can't change its own program, settings or
    data with its file tools. Not even a "yes" runs these.
 2. Confirmation: only deleting (a folder, or anything outside your folders),
-   uninstalling, buy/pay clicks, and running a program or code that came from
-   the internet are shown to you and run only if you answer yes. Other
+   uninstalling, buy/pay clicks, running a program or code that came from the
+   internet, and keeping a lesson JARVIS proposed as a standing rule are shown
+   to you and run only if you answer yes. Other
    CONFIRM-risk actions run without asking when listed in config:
    tools.auto_approve.
 3. Action log: every call, its decision and its result go to
