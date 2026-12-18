@@ -1,5 +1,5 @@
 # Deep defense for JARVIS's Defense screen: catch a careful intruder, not only a noisy one.
-# Run in PowerShell as administrator, after setup_defense.ps1:
+# Run in PowerShell as administrator (it runs setup_defense.ps1 first, so this one command does both):
 #   powershell -ExecutionPolicy Bypass -File scripts\defense\setup_deep_defense.ps1
 # Running it again updates Sysmon's config and Hayabusa's rules; it is otherwise harmless.
 #
@@ -18,6 +18,9 @@ if (-not $admin) { Write-Host "Run this in PowerShell opened with 'Run as admini
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $root = 'C:\ProgramData\JarvisDefense'
 New-Item -ItemType Directory -Force $root | Out-Null
+# The basic setup first (firewall log, its read access, Event Log Readers). Running it again is harmless.
+& (Join-Path $PSScriptRoot 'setup_defense.ps1') -User $User
+$ErrorActionPreference = 'Stop'
 $tmp = Join-Path $env:TEMP ("jarvis-defense-" + [guid]::NewGuid())
 New-Item -ItemType Directory -Force $tmp | Out-Null
 

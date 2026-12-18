@@ -232,3 +232,23 @@ def test_alerts_are_copied_off_the_pc(env, tmp_path):
     assert files and SCANNER in files[0].read_text(encoding="utf-8") and "Copied off this PC" in told[0]
     env["cfg"]["defense"]["offsite_folder"] = ""
     assert D.offsite_dir(env["cfg"]) is None
+
+
+def test_firewall_permission_problem_names_our_log_not_windows_folder(monkeypatch, tmp_path):
+    ours, readable, windows = tmp_path / "ours.log", tmp_path / "readable.log", tmp_path / "win.log"
+    for p in (ours, windows):
+        p.write_text("#Fields: x\n")
+    monkeypatch.setattr(D, "FIREWALL_LOGS", (str(ours), str(readable), str(windows)))
+    real_open = Path.open
+
+    def locked(self, *a, **k):
+        if self in (ours, windows):
+            raise PermissionError(13, "denied")
+        return real_open(self, *a, **k)
+
+    monkeypatch.setattr(Path, "open", locked)
+    text, why = D.read_firewall({})
+    assert text == "" and str(ours) in why and str(windows) not in why and "task" in why
+    readable.write_text("#Fields: date time action\n")  # the SYSTEM task's copy, used when granting was refused
+    text, path = D.read_firewall({})
+    assert path == str(readable) and text.startswith("#Fields")

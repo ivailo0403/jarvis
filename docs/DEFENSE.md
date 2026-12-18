@@ -50,15 +50,17 @@ address and kind every 6 hours). `defense.alert: high` makes it quieter; `defens
 powershell -ExecutionPolicy Bypass -File scripts\defense\setup_defense.ps1
 ```
 
-It turns on the firewall's log of blocked connections (into `C:\ProgramData\JarvisDefense`, which your
-account may read), adds your account to *Event Log Readers* so failed sign-ins can be read, and makes
+It turns on the firewall's log of blocked connections (into `C:\ProgramData\JarvisDefense`), adds a
+small scheduled task, *JARVIS firewall log access*, that runs as SYSTEM at start-up and every 5 minutes and
+gives your account read access to the log file (the firewall gives the file administrator-only permissions
+whenever it creates it; if granting is ever refused, the task copies the log into `readable\` instead), adds your account to *Event Log Readers* so failed sign-ins can be read, and makes
 sure Windows records failed sign-ins. Sign out and back in once afterwards. Until then the screen says
 which parts it can't see yet. Defender and live connections work without it.
 
 ## Deep watch: catching a careful intruder
 
 The cards above catch noisy attacks. Someone who knows what they are doing gets in quietly (a phishing link,
-a stolen password), uses Windows' own tools and wipes logs. A second admin script adds what catches that:
+a stolen password), uses Windows' own tools and wipes logs. A second admin script adds what catches that (it runs the basic setup first, so it is the only one you need):
 
 ```
 powershell -ExecutionPolicy Bypass -File scripts\defense\setup_deep_defense.ps1

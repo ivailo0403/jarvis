@@ -43,7 +43,8 @@ from .registry import Registry, Risk, Tool, ToolContext, params
 
 log = logging.getLogger(__name__)
 
-FIREWALL_LOGS = (r"C:\ProgramData\JarvisDefense\pfirewall.log", r"C:\Windows\System32\LogFiles\Firewall\pfirewall.log")
+FIREWALL_LOGS = (r"C:\ProgramData\JarvisDefense\pfirewall.log", r"C:\ProgramData\JarvisDefense\readable\pfirewall.log",
+                 r"C:\Windows\System32\LogFiles\Firewall\pfirewall.log")
 TAIL_BYTES = 4 * 1024 * 1024  # the newest part of the firewall log is enough for a day or two
 SCAN_PORTS = 10  # one address trying this many different ports...
 SCAN_WINDOW = 120  # ...within this many seconds is a port scan
@@ -262,7 +263,7 @@ def parse_firewall(text: str) -> list[dict]:
 def read_firewall(cfg: dict) -> tuple[str, str]:
     """(text, path) of the newest part of the firewall log; ("", reason) when it can't be read."""
     paths = [conf(cfg).get("firewall_log")] if conf(cfg).get("firewall_log") else list(FIREWALL_LOGS)
-    why = "the firewall log isn't on (run scripts/defense/setup_defense.ps1 as administrator)"
+    why = ""
     for p in paths:
         path = Path(p)
         try:
@@ -275,10 +276,12 @@ def read_firewall(cfg: dict) -> tuple[str, str]:
                         head = b"".join(ln for ln in top.readlines(4096) if ln.startswith(b"#"))
                 return (head + f.read()).decode("utf-8", "replace"), str(path)
         except PermissionError:
-            why = f"no permission to read {path} (run scripts/defense/setup_defense.ps1 as administrator)"
+            # the first refusal is the one to fix (the JarvisDefense log, not Windows' own folder)
+            why = why or (f"no permission to read {path}. Run scripts/defense/setup_defense.ps1 as administrator "
+                          "again: it adds a task that keeps the log readable")
         except OSError:
             continue
-    return "", why
+    return "", why or "the firewall log isn't on (run scripts/defense/setup_defense.ps1 as administrator)"
 
 
 def _iso(t: str) -> float:
