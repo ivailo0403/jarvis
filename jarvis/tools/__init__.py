@@ -3,9 +3,9 @@ from .registry import Registry, Risk, Tool, ToolContext
 
 
 NEWER = ("contacts", "mail", "messages", "business", "phone", "workshop", "upscayl", "obs", "music", "audiobooks", "openscad",
-         "sketch", "sync", "security", "motion", "recolour", "planner")
+         "sketch", "sync", "security", "motion", "recolour", "planner", "strix")
 # Each module with its own Apps screen; status(ctx) feeds the screen (GET /api/x/<name>).
-SCREEN_MODULES = ("workshop", "upscayl", "obs", "music", "audiobooks", "openscad", "sketch", "sync", "motion")
+SCREEN_MODULES = ("workshop", "upscayl", "obs", "music", "audiobooks", "openscad", "sketch", "sync", "motion", "strix")
 
 
 def build_registry(cfg: dict) -> Registry:

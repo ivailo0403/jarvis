@@ -1,0 +1,226 @@
+"""Strix (open-source AI pentesting agents, github.com/usestrix/strix) connected to JARVIS.
+
+strix_scan: start a Strix run on a target. A folder of your own code, or a git repository URL, is
+            reviewed as code; any other URL, host or IP is a live target and needs the same grant from
+            the security lab's authorization gate as nmap or sqlmap (authorize_target, kind "web").
+strix_runs: the runs in Strix's strix_runs folder, newest first, with how many findings each has.
+strix_report: one run's findings (title and severity) and the start of its report.
+
+Strix runs its agents in its own Docker sandbox, so Docker Desktop must be running. JARVIS does not
+install Strix: point strix.command in config.yaml at its strix.exe (for example the one in its .venv),
+or put strix on PATH. Its AI model comes from strix.model, else STRIX_LLM; the key from LLM_API_KEY,
+else JARVIS's own OpenRouter key when the model starts with "openrouter/". The key is handed to Strix
+in its environment only, never written into the log or a result.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import time
+from pathlib import Path
+from typing import Any
+
+from ..security import authz as A
+from . import progs
+from .registry import Registry, Risk, Tool, ToolContext, params
+
+PATTERNS = [r"strix\.venv\Scripts\strix.exe", r"Programs\strix\strix.exe"]
+CODE_HOSTS = ("github.com", "gitlab.com", "bitbucket.org", "codeberg.org")
+SEVERITY = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
+MODES = ("quick", "standard", "deep")
+
+
+def conf(cfg: dict) -> dict:
+    return cfg.get("strix") or {}
+
+
+def exe(cfg: dict) -> str | None:
+    c = conf(cfg).get("command")
+    if c:
+        return str(c) if Path(str(c)).exists() else None
+    return progs.find(cfg, "strix", PATTERNS, ["strix"])
+
+
+def folder(ctx: ToolContext) -> Path:
+    """Where Strix is run, so its strix_runs folder lands here (strix.folder, else data/strix)."""
+    f = conf(ctx.cfg).get("folder")
+    return Path(str(f)).expanduser() if f else Path(ctx.data_dir) / "strix"
+
+
+def runs_dir(ctx: ToolContext) -> Path:
+    return folder(ctx) / "strix_runs"
+
+
+def model(cfg: dict) -> str:
+    return str(conf(cfg).get("model") or os.environ.get("STRIX_LLM") or "")
+
+
+def _key(ctx: ToolContext, mdl: str) -> str:
+    if os.environ.get("LLM_API_KEY"):
+        return os.environ["LLM_API_KEY"]
+    if mdl.startswith("openrouter/"):
+        if os.environ.get("OPENROUTER_API_KEY"):
+            return os.environ["OPENROUTER_API_KEY"]
+        try:
+            return (Path(ctx.data_dir) / "openrouter.key").read_text(encoding="utf-8").strip()
+        except OSError:
+            return ""
+    return ""
+
+
+def kind_of(target: str, ctx: ToolContext | None = None) -> str:
+    """'code' for a git repository URL, 'web' for any other URL, host or IP, 'folder' for a path."""
+    t = target.strip()
+    if re.match(r"^(https?|git|ssh)://", t, re.I) or t.startswith("git@"):
+        host = A._norm_host(t) if "://" in t else t.split("@", 1)[-1].split(":", 1)[0].lower()
+        if t.endswith(".git") or host in CODE_HOSTS or host.endswith(tuple("." + h for h in CODE_HOSTS)):
+            return "code"
+        return "web"
+    if re.match(r"^[A-Za-z]:[\\/]", t) or t.startswith(("/", "~", ".", "\\")) or "\\" in t:
+        return "folder"
+    if ctx is not None:
+        try:
+            if ctx.resolve(t).is_dir():
+                return "folder"
+        except Exception:
+            pass
+    return "web"  # a bare host name or IP address
+
+
+def _load(path: Path, default: Any) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return default
+
+
+def _target_of(record: dict) -> str:
+    items = record.get("targets_info") or []
+    names = [str(i.get("original") or i.get("value") or "") for i in items if isinstance(i, dict)]
+    return ", ".join(n for n in names if n) or str(record.get("target") or "")
+
+
+def _findings(run: Path) -> list[dict]:
+    found = _load(run / "vulnerabilities.json", [])
+    out = [{"id": str(f.get("id", "")), "title": str(f.get("title", "")), "severity": str(f.get("severity", "")).lower()}
+           for f in found if isinstance(f, dict)] if isinstance(found, list) else []
+    return sorted(out, key=lambda f: SEVERITY.get(f["severity"], 5))
+
+
+def runs(ctx: ToolContext, limit: int = 20) -> list[dict]:
+    base = runs_dir(ctx)
+    if not base.is_dir():
+        return []
+    rows = []
+    for d in base.iterdir():
+        rec = d / "run.json"
+        if not rec.is_file():
+            continue
+        r = _load(rec, {})
+        r = r if isinstance(r, dict) else {}
+        f = _findings(d)
+        rows.append({"name": d.name, "folder": str(d), "target": _target_of(r), "status": str(r.get("status") or "unknown"),
+                     "started": str(r.get("start_time") or ""), "mtime": rec.stat().st_mtime, "findings": len(f),
+                     "worst": f[0]["severity"] if f else "", "report": str(d / "penetration_test_report.md")
+                     if (d / "penetration_test_report.md").is_file() else ""})
+    rows.sort(key=lambda x: x["mtime"], reverse=True)
+    return rows[:limit]
+
+
+def status(ctx: ToolContext) -> dict:
+    b, mdl = exe(ctx.cfg), model(ctx.cfg)
+    latest = runs(ctx, 10)
+    return {"installed": bool(b), "path": b or "", "model": mdl, "key": bool(_key(ctx, mdl)),
+            "folder": str(folder(ctx)), "runs": latest,
+            "findings": _findings(Path(latest[0]["folder"]))[:30] if latest else [], "modes": list(MODES),
+            "budget": float(conf(ctx.cfg).get("max_budget_usd") or 2)}
+
+
+def scan(ctx: ToolContext, target: str, mode: str = "quick", instruction: str = "", budget_usd: float = 0) -> str:
+    b = exe(ctx.cfg)
+    if not b:
+        return "ERROR: Strix isn't connected yet. Set strix.command in config.yaml to its strix.exe."
+    target = str(target or "").strip()
+    if not target:
+        return "ERROR: give Strix a target: a folder of code, a repository URL, or a web address you own."
+    mdl = model(ctx.cfg)
+    if not mdl:
+        return "ERROR: Strix has no AI model set. Put one in strix.model in config.yaml (e.g. openrouter/<model>)."
+    key = _key(ctx, mdl)
+    if not key and not mdl.startswith(("ollama/", "chatgpt/")):
+        return "ERROR: Strix has no key for its AI model (LLM_API_KEY, or JARVIS's OpenRouter key for openrouter/ models)."
+    kind, grant = kind_of(target, ctx), None
+    if kind == "folder":
+        p = ctx.resolve(target)
+        if not p.is_dir():
+            return f"ERROR: there is no folder {p}."
+        if not ctx.inside_roots(p):
+            return f"BLOCKED: {p} is outside the folders JARVIS may use."
+        target = str(p)
+    elif kind == "web":
+        try:
+            grant = A.require(ctx, "web", target, tool="strix")
+        except A.AuthzDenied as e:
+            return f"BLOCKED by the authorization gate: {e}"
+    mode = mode if mode in MODES else "quick"
+    budget = float(budget_usd or conf(ctx.cfg).get("max_budget_usd") or 2)
+    argv = [b, "--non-interactive", "--target", target, "--scan-mode", mode, "--max-budget-usd", f"{budget:g}"]
+    if instruction:
+        argv += ["--instruction", str(instruction)[:2000]]
+    cwd = folder(ctx)
+    cwd.mkdir(parents=True, exist_ok=True)
+    env = {"STRIX_LLM": mdl, "LLM_API_KEY": key} if key else {"STRIX_LLM": mdl}
+    t0 = time.time()
+    code, out = progs.run(argv, timeout=float(conf(ctx.cfg).get("timeout") or 7200), cwd=str(cwd), env=env, stopped=ctx.stopped)
+    if key:
+        out = out.replace(key, "***")
+    if kind == "web":
+        A.store(ctx).ran("strix", "web", target, argv, grant, progs.tail(out, 300))
+    latest = runs(ctx, 1)
+    run = latest[0] if latest and latest[0]["mtime"] >= t0 - 5 else None
+    if code not in (0, 2) or not run:
+        return f"ERROR: Strix stopped (exit {code}). {progs.tail(out, 500)}"
+    found = _findings(Path(run["folder"]))
+    head = (f"Strix finished {mode} scan of {target} in {(time.time() - t0) / 60:.0f} min: "
+            f"{len(found)} finding(s). Run: {run['name']} ({run['folder']}).")
+    return head + ("\n" + "\n".join(f"- [{f['severity'] or '?'}] {f['title']}" for f in found[:20]) if found else "")
+
+
+def report(ctx: ToolContext, run: str = "") -> str:
+    all_runs = runs(ctx, 200)
+    if not all_runs:
+        return "No Strix runs yet."
+    pick = next((r for r in all_runs if r["name"] == run), None) if run else all_runs[0]
+    if not pick:
+        return f"ERROR: there is no Strix run called {run}. Recent: " + ", ".join(r["name"] for r in all_runs[:8])
+    found = _findings(Path(pick["folder"]))
+    text = (f"Strix run {pick['name']} on {pick['target'] or '?'} ({pick['status']}): {len(found)} finding(s).\n"
+            + "\n".join(f"- [{f['severity'] or '?'}] {f['title']}" for f in found[:40]))
+    if pick["report"]:
+        text += "\n\nReport:\n" + Path(pick["report"]).read_text(encoding="utf-8", errors="replace")[:4000]
+    return text
+
+
+def list_runs(ctx: ToolContext) -> str:
+    rows = runs(ctx)
+    if not rows:
+        return "No Strix runs yet."
+    return "\n".join(f"{r['name']}: {r['target'] or '?'}, {r['status']}, {r['findings']} finding(s)"
+                     + (f", worst {r['worst']}" if r["worst"] else "") for r in rows)
+
+
+def register(reg: Registry) -> None:
+    reg.add(Tool("strix_scan", "Run Strix, the AI pentesting agents, on a target: a folder of the user's own code, a git "
+                 "repository URL, or a web app/host the user has authorized in the security lab. Runs in Strix's Docker "
+                 "sandbox and can take a long time; mode quick is fastest. Returns the findings.",
+                 params(["target"], target={"type": "string", "description": "a code folder, repository URL, or authorized URL/host"},
+                        mode={"type": "string", "enum": list(MODES)},
+                        instruction={"type": "string", "description": "optional focus, e.g. 'check the login flow'"},
+                        budget_usd={"type": "number", "description": "most it may spend on the AI model (default from config)"}),
+                 scan, risk=Risk.CONFIRM, describe=lambda a: f"Strix {a.get('mode', 'quick')} scan of {a.get('target', '')}"))
+    reg.add(Tool("strix_runs", "List the Strix scan runs with their targets and how many findings each has.",
+                 params([]), list_runs))
+    reg.add(Tool("strix_report", "Read one Strix run's findings and report (the newest if no run name is given).",
+                 params([], run={"type": "string", "description": "run name from strix_runs"}), report))
