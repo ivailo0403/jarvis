@@ -60,6 +60,7 @@ LOCAL_NETS = [ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "
                                                 "fc00::/7", "fe80::/10")]
 CGNAT = ipaddress.ip_network("100.64.0.0/10")
 LEVELS = ("info", "low", "medium", "high")
+FRESH_PID = 600  # Windows reuses process ids: an id from an older event may belong to another program by now
 WHAT = {"scan": "Port scan", "blocked": "Blocked connection", "login": "Failed sign-in", "guessing": "Password guessing",
         "threat": "Threat found by Defender", "inbound": "Connection in from outside", "outgoing": "Unusual outgoing connection",
         "sigma": "Attacker behaviour (Sigma rule)", "wiped": "Logs erased", "tamper": "Protection switched off",
@@ -386,7 +387,8 @@ def tamper_incidents(raw: dict, since: float) -> list[dict]:
         rows.sort(key=lambda r: r["t"])
         procs = sorted({Path(str(r.get("process") or "?").replace("\\", "/")).name for r in rows})
         out.append({"kind": "bait", "level": "high", "ip": "", "count": len(rows), "first": rows[0]["t"], "last": rows[-1]["t"],
-                    "ports": [], "pids": sorted({int(r.get("pid") or 0) for r in rows} - {0}),
+                    "ports": [], "pids": sorted({int(r.get("pid") or 0) for r in rows if r["t"] > now - FRESH_PID} - {0}),
+                    "pidpaths": sorted({(int(r.get("pid") or 0), str(r.get("process") or "")) for r in rows if r["t"] > now - FRESH_PID and r.get("pid")}),
                     "procs": sorted({str(r.get("process") or "") for r in rows} - {""}), "detail": f"bait file {f} was opened by {', '.join(procs)} as {rows[-1].get('user') or '?'}"})
     return out
 
@@ -617,7 +619,9 @@ def sigma_incidents(dets: list[dict], baseline: set[str] | list[str] = (), norma
         known = rule in baseline or marked
         why = " (marked normal by you for this program, not alerted)" if marked else " (normal on this PC since setup, not alerted)"
         out.append({"kind": "sigma", "level": "low" if known else top["level"], "ip": "", "count": len(rows), "first": rows[0]["t"],
-                    "pids": sorted({int(d.get("pid") or 0) for d in rows[-3:]} - {0}),
+                    "pids": sorted({int(d.get("pid") or 0) for d in rows[-3:] if d["t"] > time.time() - FRESH_PID} - {0}),
+                    "pidpaths": sorted({(int(d.get("pid") or 0), str(d.get("proc") or "").split(" <- ")[0]) for d in rows[-3:]
+                                        if d["t"] > time.time() - FRESH_PID and d.get("pid")}),
                     "last": rows[-1]["t"], "ports": [], "rule": rule, "tactics": tactics, "sample": rows[-1]["details"][:300],
                     "known": known, "marked": marked, "rule_level": top["level"],
                     "proc": rows[-1].get("proc", "") if marked or markable(rows[-1].get("proc", "")) else "",

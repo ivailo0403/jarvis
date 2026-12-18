@@ -32,6 +32,7 @@ SEVERITY = re.compile(
     r"(?P<high>(remote )?custom\)|malwaredomainlist|malware(?! (distribution|site))|adversary|ransomware)"
     r"|(?P<medium>potential malware site|malware distribution|c2 cert|iot-malware|potential infection)"
     r"|(?P<low>mass scanner|reputation|attacker|spammer|compromised|crawler|scanning|\(suspicious\) \(heuristic\))", re.I)
+OWN_LOOKUPS = ("ipinfo.io",)  # the Defense screen's own IP look-ups (defense.ip_lookup), which reputation lists flag
 FIELDS = ("time", "sensor", "src", "sport", "dst", "dport", "proto", "type", "trail", "info", "ref")
 
 
@@ -222,7 +223,10 @@ def incidents(maltrail: list[dict], suricata: list[dict], conns: list[dict], loc
     for c in conns or []:
         by_remote[str(c.get("remote", ""))].append(c)
     groups: dict[tuple, list[dict]] = defaultdict(list)
+    ignore = {t.lower() for t in OWN_LOOKUPS}
     for h in maltrail:
+        if str(h.get("trail") or "").lower() in ignore:
+            continue  # JARVIS's own address look-ups for the Defense map
         ip = _remote(h.get("src", ""), h.get("dst", ""), local_kind)
         if h.get("type") == "DNS":
             ip = ""  # the other side of a DNS hit is the DNS server, not the bad host
@@ -246,5 +250,6 @@ def incidents(maltrail: list[dict], suricata: list[dict], conns: list[dict], loc
                     "ports": sorted({r.get("dport") or "" for r in rows} - {""})[:8], "trail": what if kind == "trail" else "",
                     "rule": what, "detail": detail[:400],
                     "pids": sorted({int(c.get("pid") or 0) for c in live} - {0}),
+                    "pidpaths": sorted({(int(c.get("pid") or 0), str(c.get("path") or c.get("name") or "")) for c in live if c.get("pid")}),
                     "procs": sorted({str(c.get("path") or "") for c in live} - {""})})
     return out

@@ -62,10 +62,41 @@ def test_targets_block_internet_addresses_and_freeze_programs_but_never_windows_
 def test_guard_asks_the_helper_and_tells_the_user(env):
     told: list[str] = []
     text = G.guard(env["ctx"], [bait(), {"kind": "guessing", "level": "high", "ip": ATTACKER, "detail": "guessing"}], told.append)
-    assert _requests(env["dir"]) == [{"action": "guard", "at": pytest.approx(_requests(env["dir"])[0]["at"]), "ips": [ATTACKER], "pids": [4242]}]
+    assert _requests(env["dir"]) == [{"action": "guard", "at": pytest.approx(_requests(env["dir"])[0]["at"]), "ips": [ATTACKER],
+                                     "pids": [{"pid": 4242, "name": "stealer.exe"}]}]
     assert env["woke"] and told == [text] and "GUARD MODE ON" in text and ATTACKER in text and "stealer.exe" in text and "/lockdown" in text
     s = G.status(env["ctx"])
     assert s["mode"] == "guard" and s["blocked"] == [ATTACKER] and s["frozen"][0]["pid"] == 4242 and s["installed"]
+
+
+def test_a_process_id_is_only_sent_with_the_program_it_belongs_to():
+    # Windows reuses process ids, so an id with no program name (or with several possible ones) is never frozen.
+    two = {"kind": "bait", "level": "high", "pids": [11, 12], "procs": ["C:\\a\\one.exe", "C:\\b\\two.exe"], "detail": "x"}
+    paired = {"kind": "sigma", "level": "high", "pids": [21], "pidpaths": [[21, "C:\\Temp\\drop.exe"]], "detail": "y"}
+    bare = {"kind": "sigma", "level": "high", "pids": [31], "detail": "z"}
+    ips, frozen = G.targets([two, paired, bare])
+    assert [(p["pid"], p["path"]) for p in frozen] == [(21, "C:\\Temp\\drop.exe")]
+
+
+def test_ending_a_frozen_program_checks_it_is_still_the_same_program(env):
+    ran: list[str] = []
+    G.guard(env["ctx"], [bait()])
+    G.release(env["ctx"], 4242, "end", elevated=lambda c: ran.append(c) or (True, ""))
+    assert "Get-Process -Id 4242" in ran[0] and "'stealer.exe'" in ran[0] and "left alone" in ran[0]
+    assert ran[0].index("throw") < ran[0].index("Stop-Process")
+
+
+def test_the_screen_drops_programs_the_helper_did_not_freeze(env, monkeypatch):
+    G.guard(env["ctx"], [bait(), bait(pid=5151, path="C:\\Temp\\other.exe")])
+    at = G.state(env["ctx"])["frozen"][0]["at"]
+    stamp = __import__("datetime").datetime.fromtimestamp(at + 1).strftime("%Y-%m-%d %H:%M:%S")
+    old = __import__("datetime").datetime.fromtimestamp(at - 600).strftime("%Y-%m-%d %H:%M:%S")
+    log = [f"{old}   froze stealer.exe (pid 5151)",  # an older run: doesn't count
+           f"{stamp}   froze stealer (pid 4242)", f"{stamp}   pid 5151 is now python.exe, not other.exe: left alone"]
+    monkeypatch.setattr(G, "helper_log", lambda lines=12: log)
+    s = G.status(env["ctx"])
+    assert [(p["pid"], p["confirmed"]) for p in s["frozen"]] == [(4242, True)]
+    assert G.state(env["ctx"])["frozen"][0]["pid"] == 4242 and len(G.state(env["ctx"])["frozen"]) == 1
 
 
 def test_guard_without_the_helper_says_how_to_install_it(env, monkeypatch):
@@ -113,7 +144,7 @@ def test_alerts_start_guard_mode(env, monkeypatch):
     finally:
         D._WATCH.pop(id(env["ctx"]), None)
     assert len(told) == 2 and "bait" in told[0].lower()
-    assert "GUARD MODE ON" in told[1] and _requests(env["dir"])[0]["pids"] == [4242]
+    assert "GUARD MODE ON" in told[1] and _requests(env["dir"])[0]["pids"] == [{"pid": 4242, "name": "stealer.exe"}]
 
 
 def test_lockdown_cuts_the_internet_and_locks_the_screen(env):
@@ -240,3 +271,18 @@ def test_helper_ranges_in_python_match_the_builtin_list():
     nets = [ipaddress.ip_network(x) for x in re.findall(r"'([0-9a-fA-F:.]+/\d+)'", text)]
     for ip in TELEGRAM:
         assert any(ipaddress.ip_address(ip) in n for n in nets), ip
+
+
+@pytest.mark.skipif(PWSH is None or shutil.which("sleep") is None, reason="PowerShell isn't installed here")
+def test_helper_leaves_alone_a_process_id_that_now_runs_another_program():
+    p = subprocess.Popen(["sleep", "60"])
+    try:
+        script = (f". '{HELPER}' -Test; function Say([string]$m) {{ Write-Output $m }}; "
+                  f"Do-Guard ([pscustomobject]@{{ips=@(); pids=@([pscustomobject]@{{pid={p.pid}; name='stealer.exe'}}, "
+                  f"[pscustomobject]@{{pid={p.pid}; name=''}})}})")
+        out = subprocess.run([str(PWSH), "-NoProfile", "-Command", script], capture_output=True, text=True, timeout=120)
+        assert f"pid {p.pid} is now sleep.exe, not stealer.exe: left alone" in out.stdout, out.stdout + out.stderr
+        assert "(no program name)" in out.stdout and "froze" not in out.stdout
+        assert p.poll() is None  # untouched
+    finally:
+        p.kill()

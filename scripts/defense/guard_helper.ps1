@@ -153,11 +153,16 @@ function Do-Guard($r) {
         Say "  blocked $a"
     }
     if ($done) { Say "  cut $(Cut-Connections { $done -contains $_.RemoteAddress }) open connection(s)" }
-    foreach ($id in @($r.pids | Select-Object -First $MaxPids)) {
+    foreach ($item in @($r.pids | Select-Object -First $MaxPids)) {
+        # Each entry names the program it should be: Windows reuses process ids, so an id alone could
+        # by now belong to something else. Without a name, nothing is frozen.
+        $id = $item.pid; $want = [string]$item.name
         $procId = 0
-        if (-not [int]::TryParse([string]$id, [ref]$procId) -or $procId -le 4 -or $procId -eq $PID) { Say "  refused pid '$id'"; continue }
+        if (-not [int]::TryParse([string]$id, [ref]$procId) -or $procId -le 4 -or $procId -eq $PID -or -not $want) { Say "  refused pid '$id' (no program name)"; continue }
         $p = Get-Process -Id $procId -ErrorAction SilentlyContinue
         if (-not $p) { Say "  pid $procId is already gone"; continue }
+        $have = "$($p.ProcessName).exe".ToLower()
+        if ($have -ne $want.ToLower() -and $p.ProcessName.ToLower() -ne $want.ToLower()) { Say "  pid $procId is now $have, not ${want}: left alone"; continue }
         if ($Protected -contains $p.ProcessName.ToLower()) { Say "  refused to freeze $($p.ProcessName) (pid $procId): part of Windows"; continue }
         try {
             Load-Native

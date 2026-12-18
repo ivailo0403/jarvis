@@ -99,6 +99,18 @@ def test_hits_become_incidents_with_the_program_talking_to_it(env):
     assert len({D.incident_key(i) for i in items}) == len(items)
 
 
+def test_jarvis_own_address_lookups_are_not_alarms():
+    lines = [f'"{_stamp(time.time())}" pc 192.168.1.10 50000 192.168.1.1 53 UDP DNS ipinfo.io "reputation (suspicious)" (static)']
+    assert N.parse_maltrail(lines) and N.incidents(N.parse_maltrail(lines), [], [], D.local_kind) == []
+
+
+def test_trail_incidents_pair_each_process_id_with_its_program():
+    mt = N.parse_maltrail(maltrail_lines(time.time()))
+    conns = [{"remote": C2, "rport": 443, "pid": 4321, "name": "updater", "path": "C:\\Temp\\updater.exe"}]
+    c2 = next(i for i in N.incidents(mt, [], conns, D.local_kind) if i["ip"] == C2)
+    assert c2["pidpaths"] == [(4321, "C:\\Temp\\updater.exe")]
+
+
 def test_report_and_screen_show_them(env):
     w = D.Watch(env["ctx"], runner=lambda h: {}, firewall=lambda cfg: ("", "t"), lookup=D.Lookup(env["tmp"] / "ip.json", False, lambda ip: {}))
     d = w.report(24, fresh=True)
