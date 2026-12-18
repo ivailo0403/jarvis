@@ -41,6 +41,10 @@ DEFAULTS: dict = {
     # The ethical-hacking lab (jarvis/tools/security.py). Its tools show on the dashboard but
     # refuse to run until the Kali VM is set up (scripts/security_lab) and security.vm.host is
     # filled in. Every scan is gated by the authorization gate and logged (data/security/).
+    # Defense screen and alerts (tools/defense.py): who is knocking on this PC. ip_lookup sends internet addresses
+    # (never local ones) to ipinfo.io for country/ISP; alert: the lowest level that pings you (low|medium|high).
+    "defense": {"watch": True, "alert": "medium", "hours": 24, "ip_lookup": True, "ipinfo_token": "", "firewall_log": "",
+                "lookups_per_refresh": 25},
     # strict_after_web: once a web page, email or plug-in output was read, every shell command, keystroke and
     # click asks (tools/guard.py). Off: only uploads, script files and writes outside your folders ask then.
     "security": {"strict_after_web": False, "vm": {"host": "", "port": 22, "user": "jarvis",

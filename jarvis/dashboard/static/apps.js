@@ -26,7 +26,8 @@ const LIST = [
   ["Business", [["shop", "SHP", "Shop dashboard", "Sales, stock and money at a glance"],
                 ["business", "BIZ", "Business apps", "ERP, CRM, accounts, inbox, marketing"]]],
   ["Security", [["security", "SEC", "Security lab", "Scan your own network, test your own apps"],
-                ["strix", "STX", "Strix", "AI agents that test your code and apps"]]],
+                ["strix", "STX", "Strix", "AI agents that test your code and apps"],
+                ["defense", "DEF", "Defense", "Who is knocking on this PC, and from where"]]],
   ["Day", [["weather", "WEA", "Weather", "Forecast and briefing"],
            ["reminders", "REM", "Reminders", "Reminders and timers"]]],
   ["This PC", [["programs", "PRG", "Programs", "Start programs, switch windows"],
@@ -1642,6 +1643,113 @@ SCREENS.strix = tools => {
     if (d.findings.length) body.append(card("Findings in the newest run", h("div", {}, d.findings.map(x => h("div", { class: "frow" },
       sev(x.severity), h("div", { class: "fn" }, h("span", {}, x.title)))))));
   });
+};
+
+/* Defense: who is knocking on this PC (tools/defense.py). Read-only; Block asks first, then Windows' admin prompt. */
+SCREENS.defense = tools => {
+  const LV = { info: ["All quiet", "d-ok"], low: ["Nothing serious", "d-low"], medium: ["Worth a look", "d-mid"], high: ["Act now", "d-high"] };
+  const WHAT = { scan: "Port scan", blocked: "Blocked", login: "Failed sign-in", guessing: "Password guessing",
+    threat: "Threat (Defender)", inbound: "Connection in", outgoing: "Unusual outgoing" };
+  const SVGNS = "http://www.w3.org/2000/svg";
+  const s = (tag, attrs, ...kids) => { const n = document.createElementNS(SVGNS, tag);
+    for (const [k, v] of Object.entries(attrs || {})) if (v != null) n.setAttribute(k, v);
+    for (const c of kids.flat()) if (c != null) n.append(c instanceof Node ? c : document.createTextNode(String(c))); return n; };
+  const lvTag = l => h("i", { class: "tag dlv " + (LV[l] || LV.low)[1] }, ({ info: "INFO", low: "LOW", medium: "MED", high: "HIGH" })[l] || "?");
+  const where = i => { const f = i.info || {}; return [f.where, f.org, f.host].filter(Boolean).join(" · ") || (i.ip ? "" : "this PC"); };
+  let showLow = false, timer = null;
+
+  const map = d => {
+    const pts = new Map();
+    for (const i of d.incidents) { const f = i.info || {}; if (f.lat == null || f.lon == null) continue;
+      const k = f.lat + "," + f.lon, p = pts.get(k) || { lat: f.lat, lon: f.lon, n: 0, lv: "low", ips: [] , where: f.where };
+      p.n += i.count; p.ips.push(i.ip); if (["info", "low", "medium", "high"].indexOf(i.level) > ["info", "low", "medium", "high"].indexOf(p.lv)) p.lv = i.level; pts.set(k, p); }
+    const svg = s("svg", { viewBox: "0 0 360 150", class: "dmap", role: "img", "aria-label": "Where the addresses are" },
+      s("image", { href: "/static/worldmap.svg", x: 0, y: 0, width: 360, height: 150 }));
+    for (const p of pts.values()) {
+      const x = p.lon + 180, y = 90 - p.lat, r = Math.min(7, 1.6 + Math.log2(1 + p.n));
+      svg.append(s("circle", { cx: x, cy: y, r: r * 2.2, class: "pulse " + LV[p.lv][1] }),
+        s("circle", { cx: x, cy: y, r, class: "dot " + LV[p.lv][1] }, s("title", {}, `${p.where}\n${p.ips.join(", ")}\n${p.n} event(s)`)));
+    }
+    const local = d.incidents.filter(i => i.info && i.info.local).length;
+    return h("div", {}, svg, note(pts.size ? `${pts.size} place(s) on the map` + (local ? `; ${local} from your own network (not on the map).` : ".")
+      : (d.lookups ? "No internet addresses to place yet." : "IP lookups are off (defense.ip_lookup), so nothing can be placed on the map.")));
+  };
+
+  const countries = d => {
+    const c = new Map();
+    for (const i of d.incidents) { if (!i.ip || i.kind === "outgoing") continue; const k = (i.info && (i.info.local ? "Your network" : i.info.country)) || "Unknown"; c.set(k, (c.get(k) || 0) + i.count); }
+    const rows = [...c.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10), top = rows.length ? rows[0][1] : 1;
+    if (!rows.length) return note("Nobody yet.");
+    return h("div", { class: "dbars" }, rows.map(([k, n]) => h("div", { class: "dbar" }, h("span", {}, k),
+      h("i", { style: `width:${Math.max(3, 100 * n / top)}%` }), h("b", {}, String(n)))));
+  };
+
+  const chart = d => {
+    const hb = d.hourly, W = 720, H = 140, pad = 22, bw = (W - pad) / hb.length;
+    const tot = b => b.blocked + b.login + b.threat, top = Math.max(1, ...hb.map(tot));
+    const svg = s("svg", { viewBox: `0 0 ${W} ${H + 18}`, class: "dchart", role: "img", "aria-label": "Events per hour" });
+    svg.append(s("text", { x: 0, y: 10, class: "ax" }, String(top)), s("line", { x1: pad, x2: W, y1: H, y2: H, class: "base" }));
+    hb.forEach((b, i) => {
+      let y = H; const x = pad + i * bw + 1;
+      for (const [k, cls] of [["blocked", "d-low"], ["login", "d-mid"], ["threat", "d-high"]]) {
+        if (!b[k]) continue; const hgt = Math.max(1.5, (H - 14) * b[k] / top); y -= hgt;
+        svg.append(s("rect", { x, y, width: Math.max(1, bw - 2), height: hgt, class: "bar " + cls },
+          s("title", {}, `${new Date(b.t * 1000).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })}: ${b[k]} ${k === "blocked" ? "blocked packet(s)" : k === "login" ? "failed sign-in(s)" : "threat(s)"}`)));
+      }
+      if (i % 6 === 0) svg.append(s("text", { x, y: H + 14, class: "ax" }, new Date(b.t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })));
+    });
+    return h("div", {}, svg, h("div", { class: "dkey" }, h("span", { class: "d-low" }, "blocked by the firewall"),
+      h("span", { class: "d-mid" }, "failed sign-ins"), h("span", { class: "d-high" }, "threats")));
+  };
+
+  const block = async (ip, un) => {
+    const j = await run("block_ip", un ? { ip, unblock: true } : { ip }, { wait: 120, quiet: true });
+    if (j && j.state === "done") { say(j.result); SCREENS.defense.ref && SCREENS.defense.ref(); }
+  };
+
+  const wrap = xscreen("defense", (body, d, refresh) => {
+    SCREENS.defense.ref = refresh;
+    tools.textContent = "";
+    tools.append(btn(showLow ? "Hide small stuff" : "Show everything", () => { showLow = !showLow; refresh(); }, "sm"), btn("Refresh", refresh, "sm"));
+    clearInterval(timer);
+    timer = setInterval(() => { if (!document.body.contains(wrap)) { clearInterval(timer); return; } refresh(); }, 30000);
+    const c = d.counts, [head, cls] = LV[d.level];
+    body.append(h("section", { class: "card dhead " + cls },
+      h("div", { class: "dlevel" }, h("b", {}, head), h("small", {}, `last ${d.hours} h · checked ${new Date(d.at * 1000).toLocaleTimeString()}`)),
+      h("div", { class: "sstats" }, stat("Addresses", String(d.attackers)), stat("Blocked packets", String(c.blocked)), stat("Port scans", String(c.scans)),
+        stat("Failed sign-ins", String(c.logins)), stat("Threats", String(c.threats)), stat("Unusual outgoing", String(c.outgoing)))));
+    const off = Object.entries(d.sources).filter(([, v]) => !v.ok);
+    if (off.length) body.append(card("Not visible yet", note(off.map(([k, v]) => `${k}: ${v.note || "off"}`).join(" · "), true),
+      note(`One-time fix: run ${d.setup} in PowerShell as administrator, then sign out and back in.`)));
+    body.append(h("div", { class: "two" }, card("Where they come from", map(d)), card("By country", countries(d))));
+    body.append(card("Events per hour", chart(d)));
+    const list = d.incidents.filter(i => showLow || i.level !== "low");
+    const hidden = d.incidents.length - list.length;
+    body.append(card("Who's knocking", list.length ? h("div", { class: "dtable" },
+      h("div", { class: "drow dth" }, h("span", {}, ""), h("span", {}, "What"), h("span", {}, "Address"), h("span", {}, "Where / network"),
+        h("span", {}, "Times"), h("span", {}, "Last"), h("span", {}, "")),
+      list.slice(0, 120).map(i => h("div", { class: "drow" }, lvTag(i.level),
+        h("span", { title: i.detail }, WHAT[i.kind] || i.kind, h("small", {}, i.detail)),
+        h("code", {}, i.ip || "—"), h("span", { class: "dwhere" }, where(i) || "—"),
+        h("span", {}, String(i.count)), h("span", {}, ago(i.last)),
+        h("span", { class: "fa" }, i.ip && !(i.info && i.info.local && i.kind !== "inbound")
+          ? (i.blocked ? btn("Unblock", () => block(i.ip, true), "sm") : btn("Block", () => block(i.ip), "sm")) : null,
+          i.ip ? btn("Copy", () => { navigator.clipboard && navigator.clipboard.writeText(i.ip); say("Copied " + i.ip); }, "sm") : null))))
+      : note(d.incidents.length ? "Only small stuff (single blocked packets). Show everything to see it." : "Nobody is knocking. Nothing was blocked, no failed sign-ins, no threats."),
+      hidden && list.length ? note(`${hidden} small item(s) hidden: single blocked packets from one address.`) : null));
+    body.append(h("div", { class: "two" },
+      card("Programs talking to the internet", d.talkers.length ? h("div", { class: "recent" }, d.talkers.map(t => h("div", { class: "frow compact" },
+        h("i", { class: "tag" }, String(t.count)), h("div", { class: "fn" }, h("span", {}, t.name + " → " + t.ip), h("small", {}, [t.info.where, t.info.org].filter(Boolean).join(" · "))), h("span", {}))))
+        : note("No connections to the internet right now, or they couldn't be read.")),
+      card("Open doors (listening for the network)", d.exposed.length ? h("div", { class: "recent" }, d.exposed.map(x => h("div", { class: "frow compact" },
+        h("i", { class: "tag" }, String(x.port)), h("div", { class: "fn" }, h("span", {}, x.name), h("small", {}, x.path || x.on)), h("span", {}))))
+        : note("Nothing is listening for the network."),
+        note("Each of these can be reached by other devices on your network, if the firewall lets them in. Close what you don't use."))));
+    if (d.blocked_ips.length) body.append(card("Blocked by you", h("div", { class: "recent" }, d.blocked_ips.map(ip => h("div", { class: "frow compact" },
+      h("i", { class: "tag" }, "BLK"), h("div", { class: "fn" }, h("code", {}, ip)), h("div", { class: "fa" }, btn("Unblock", () => block(ip, true), "sm")))))));
+    body.append(h("div", { style: "margin:4px 14px 0" }, note("JARVIS only watches and blocks; he never acts against the other side. Internet addresses are looked up at ipinfo.io (the address only); local ones never leave this PC.")));
+  });
+  return wrap;
 };
 
 /* OBS */

@@ -134,6 +134,7 @@ class Core:
         self.power = None  # the helper servers (power.py), set by the dashboard: lets a stopped brain be restarted
         self.docs = None  # the document indexer (tools/documents.py), started by the dashboard
         self.telegram = None  # the phone bridge (telegram.py), started by the dashboard
+        self.defense = None  # the Defense alert loop (tools/defense.py), started by the dashboard
         self.source = ""  # where the request being answered came from: text, voice, telegram
         # The Apps view: tools the user runs from a form, without asking JARVIS (apps.py).
         from . import apps
@@ -308,6 +309,23 @@ class Core:
 
     def cancel_reminder(self, rid: str) -> bool:
         return bool(self.clock and self.clock.box.cancel_id(str(rid)))
+
+    def defense_watch_on(self) -> bool:
+        import platform
+
+        return platform.system() == "Windows" and bool((self.cfg.get("defense") or {}).get("watch", True))
+
+    def defense_alert(self, text: str) -> None:
+        """Something new is knocking (tools/defense.py): the chat, a Windows notification, and paired phones."""
+        from .. import reminders
+
+        self.add("jarvis", text, alert="defense")
+        (self.notifier or reminders.notify)(self.cfg.get("assistant", {}).get("name", "JARVIS"), text.splitlines()[1] if "\n" in text else text,
+                                            silent=False)
+        tg = self.telegram
+        if tg is not None and tg.token():
+            for user in tg.users():
+                tg.send(user, text + "\nOpen the dashboard: Apps > Defense.")
 
     def remind(self, r: dict[str, Any]) -> None:
         """A reminder or timer is due: say it, write it in the chat, and show a Windows notification."""
