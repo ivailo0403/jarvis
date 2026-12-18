@@ -127,3 +127,52 @@ look-up of api.telegram.org at lockdown time.
 
 Limits: a third-party firewall that replaces Windows' own ignores these rules; open IPv6 connections can't be
 reset (new ones are blocked); a lockdown also cuts the cloud brain, so JARVIS answers with the local model.
+
+## Network watch: Maltrail and Suricata
+
+Both show up in *Who's knocking* and in the alerts; a *high* hit starts Guard mode like any other high alarm.
+When this PC is talking to the flagged address at that moment, the program doing it is named (and Guard can
+freeze it).
+
+### Maltrail, on this PC
+
+[Maltrail](https://github.com/stamparm/maltrail) checks this PC's traffic against public lists of known-bad
+addresses and domains (malware command servers, phishing, crypto-miners, known attackers) plus a few
+heuristics. Hits appear as *Known-bad address (Maltrail)*: high for malware, ransomware and known adversaries,
+medium for malware-distribution and suspicious sites, low for mass scanners and reputation lists.
+
+Setup, once, in PowerShell as administrator:
+
+    powershell -ExecutionPolicy Bypass -File scripts\defense\setup_maltrail.ps1
+
+It needs **Npcap** (the capture driver Wireshark uses). If it's missing the script opens npcap.com: install it
+with *WinPcap API-compatible mode* ticked and run the script again. The script runs Maltrail's own Windows
+installer from its latest release (it checks the sensor's checksum and starts it at boot as SYSTEM, task
+*Maltrail sensor*), sets a 64 MB capture buffer so it stays light next to the local AI model (roughly 150 to
+250 MB in all, most of it the trail list), and adds a daily task, *JARVIS Maltrail trails*, that downloads the
+current trail list and checks its published checksum. Maltrail's own updater is switched off because it would
+need a Python that runs as SYSTEM. Its hits are in `C:\ProgramData\Maltrail\logs` (`defense.maltrail_logs`
+to change). Maltrail only sees this PC's own traffic; for the whole home it would run on the sensor box below.
+
+### Suricata, on a sensor box (needs hardware)
+
+[Suricata](https://suricata.io) is a full network intrusion-detection system (here with the free Emerging
+Threats Open rules). Running it on this PC would cost about 1 GB of RAM and still only see this PC; its real
+job is watching the whole home network, which needs:
+
+1. **An always-on box** with two network ports, running Debian, Ubuntu or Kali: a small mini PC with 8 GB of
+   RAM is plenty (or the always-on server from the upgrade plan).
+2. **A way for it to see the traffic**: a managed switch with *port mirroring* between the router and the rest
+   of the network (many cheap "easy smart" switches can), mirroring the router's port to the box's second port.
+   A plain switch or the router's own ports won't do: the box would only see its own traffic.
+
+Then, on the box as root:
+
+    sudo sh scripts/defense/sensor/setup_sensor.sh --iface <mirror port> --pc-key "<the PC's public key>"
+
+It installs Suricata with the ET Open rules (refreshed daily), copies only the alerts into
+`/var/log/suricata/alerts.json`, and makes a user `jarvis-reader` whose key can do exactly one thing: read the
+end of that file. On the PC, make the key once (`ssh-keygen -t ed25519 -f data\security\sensor_id_ed25519 -N ""`,
+give the box the `.pub` file) and set `defense.suricata_ssh: "jarvis-reader@<box address>"`. JARVIS reads the
+alerts once a minute. If the box writes `eve.json` to a shared folder instead, point `defense.suricata_eve` at it.
+Until then the Defense screen shows Suricata as *needs a sensor box*.

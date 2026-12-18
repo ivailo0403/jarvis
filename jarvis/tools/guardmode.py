@@ -42,7 +42,7 @@ PROTECTED = {"system", "idle", "registry", "smss.exe", "csrss.exe", "wininit.exe
              "svchost.exe", "msmpeng.exe", "nissrv.exe", "securityhealthservice.exe", "mpdefendercoreservice.exe", "dwm.exe",
              "fontdrvhost.exe", "sysmon64.exe", "explorer.exe", "lsaiso.exe", "memcompression"}
 LATE = "the helper acts within 2 minutes"
-TRIGGERS = {"bait", "wiped", "tamper", "sigma", "guessing", "threat"}
+TRIGGERS = {"bait", "wiped", "tamper", "sigma", "guessing", "threat", "trail", "ids"}
 
 
 def conf(cfg: dict) -> dict:
