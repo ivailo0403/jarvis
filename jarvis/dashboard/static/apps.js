@@ -389,6 +389,19 @@ SCREENS.pictures = tools => {
       fld("Seed", num("seed", { placeholder: "random", step: 1 }), "The same seed and words give the same picture."),
       h("div", { class: "acts" }, h("button", { class: "ib go", type: "submit" }, "Make picture")));
     wrap.append(card("Make a picture", form, note("Runs on your graphics card. The local brain pauses until the picture is done.")));
+
+    const edit = h("form", { class: "form", onsubmit: async e => {
+      e.preventDefault();
+      const v = values(edit); if (!v.prompt) { edit.prompt.focus(); return; }
+      await run("edit_picture", { prompt: v.prompt, strength: v.strength || 0.55, source: v.source, avoid: v.avoid, seed: v.seed });
+      say("Changing it. About a minute; the result appears below.");
+    } },
+      fld("What it should become", h("textarea", { name: "prompt", rows: 2, placeholder: "the same living room, but with a dark green wooden cabinet" }), "Describe the whole result, not just the change.", "wide"),
+      fld("Photo to change", inp("source", { placeholder: "leave blank to use the photo you sent in chat" }), "A file path on this PC, or blank to use the last photo you attached in the chat."),
+      fld("How much to change", num("strength", { placeholder: "0.55", step: 0.05, min: 0.1, max: 0.95 }), "0.1 keeps the photo close, 0.95 changes a lot. 0.55 is a good start."),
+      fld("Leave out", inp("avoid", { placeholder: "text, watermark" })),
+      h("div", { class: "acts" }, h("button", { class: "ib go", type: "submit" }, "Change photo")));
+    wrap.append(card("Change a photo", edit, note("Redraws the whole picture to match, so small details shift. For a precise, one-object change, send the photo in chat and say what to change.")));
   }
   wrap.append(jobsBox("pictures"));
   wrap.append(card("Your pictures", recent("pictures", "png,jpg,jpeg,webp", 24, true)));

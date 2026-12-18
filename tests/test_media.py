@@ -20,7 +20,7 @@ import pytest
 
 from jarvis.config import DEFAULTS
 from jarvis.tools import Risk, ToolContext, build_registry
-from jarvis.tools import audiobooks, music, obs, openscad, sketch, sync, upscayl
+from jarvis.tools import audiobooks, draw, music, obs, openscad, sketch, sync, upscayl
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="stand-in programs are shell scripts")
 
@@ -64,6 +64,60 @@ img = Image.open(i); img.resize((img.width * s, img.height * s)).save(o)
 def test_upscale_without_upscayl(tmp_path):
     ctx = make_ctx(tmp_path, programs={"upscayl": str(tmp_path / "missing")})
     assert "isn't installed" in upscayl.upscale(ctx, "x.png")
+
+
+# ---- edit_picture: img2img on stable-diffusion.cpp (recolour / restyle a photo) ----
+def _sd_stub(tmp_path: Path) -> Path:
+    # Stands in for sd-cli: checks it was driven as img2img with a real init image, then writes a PNG.
+    return script(tmp_path / "sd" / "sd-cli", """
+import sys
+from PIL import Image
+a = sys.argv
+o = a[a.index('-o') + 1]
+w, h = int(a[a.index('-W') + 1]), int(a[a.index('-H') + 1])
+if '-M' in a:
+    assert a[a.index('-M') + 1] == 'img2img'
+    Image.open(a[a.index('-i') + 1]).load()          # the init image must be real and openable
+    assert 0.0 < float(a[a.index('--strength') + 1]) <= 1.0
+Image.new('RGB', (w, h), (0, 110, 0)).save(o)
+""")
+
+
+def _pics_ctx(tmp_path: Path):
+    sd = _sd_stub(tmp_path)
+    return make_ctx(tmp_path, pictures={"command": [str(sd)], "pause_brain": False, "timeout": 60})
+
+
+def test_edit_picture_recolours_a_photo_from_a_file(tmp_path):
+    from PIL import Image
+
+    ctx = _pics_ctx(tmp_path)
+    Image.new("RGB", (800, 600), "red").save(ctx.workspace / "room.png")
+    out = draw.edit_picture(ctx, "a living room with a green cabinet", strength=0.5, source="room.png")
+    assert "Changed the photo" in out and ctx.image
+    assert ctx.image["width"] == 768 and ctx.image["height"] == 576  # kept the 4:3 shape, rounded to /64
+
+
+def test_edit_picture_uses_the_photo_attached_in_chat(tmp_path):
+    import io
+
+    from PIL import Image
+
+    ctx = _pics_ctx(tmp_path)
+    buf = io.BytesIO()
+    Image.new("RGB", (512, 512), "blue").save(buf, "JPEG")
+    ctx.last_photo = {"media_type": "image/jpeg", "data": base64.b64encode(buf.getvalue()).decode()}
+    out = draw.edit_picture(ctx, "make it green")
+    assert "Changed the photo" in out and ctx.image
+
+
+def test_edit_picture_without_a_photo_asks_for_one(tmp_path):
+    out = draw.edit_picture(_pics_ctx(tmp_path), "make it green")
+    assert "no photo" in out.lower()
+
+
+def test_edit_picture_needs_picture_making_set_up(tmp_path):
+    assert "isn't set up" in draw.edit_picture(make_ctx(tmp_path), "x", source="a.png")
 
 
 # ---- OBS: a stand-in obs-websocket 5 server ----

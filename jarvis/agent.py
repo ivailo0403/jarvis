@@ -249,6 +249,7 @@ class Agent:
         msg = {"role": "user", "content": self._context(text) + text}
         if image:  # a photo the user attached in chat; the brain sees it if it has vision
             msg["image"] = image
+            self.ctx.last_photo = image  # so edit_picture can recolour/change the photo he just sent
         self.history.append(msg)
         self.memory.record("user", text)
         system = {"role": "system", "content": self._system()}

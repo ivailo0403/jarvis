@@ -73,7 +73,7 @@ GROUPS = [
     ("JARVIS's browser", {"browser_open", "browser_look", "browser_read", "browser_click", "browser_type", "browser_keys",
                           "browser_scroll", "browser_back", "browser_find", "browser_video", "play_wordle", "open_url"}),
     ("Workshop", {"workshop", "workshop_prices"}),
-    ("Pictures and 3D", {"make_picture", "blender_run", "freecad_run", "openscad_run", "upscale", "sketch"}),
+    ("Pictures and 3D", {"make_picture", "edit_picture", "blender_run", "freecad_run", "openscad_run", "upscale", "sketch"}),
     ("Media", {"obs", "music", "audiobook"}),
     ("Sync", {"cloud", "syncthing"}),
     ("Video", {"video", "video_download"}),
@@ -99,7 +99,7 @@ INSTANT = {"workshop_prices", "obs", "music", "syncthing", "open_app", "open_wit
 # Which Apps screen a tool's live run belongs on, so a run JARVIS does from voice or chat shows up on
 # that screen too (not only in the "Runs" stream, which shows every app). Tools not here show in Runs only.
 APP_FOR = {
-    "make_picture": "pictures", "upscale": "upscayl", "video": "video", "video_download": "video",
+    "make_picture": "pictures", "edit_picture": "pictures", "upscale": "upscayl", "video": "video", "video_download": "video",
     "blender_run": "3d", "freecad_run": "3d", "openscad_run": "openscad", "workshop": "workshop",
     "workshop_prices": "workshop", "motion_make": "motion", "sketch": "sketch", "obs": "obs",
     "music": "music", "audiobook": "audiobooks", "calculate": "store", "materials": "store",
@@ -117,7 +117,7 @@ APP_FOR = {
 }
 # Tools whose run can leave a file or picture worth showing on its card; others skip the folder scan,
 # so quick tools (the clock, a sum) stay quick.
-MAKES_FILES = {"make_picture", "upscale", "video", "video_download", "blender_run", "freecad_run",
+MAKES_FILES = {"make_picture", "edit_picture", "upscale", "video", "video_download", "blender_run", "freecad_run",
                "openscad_run", "workshop", "motion_make", "sketch", "audiobook", "make_offer"}
 
 
