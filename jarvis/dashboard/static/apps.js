@@ -132,9 +132,10 @@ function keep(job) {
   if (old && old.image && !job.image) job.image = old.image;
   A.jobs.set(job.id, job);
   document.querySelectorAll(`.jobs[data-app="${CSS.escape(job.app)}"], .jobs[data-app="*"]`).forEach(box => fillJobs(box));
+  homeJobs();
   if (job.state === "done" && ["pictures", "video", "3d", "store", "workshop", "upscayl", "openscad", "sketch", "motion"].includes(job.app) && job.files && job.files.length) refreshRecent();
 }
-window.Apps = { onJob: e => { const { type, ...job } = e; keep(job); }, show: () => route(), reload: () => load(true),
+window.Apps = { onJob: e => { const { type, ...job } = e; keep(job); }, show: () => window.route(), reload: () => load(true), open: (sub, view) => route(sub, view),
   onPhone: e => { if (A.app === "phone" && A.phoneRefresh) A.phoneRefresh(); if (e.done && e.text) say(e.text); } };
 
 function jobsBox(app) { const box = h("div", { class: "jobs", "data-app": app }); fillJobs(box); return box; }
@@ -247,18 +248,64 @@ const VIDEOS = /\.(mp4|mkv|mov|webm|avi|m4v|mp3|wav|m4a|flac|ogg)$/i, SOUNDS = /
 
 /* ---- views and routing ---- */
 function go(app) { location.hash = "#apps/" + app; }
-function route() {
-  const m = /^#apps(?:\/([\w-]+))?/.exec(location.hash);
-  const apps = !!m;
-  $("talkview").hidden = apps; $("appsview").hidden = !apps;
-  document.querySelectorAll(".views a").forEach(a => a.setAttribute("aria-current", (a.dataset.view === "apps") === apps ? "page" : "false"));
-  if (!apps) return;
-  const want = m[1] && TITLES[m[1]] ? m[1] : A.app;
-  if (want !== A.app || !$("appbody").childElementCount) { A.app = want; draw(); }
+/* #apps is the launcher, #security the launcher's Security group, #apps/<id> one app's own screen (index.html routes here). */
+function route(sub, view) {
+  const one = sub && TITLES[sub];
+  $("launcher").hidden = !!one; $("appopen").hidden = !one;
+  if (!one) { drawLauncher(view === "security" ? "Security" : ""); load(); return; }
+  if (sub !== A.app || !$("appbody").childElementCount) { A.app = sub; draw(); }
+  window.heading && window.heading(TITLES[sub][0], TITLES[sub][1]);
   renderDock();
   load();
 }
-window.addEventListener("hashchange", route);
+
+/* The launcher: every app as a tile, grouped, with a search box. Home's Quick launch uses the same tiles. */
+const ltile = ([id, tag, name, sub]) => h("a", { class: "ltile" + (/^(strix|defense|security)$/.test(id) ? " sec" : ""), href: "#apps/" + id, "data-app": id },
+  h("i", { class: "tag" }, tag), h("span", {}, h("b", {}, name), h("small", {}, sub)));
+function drawLauncher(only) {
+  const box = $("lgroups"), q = ($("appq").value || "").trim().toLowerCase();
+  box.textContent = "";
+  const groups = only ? LIST.filter(([g]) => g === only) : [LIST.find(([g]) => g === "Security"), ...LIST.filter(([g]) => g !== "Security")];
+  let shown = 0;
+  groups.forEach(([group, items]) => {
+    const hit = items.filter(([, , name, sub]) => !q || (name + " " + sub).toLowerCase().includes(q));
+    if (!hit.length) return;
+    shown += hit.length;
+    box.append(h("section", { class: "lgroup" }, only ? null : h("h3", {}, group), h("div", { class: "ltiles" }, hit.map(ltile))));
+  });
+  $("appfind").hidden = !!only;
+  if (only === "Security") {
+    const d = S.defense, c = (d && d.counts) || {};
+    box.prepend(note("Strix tests your own apps for holes. Defense watches who knocks on this PC. The Security lab runs scans from the Kali VM."));
+    if (d) box.prepend(h("a", { class: "panel box secsum", href: "#apps/defense" }, h("h3", {}, "Defense now", h("small", {}, "open")),
+      h("div", { class: "big " + ({ medium: "mid", high: "bad" }[d.level] || "ok") }, $("hdef").textContent), h("p", { class: "brainnote" }, $("hdefnote").textContent)));
+  }
+  if (!shown) box.append(note("No app matches that."));
+}
+$("appq").addEventListener("input", () => drawLauncher(location.hash.startsWith("#security") ? "Security" : ""));
+(function quick() {
+  const box = $("hlaunch"), want = ["strix", "defense", "workshop", "pictures", "video", "files"];
+  const all = LIST.flatMap(([, items]) => items);
+  box.append(...want.map(id => all.find(x => x[0] === id)).filter(Boolean).map(ltile));
+  $("allapps").textContent = `All ${all.length} apps`;
+})();
+/* Home's Running now: live runs first, then the newest finished ones. */
+function homeJobs() {
+  const box = $("hjobs"); if (!box) return;
+  const live = j => j.state === "queued" || j.state === "running";
+  const list = [...A.jobs.values()].sort((a, b) => (live(b) - live(a)) || (b.ts - a.ts)).slice(0, 3);
+  box.textContent = "";
+  if (!list.length) { box.append(h("div", { class: "empty" }, "Nothing running. Start something from Apps, or just ask.")); return; }
+  const tagFor = app => (LIST.flatMap(([, i]) => i).find(x => x[0] === app) || [, "RUN"])[1];
+  list.forEach(j => {
+    const on = live(j), st = j.state === "done" ? "ok" : j.state === "failed" ? "no" : on ? "cy" : "";
+    box.append(h("a", { class: "li", href: "#apps/" + (TITLES[j.app] ? j.app : "runs") },
+      h("span", { class: "ico" + (j.ask && on ? " amb" : "") }, tagFor(j.app)),
+      h("div", {}, h("b", {}, j.summary || j.tool), h("small", {}, on ? (j.ask ? "Needs your OK" : "Working") : (STATES[j.state] || j.state) + (j.seconds != null ? `, ${j.seconds} s` : "")),
+        on ? h("div", { class: "prog" }, h("u")) : null),
+      h("em", { class: st }, on ? "live" : j.state === "done" ? "done" : j.state)));
+  });
+}
 
 function renderDock() {
   const box = $("applist");
@@ -280,7 +327,8 @@ async function load(force) {
     A.cat = await api("/api/apps");
     const list = await api("/api/jobs");
     (list.jobs || []).forEach(j => { if (!A.jobs.has(j.id)) A.jobs.set(j.id, j); });
-    if (!$("appsview").hidden) draw();
+    if (!$("appsview").hidden && !$("appopen").hidden) draw();
+    homeJobs();
   } catch (e) {
     if (!$("appsview").hidden) { $("appbody").textContent = ""; $("appbody").append(note(S.booting ? "JARVIS is still starting. The apps appear in a moment." : "Couldn't load the apps: " + e.message, !S.booting)); }
     load.busy = false;
@@ -1953,9 +2001,7 @@ SCREENS.sync = tools => {
   });
 };
 
-/* Nav tabs in the top bar */
-document.querySelectorAll(".views a").forEach(a => a.addEventListener("click", e => {
-  if (a.dataset.view === "talk") { e.preventDefault(); history.pushState(null, "", location.pathname); route(); }
-}));
-route();
+homeJobs();
+load();
+if (window.route) window.route();
 })();
