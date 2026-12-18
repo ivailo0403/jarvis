@@ -443,19 +443,39 @@ HUNT_KEEP_DAYS = 7
 HUNT_IGNORE_DEFAULT = ("(Sysmon Alert)",)
 
 
-PROC_KEYS = ("Proc", "Image", "SrcProc", "ParentImage", "Path", "TgtProc")
+PROC_KEYS = ("Proc", "Image", "SrcProc", "Path", "TgtProc")
+# Windows' own shells and launchers: every attacker uses them too, so "this rule is fine from cmd.exe" would blind the
+# rule. For these the mark also names the program that started them ("cmd.exe <- claude.exe").
+GENERIC = {"cmd.exe", "powershell.exe", "pwsh.exe", "rundll32.exe", "regsvr32.exe", "mshta.exe", "wscript.exe", "cscript.exe",
+           "conhost.exe", "wsl.exe", "bash.exe", "python.exe", "pythonw.exe", "node.exe", "svchost.exe", "dllhost.exe",
+           "msiexec.exe", "wmic.exe", "schtasks.exe", "sc.exe", "reg.exe", "certutil.exe", "bitsadmin.exe", "explorer.exe"}
 
 
-def _program(details) -> str:
-    """The program a Sigma hit is about: its Proc/Image field, else the first word of its command line."""
+def _first_word(cmd: str) -> str:
+    m = re.match(r'\s*"([^"]+)"|\s*(\S+)', cmd or "")
+    return (m.group(1) or m.group(2)) if m else ""
+
+
+def _program(details, extra=None) -> str:
+    """The program a Sigma hit is about: its Proc/Image field, else the first word of its command line. For Windows'
+    own shells and launchers, also the program that started it; with no parent known, nothing (so it can't be marked)."""
     if not isinstance(details, dict):
         return ""
-    for k in PROC_KEYS:
-        if details.get(k) not in (None, "", "-"):
-            return str(details[k]).strip()
-    cmd = str(details.get("Cmdline") or details.get("CommandLine") or "").strip()
-    m = re.match(r'"([^"]+)"|(\S+)', cmd)
-    return (m.group(1) or m.group(2)) if m else ""
+    proc = next((str(details[k]).strip() for k in PROC_KEYS if details.get(k) not in (None, "", "-")), "")
+    proc = proc or _first_word(str(details.get("Cmdline") or details.get("CommandLine") or ""))
+    if Path(proc.replace("\\", "/")).name.lower() not in GENERIC:
+        return proc
+    extra = extra if isinstance(extra, dict) else {}
+    parent = next((str(src[k]).strip() for src in (details, extra) for k in ("ParentImage", "ParentProc", "ParentProcessName")
+                   if src.get(k) not in (None, "", "-")), "")
+    parent = parent or next((_first_word(str(src[k])) for src in (details, extra) for k in ("ParentCmdline", "ParentCommandLine")
+                             if src.get(k) not in (None, "", "-")), "")
+    return f"{proc} <- {parent}" if parent else ""
+
+
+def markable(program: str) -> bool:
+    """A shell or launcher on its own is too broad to mark normal; with the program that started it, it's fine."""
+    return bool(program) and ("<-" in program or Path(program.replace("\\", "/")).name.lower() not in GENERIC)
 
 
 def parse_hayabusa(lines: list[str], ignore: tuple[str, ...] | list[str] = ()) -> list[dict]:
@@ -475,7 +495,7 @@ def parse_hayabusa(lines: list[str], ignore: tuple[str, ...] | list[str] = ()) -
         if any(x and x.lower() in str(r.get("RuleTitle", "")).lower() for x in ignore):
             continue
         details = r.get("Details")
-        proc = _program(details)
+        proc = _program(details, r.get("ExtraFieldInfo"))
         if isinstance(details, dict):
             details = " ¦ ".join(f"{k}: {v}" for k, v in details.items() if v not in ("", "-", None))
         tactics = r.get("MitreTactics") or []
@@ -587,7 +607,8 @@ def sigma_incidents(dets: list[dict], baseline: set[str] | list[str] = (), norma
         why = " (marked normal by you for this program, not alerted)" if marked else " (normal on this PC since setup, not alerted)"
         out.append({"kind": "sigma", "level": "low" if known else top["level"], "ip": "", "count": len(rows), "first": rows[0]["t"],
                     "last": rows[-1]["t"], "ports": [], "rule": rule, "tactics": tactics, "sample": rows[-1]["details"][:300],
-                    "known": known, "marked": marked, "rule_level": top["level"], "proc": rows[-1].get("proc", ""),
+                    "known": known, "marked": marked, "rule_level": top["level"],
+                    "proc": rows[-1].get("proc", "") if marked or markable(rows[-1].get("proc", "")) else "",
                     "detail": f"{rule}" + (f" [{', '.join(tactics)}]" if tactics else "")
                               + (why if known else "") + f": {rows[-1]['details'][:200]}"})
     return out
@@ -609,7 +630,9 @@ class Marks:
         return {"normal": list(d.get("normal") or []), "dismissed": dict(d.get("dismissed") or {})}
 
     def normal(self) -> set[tuple[str, str]]:
-        return {(m["rule"], m["proc"].lower()) for m in self.load()["normal"] if m.get("rule") and m.get("proc")}
+        # a bare shell (marked before marks needed the parent program) is too broad: ignored, so its rule alerts again
+        return {(m["rule"], m["proc"].lower()) for m in self.load()["normal"]
+                if m.get("rule") and m.get("proc") and markable(str(m["proc"]))}
 
     def apply(self, items: list[dict]) -> None:
         """Dismissed incidents drop to low (a later occurrence brings them back); every incident gets its key."""
@@ -914,6 +937,9 @@ def defense_mark(ctx: ToolContext, action: str, rule: str = "", program: str = "
     if action in ("normal", "not_normal"):
         if not rule or not program:
             return "ERROR: give the rule and the program."
+        if action == "normal" and not markable(program):
+            return (f"ERROR: {program} is one of Windows' own shells or launchers, which attackers use too. Marking it "
+                    "normal would silence this rule for everyone, so it can only be marked together with the program that started it.")
         marks.mark_normal(rule, program, undo=action == "not_normal")
         return (f"'{rule}' from {program} is marked normal: it stays listed but won't alert. The same rule from any other "
                 "program still alerts." if action == "normal" else f"'{rule}' from {program} alerts again.")

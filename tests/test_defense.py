@@ -350,3 +350,22 @@ def test_defense_mark_always_asks():
     D.register(reg)
     t = reg.get("defense_mark")
     assert t.risk == Risk.CONFIRM and t.never_auto
+
+
+def test_shells_are_marked_only_with_the_program_that_started_them(env):
+    cmd, claude = r"C:\WINDOWS\system32\cmd.exe", r"C:\Program Files\WindowsApps\Vendor.App\app\claude.exe"
+    assert D._program({"Cmdline": f'{cmd} /d /s /c "x"', "Proc": cmd, "ParentCmdline": f'"{claude}" --type=x'}) == f"{cmd} <- {claude}"
+    assert D._program({"Proc": cmd}, {"ParentImage": claude}) == f"{cmd} <- {claude}"
+    assert D._program({"Proc": cmd}) == ""  # no parent known: can't be marked
+    assert D._program({"Proc": cmd}, {"ParentProcessName": claude}) == f"{cmd} <- {claude}"  # Security 4688 hits
+    assert "ERROR" in D.defense_mark(env["ctx"], "normal", rule="Susp CmdLine", program=cmd)
+    assert "won't alert" in D.defense_mark(env["ctx"], "normal", rule="Susp CmdLine", program=f"{cmd} <- {claude}")
+    old = {"t": 1.0, "rule": "Other", "level": "medium", "channel": "", "event": 1, "record": 1, "details": "", "tactics": [],
+           "rule_id": "", "proc": cmd}  # stored by an older version
+    assert D.sigma_incidents([old])[0]["proc"] == ""  # no Mark normal button for it
+
+
+def test_old_marks_on_a_bare_shell_are_ignored(env):
+    D._save(D.Marks(env["ctx"]).path, {"normal": [{"rule": "Susp CmdLine", "proc": r"C:\WINDOWS\system32\cmd.exe"},
+                                                  {"rule": "Shellcode", "proc": r"C:\Program Files\Vendor\svc.exe"}]})
+    assert D.Marks(env["ctx"]).normal() == {("Shellcode", r"c:\program files\vendor\svc.exe")}
