@@ -718,8 +718,13 @@ class Watch:
             return {"unsupported": True}
         import os
 
+        # Windows PowerShell's own module folders only: started from PowerShell 7, it would inherit 7's folders and
+        # autoload their PowerShellGet, whose manifest (full of Invoke-WebRequest) trips a Sigma rule every minute.
+        sysroot, progfiles = os.environ.get("SystemRoot", r"C:\Windows"), os.environ.get("ProgramFiles", r"C:\Program Files")
+        modules = rf"{progfiles}\WindowsPowerShell\Modules;{sysroot}\system32\WindowsPowerShell\v1.0\Modules"
         r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", PS_COLLECT], capture_output=True,
-                           text=True, timeout=60, env={**os.environ, "JD_HOURS": str(hours), "JD_BAIT": "|".join(bait_files(cfg))},
+                           text=True, timeout=60, env={**os.environ, "PSModulePath": modules, "JD_HOURS": str(hours),
+                                                       "JD_BAIT": "|".join(bait_files(cfg))},
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         try:
             return json.loads(r.stdout.strip() or "{}")
