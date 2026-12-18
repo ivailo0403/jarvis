@@ -270,8 +270,8 @@ def release(ctx: ToolContext, pid: int, how: str, elevated: Callable[[str], tupl
 
 def on_alarms(ctx: ToolContext, new: list[dict], tell: Callable[[str], None]) -> str | None:
     """Called by the alert loop with the alarms it is about to report. A new high one starts Guard (setting auto)."""
-    if mode_setting(ctx.cfg) != "auto" or not _windows():
-        return None
+    if mode_setting(ctx.cfg) != "auto" or not _windows() or not installed():
+        return None  # not set up: the alarm itself already went out, and the Defense screen says how to set it up
     hot = [i for i in new if i.get("level") == "high" and i.get("kind") in TRIGGERS and not i.get("known") and not i.get("dismissed")]
     if not hot:
         return None
