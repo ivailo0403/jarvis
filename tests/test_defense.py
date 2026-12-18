@@ -369,3 +369,29 @@ def test_old_marks_on_a_bare_shell_are_ignored(env):
     D._save(D.Marks(env["ctx"]).path, {"normal": [{"rule": "Susp CmdLine", "proc": r"C:\WINDOWS\system32\cmd.exe"},
                                                   {"rule": "Shellcode", "proc": r"C:\Program Files\Vendor\svc.exe"}]})
     assert D.Marks(env["ctx"]).normal() == {("Shellcode", r"c:\program files\vendor\svc.exe")}
+
+
+def test_a_new_parser_rereads_the_last_day(env, tmp_path):
+    exe = tmp_path / "hb" / "hayabusa-4.5.2-win-x64.exe"
+    exe.parent.mkdir()
+    exe.write_text("")
+    env["cfg"]["defense"]["hayabusa"] = str(exe)
+    now = D._iso("2026-12-18T11:00:00Z")
+    old = {"t": now - 600, "rule": "Suspicious Encoded PowerShell", "level": "high", "channel": "Microsoft-Windows-PowerShell/Operational",
+           "event": 4104, "record": 11, "details": "", "tactics": [], "rule_id": "", "proc": r"C:\Windows\System32\cmd.exe"}
+    D._save(D.Hunt(env["ctx"]).path, {"last": now - 300, "items": [old], "ran": now - 300, "note": "", "baseline": [], "baseline_at": 1})
+    queries = []
+
+    class R:
+        returncode, stdout, stderr = 0, "", ""
+
+    def runner(argv, cwd=None):
+        if argv[0] == "wevtutil":
+            queries.append(argv[4])
+        if argv[0] == str(exe):
+            Path(argv[argv.index("--output") + 1]).write_text(HB_LINES[0], encoding="utf-8")
+        return R()
+
+    st = D.Hunt(env["ctx"], runner).run(now)
+    assert "<= 86400000" in queries[0] and st["parser"] == D.HUNT_PARSER
+    assert len(st["items"]) == 1 and st["items"][0]["proc"] == ""  # re-parsed, not the stale copy

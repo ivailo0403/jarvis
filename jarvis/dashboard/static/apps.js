@@ -1803,8 +1803,11 @@ SCREENS.defense = tools => {
         h("span", { class: "dtac" }, (i.tactics || []).map(t => h("em", {}, t))),
         h("span", {}, i.count + "×"), h("span", {}, ago(i.last)),
         h("span", { class: "fa" }, i.marked ? btn("Alert again", () => mark({ action: "not_normal", rule: i.rule, program: i.proc }), "sm")
+          : i.dismissed ? btn("Undo", () => mark({ action: "undismiss", key: i.key }), "sm")
           : !i.known && i.proc ? btn("Mark normal", () => mark({ action: "normal", rule: i.rule, program: i.proc }), "sm",
-            "Checked it and it's fine: stop alerting on this rule from " + i.proc + " (other programs still alert)") : null))))
+            "Checked it and it's fine: stop alerting on this rule from " + i.proc + " (other programs still alert)")
+          : !i.known ? btn("Dismiss", () => mark({ action: "dismiss", key: i.key }), "sm",
+            "No single program to mark: this lowers it until the rule fires again") : null))))
       : note(d.hunt.ran ? "No Sigma rule fired. Hayabusa checks the newest events every 10 minutes." : "Waiting for the first hunt (needs Sysmon and Hayabusa from the deep-defense setup).")));
     const list = d.incidents.filter(i => i.kind !== "sigma" && (showLow || i.level !== "low"));
     const hidden = d.incidents.filter(i => i.kind !== "sigma").length - list.length;
