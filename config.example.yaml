@@ -124,6 +124,10 @@ browser:
 # attempt is logged (data/security/). The tools politely refuse until the VM is set up: run
 # scripts/security_lab/install_kali_vm.ps1, then fill in the vm: block below.
 security:
+  # Prompt-injection shield. Once JARVIS has read a web page, an email or a plug-in's output, that text could
+  # try to steer him. Always, from then on: uploads, script/program files and writes outside your folders ask.
+  # true = every shell command, keystroke and desktop click asks too (safest, more questions).
+  strict_after_web: false
   vm:
     host: ""                # the Kali VM's address (the installer prints it), e.g. 127.0.0.1 with a forwarded port
     port: 22

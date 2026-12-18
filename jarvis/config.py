@@ -34,7 +34,9 @@ DEFAULTS: dict = {
     # The ethical-hacking lab (jarvis/tools/security.py). Its tools show on the dashboard but
     # refuse to run until the Kali VM is set up (scripts/security_lab) and security.vm.host is
     # filled in. Every scan is gated by the authorization gate and logged (data/security/).
-    "security": {"vm": {"host": "", "port": 22, "user": "jarvis",
+    # strict_after_web: once a web page, email or plug-in output was read, every shell command, keystroke and
+    # click asks (tools/guard.py). Off: only uploads, script files and writes outside your folders ask then.
+    "security": {"strict_after_web": False, "vm": {"host": "", "port": 22, "user": "jarvis",
                         "key": "data/security/kali_id_ed25519",
                         "workspace": "/home/jarvis/work", "connect_timeout": 10}},
     # Coding jobs (jarvis/coder.py): a coding agent works on a new branch in its own folder. agent: auto | claude |

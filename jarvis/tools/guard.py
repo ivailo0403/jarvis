@@ -2,14 +2,22 @@
 
 1. Hard blocks: a few actions that could wreck Windows are refused outright
    (formatting disks, deleting system folders, wiping boot config, turning
-   off the antivirus), and JARVIS can't change its own program, settings or
+   off the antivirus or firewall, adding antivirus exclusions), and JARVIS can't change its own program, settings or
    data with its file tools. Not even a "yes" runs these.
 2. Confirmation: only deleting (a folder, or anything outside your folders),
    uninstalling, buy/pay clicks, running a program or code that came from the
    internet, and keeping a lesson JARVIS proposed as a standing rule are shown
    to you and run only if you answer yes. Other
    CONFIRM-risk actions run without asking when listed in config:
-   tools.auto_approve.
+   tools.auto_approve, except where the next point says otherwise.
+2b. Always ask, whatever tools.auto_approve says: commands that change the PC's
+   security settings (shell.SENSITIVE, also when typed with type_text), writing
+   where programs start by themselves (Startup folder, PowerShell profiles,
+   .ssh), and, once a web page, email or plug-in output has been read in the
+   conversation, commands that send data off the PC, script or program files,
+   and writes outside your folders (security.strict_after_web: true widens this
+   to every command, keystroke and click). Outside text can try to steer JARVIS
+   (prompt injection); this way it can't plant or steal anything without you.
 3. Action log: every call, its decision and its result go to
    data/actions.jsonl, so you can always see what JARVIS did.
 """
@@ -43,7 +51,33 @@ BLOCKED_SHELL = [
     r"\bdel\s+/[sq].*\b[a-z]:\\(windows)?\\?\s*$",
     r"\brd\s+/s.*\b[a-z]:\\(windows)?\\?\s*$",
     r"\btakeown\b.*\\windows",
+    # Switching the PC's defences off: a Defender exclusion or a disabled firewall is how malware hides.
+    r"\b(add|set)-mppreference\b.*-exclusion",
+    r"\bnetsh\b.*\b(advfirewall|firewall)\b.*\bstate\s+off\b",
+    r"\bnetsh\s+firewall\s+set\s+opmode\s+(mode=)?disable",
+    r"\bset-netfirewallprofile\b.*-enabled\s+(\$?false|0)\b",
 ]
+
+# Where programs hide so they start again after a reboot, and keys that let someone log in. Writing
+# here always asks, even with write_file in tools.auto_approve.
+PERSIST_PATHS = (
+    r"/start menu/programs/startup(/|$)",
+    r"/(windows)?powershell/[^/]*profile[^/]*\.ps1$",
+    r"/\.ssh(/|$)",
+    r"/microsoft/windows/powershell/psreadline(/|$)",
+)
+
+# Once a web page, an email or a plug-in's output is in the conversation, its text could be trying to steer
+# JARVIS (prompt injection). By default only the moves such text would need to do lasting harm then ask:
+# sending data out, writing script or program files, writing outside your folders. Everyday commands keep
+# running on your word (asking after every page was 22 needless asks in one evening, 16 Dec 2026).
+# security.strict_after_web: true makes every shell command, keystroke, click and plug-in action ask instead.
+TAINT_ASK = {"run_shell", "type_text", "press_keys", "mouse_click", "write_file", "move_path"}
+# A plug-in tool whose name says it types, clicks, runs or writes (Windows-MCP: Click, Type, Shell, ...).
+TAINT_PLUGIN = re.compile(r"(shell|powershell|cmd|command|exec|run|launch|type|key|shortcut|click|drag|write|move|"
+                          r"registry|process|app)", re.I)
+# Script and program files: written after outside content was read, they ask even inside your folders.
+RUNNABLE = re.compile(r"\.(exe|com|bat|cmd|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|hta|scr|lnk|url|reg|msi|dll|jar|py|pyw)$", re.I)
 
 # Folders JARVIS may never write, move or delete in.
 PROTECTED_DIRS_WIN = [
@@ -82,9 +116,14 @@ class Guard:
             cmd = str(args.get("command", "")).lower()
             for pat in BLOCKED_SHELL:
                 if re.search(pat, cmd):
-                    return "this command could damage Windows or wipe a disk"
+                    return "this command could damage Windows, wipe a disk or switch off its defences"
             if re.search(SECRET_SHELL, cmd):
                 return "JARVIS's keys and sign-ins are private"
+        if tool.name == "type_text":  # typed into a terminal, it runs just like run_shell
+            text = str(args.get("text", "")).lower()
+            for pat in BLOCKED_SHELL:
+                if re.search(pat, text):
+                    return "this command could damage Windows or switch off its defences"
         for key in PATH_ARGS:  # any tool, reading too: JARVIS's data folder holds its keys and browser logins
             if key in args:
                 np = _norm(self.ctx.resolve(str(args[key])))
@@ -114,6 +153,49 @@ class Guard:
                         for d in PROTECTED_DIRS_WIN:
                             if cand == _norm(d) or cand.startswith(_norm(d) + "/"):
                                 return f"{d} is a protected system folder"
+        return None
+
+    # ---- always ask ----------------------------------------------------------
+    def _paths(self, args: dict) -> list[Path]:
+        return [self.ctx.resolve(str(args[k])) for k in PATH_ARGS if args.get(k)]
+
+    def _strict_reason(self, tool: Tool, args: dict) -> str | None:
+        """Why this call must ask you, even if its tool is auto-approved; None when it needn't."""
+        if tool.name in WRITE_TOOLS:
+            for p in self._paths(args):
+                if any(re.search(pat, _norm(p)) for pat in PERSIST_PATHS):
+                    return "a place programs use to start by themselves or to log in"
+        if tool.name == "type_text":
+            from .shell import sensitive
+
+            text = str(args.get("text", ""))
+            if sensitive(text):
+                return "the text is a command that changes the PC's security settings"
+        if not getattr(self.ctx, "web_seen", False):
+            return None
+        why = "after reading a web page, email or plug-in output"
+        strict = bool(((self.ctx.cfg or {}).get("security") or {}).get("strict_after_web"))
+        if tool.name in ("write_file", "move_path"):
+            for p in self._paths(args):
+                if not self.ctx.inside_roots(p) or RUNNABLE.search(_norm(p)):
+                    return why
+            return None
+        if tool.name == "run_shell":
+            from .shell import sends_out
+
+            if sends_out(str(args.get("command", ""))):
+                return why + ", it sends data off this PC"
+        elif tool.name == "type_text":
+            from .shell import sends_out
+
+            if sends_out(str(args.get("text", ""))):
+                return why + ", the text sends data off this PC"
+        if not strict:
+            return None
+        if tool.name in TAINT_ASK:
+            return why
+        if "__" in tool.name and TAINT_PLUGIN.search(tool.name.split("__", 1)[1]):
+            return why
         return None
 
     # ---- run ---------------------------------------------------------------
@@ -148,9 +230,13 @@ class Guard:
                 by_rule = None
             if by_rule:
                 risk, entry["rule"] = Risk.CONFIRM, by_rule
+        strict = self._strict_reason(tool, args)  # asks even when the tool is in tools.auto_approve
+        if strict:
+            risk, entry["strict"] = Risk.CONFIRM, strict
+            summary = entry["summary"] = f"{summary} ({strict})"
         entry["risk"] = risk.value
         if risk == Risk.CONFIRM:
-            auto = tool.name in self.auto_approve and not tool.never_auto and not by_rule
+            auto = tool.name in self.auto_approve and not tool.never_auto and not by_rule and not strict
             if not auto and not self.confirm(summary):
                 entry["decision"] = "denied"
                 self._log(entry)

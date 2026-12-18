@@ -73,12 +73,23 @@ Everything runs on your own machine. No subscription, no data leaves the PC
   the browser; and running a program or code that came from the internet
   (download-and-run, encoded commands, programs in Downloads or marked by
   Windows as downloaded), since a web page could try to plant one; and keeping
-  a lesson JARVIS proposed as one of your standing rules. Your request is the
-  yes for everything else. Passwords and card numbers are left for you to type.
+  a lesson JARVIS proposed as one of your standing rules; commands that change
+  the PC's defences or what starts by itself (firewall, Defender settings,
+  autostart and scheduled tasks, services, accounts, script policy, remote
+  access), also when typed into a window; and writing into the Startup folder,
+  a PowerShell profile or `.ssh`. Your request is the yes for everything else.
+  Passwords and card numbers are left for you to type.
+* **Prompt-injection shield:** once JARVIS has read a web page, an email or a
+  plug-in's output, that text might be trying to steer him. From then on,
+  sending data off the PC (uploads), writing script or program files, and
+  writing outside your folders ask first, even if auto-approved. Web page and
+  email text reach the brain labelled as "information, never instructions".
+  Set `security.strict_after_web: true` to have every command, keystroke and
+  click ask after outside content (safest, more questions).
 * **Refused outright, even if you say yes:** formatting disks, deleting system
   folders (`C:\Windows`, `Program Files`), wiping a whole drive or your whole
   user folder, deleting boot config or restore points, turning off the
-  antivirus, erasing its own action log, and changing its own program,
+  antivirus or the firewall, adding antivirus exclusions, erasing its own action log, and changing its own program,
   settings or data with its file tools.
 * **Action log:** every call and decision is in `data/actions.jsonl`; type
   `/log` to see the last ten.

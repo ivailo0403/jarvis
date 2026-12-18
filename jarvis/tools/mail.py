@@ -671,6 +671,7 @@ def _send_describe(a: dict) -> str:
 
 
 def mail_list(ctx: ToolContext, folder: str = "inbox", query: str = "", unread: bool = False, limit: int = 10) -> str:
+    ctx.web_seen = True  # senders and subjects are written by strangers: from now on PC actions ask (guard.py)
     try:
         res = box(ctx).list(folder, query, bool(unread), limit)
     except (MailError, imaplib.IMAP4.error, OSError) as e:
@@ -688,6 +689,7 @@ def mail_list(ctx: ToolContext, folder: str = "inbox", query: str = "", unread: 
 
 
 def mail_read(ctx: ToolContext, uid: str, folder: str = "inbox", save: str = "") -> str:
+    ctx.web_seen = True  # the sender wrote this text: from now on PC actions ask (guard.py)
     mb = box(ctx)
     try:
         m = mb.message(str(uid), folder)

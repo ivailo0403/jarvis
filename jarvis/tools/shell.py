@@ -1,8 +1,10 @@
 """Shell tool: run a PowerShell command (bash on Linux/macOS).
 
-Runs without asking. Only two kinds of command ask first: ones that delete or uninstall
-something, and ones that run code fetched from the internet or hidden from view (a web page
-could try to plant one). The guard's hard blocks apply on top of this.
+Runs without asking. Three kinds of command ask first: ones that delete or uninstall
+something, ones that run code fetched from the internet or hidden from view (a web page
+could try to plant one), and ones that change the PC's security settings or what starts by
+itself (SENSITIVE). The guard's hard blocks, and its "ask after outside content" rule,
+apply on top of this.
 """
 
 from __future__ import annotations
@@ -28,10 +30,48 @@ GETS = re.compile(r"\b(iwr|invoke-webrequest|irm|invoke-restmethod|curl|wget|sta
 RUNS = re.compile(r"\b(start-process|saps|msiexec|rundll32|cmd\s+/c)\b|&\s*[\"'$]|\.(exe|msi|ps1|bat|cmd)\b", re.I)
 
 
+# Changing how the PC defends itself or what starts by itself: firewall, antivirus, autostart entries,
+# scheduled tasks, services, accounts, script policy, remote access, and tools malware borrows to fetch
+# or run code. These always ask (also when typed into a window with type_text).
+SENSITIVE = re.compile(
+    r"\bnetsh\b.*\b(advfirewall|firewall|portproxy)\b.*\b(set|add|delete|reset|import)\b|\b(new|set|remove|disable|enable)-netfirewall\w*"
+    r"|\b(add|set|remove)-mppreference\b"
+    r"|\breg(\.exe)?\s+(add|import|load|restore)\b|\b(new|set)-itemproperty\b.*\b(run|runonce|winlogon|policies|image file execution)\b"
+    r"|\bschtasks\b.*/(create|change)\b|\b(register|set)-scheduledtask\b"
+    r"|\b(new|set)-service\b|\bsc(\.exe)?\s+(create|config|failure)\b"
+    r"|\bnet(\.exe)?\s+(user|localgroup|share)\b.*(/add|/active|/delete|\s\S+\s+\S)|\b(new|set|add|enable)-local(user|groupmember)\b"
+    r"|\bset-executionpolicy\b|\benable-psremoting\b|\bwinrm\b|\bset-item\b.*\bwsman:"
+    r"|\b(set|new)-smbshare\b|\bset-smbserverconfiguration\b|\benable-windowsoptionalfeature\b"
+    r"|\bfdenytsconnections\b|\bmanage-bde\b.*-(off|disable|protectors\s+-delete)|\bsuspend-bitlocker\b|\bdisable-bitlocker\b"
+    r"|\bicacls\b|\btakeown\b|\battrib\b.*\+[hs]\b"
+    r"|\b(mshta|regsvr32|bitsadmin|cscript|wscript|installutil|msbuild)\b|\bcertutil\b.*-(urlcache|decode|encode)"
+    r"|\bwmic\b.*(\bcall\s+create\b|/node:)"
+    r"|start menu[\\/]programs[\\/]startup|\$profile\b|[\\/]\.ssh[\\/]|drivers[\\/]etc[\\/]hosts", re.I)
+
+
+# Uploading: sending a file or text to another computer. After a web page or email, this is how injected
+# text would steal something, so the guard asks first then (guard.py).
+SENDS = re.compile(
+    r"-method\s+['\"]?(post|put|patch)\b|-infile\b|-body\b|\buploadfile|\buploadstring|\buploaddata"
+    r"|\bcurl(\.exe)?\b.*\s((?-i:-[dFT])|--data\S*|--form|--upload-file|-x\s*['\"]?(post|put))\b"
+    r"|\bwget\b.*--post-|\bsend-mailmessage\b|\b(scp|sftp|ftp|tftp)(\.exe)?\s|\bnc(at)?(\.exe)?\s+\S+\s+\d+"
+    r"|\bnet\.sockets\.tcpclient\b|\bresolve-dnsname\b.*\$", re.I)
+
+
+def sends_out(cmd: str) -> bool:
+    """True when a command uploads a file or data to another computer (see SENDS)."""
+    return bool(SENDS.search(cmd or ""))
+
+
+def sensitive(cmd: str) -> bool:
+    """True when a command changes the PC's security settings or autostart (see SENSITIVE)."""
+    return bool(SENSITIVE.search(cmd or ""))
+
+
 def _risk(a: dict, ctx: ToolContext) -> Risk:
     cmd = str(a.get("command", ""))
     fetched = FETCHED.search(cmd) or (GETS.search(cmd) and RUNS.search(cmd))
-    return Risk.CONFIRM if DELETES.search(cmd) or fetched else Risk.SAFE
+    return Risk.CONFIRM if DELETES.search(cmd) or fetched or sensitive(cmd) else Risk.SAFE
 
 
 def run_shell(ctx: ToolContext, command: str, timeout: int = 60) -> str:
