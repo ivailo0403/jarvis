@@ -1,25 +1,28 @@
 /* The Apps view: same HUD language as the rest of the page (index.html holds the palette). */
 main.appsv{display:block}
-.appopen{display:grid;grid-template-columns:260px minmax(0,1fr);gap:20px;height:calc(100vh - 262px);min-height:480px}
-.dock .ph{border-radius:10px 10px 0 0}
-.dock .grp{padding:14px 18px 4px;font:600 11px var(--mono);letter-spacing:.22em;text-transform:uppercase;color:var(--dim)}
-.stage .ph h2{font-size:14px}
+.appopen{display:block}
+.appopen .dock{display:none}
+.mon.stage{height:calc(100vh - 230px);min-height:480px;padding:0}
+.stage>.ph:has(#apptools:empty){display:none}
+.stage #apptitle,.stage #appsub{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.stage .ph .apptools{margin-left:auto}
+.pagehead h1{display:flex;align-items:center;gap:14px}
+.pagehead h1 .ic{width:48px;height:48px;border-radius:12px}.pagehead h1 .ic .i{width:26px;height:26px}
 
-/* launcher tiles (Apps, Security and Home's Quick launch) */
+/* launcher tiles (All apps, Security and Home's small tiles) */
 .appfind{display:flex;align-items:center;gap:12px;width:min(480px,100%);height:52px;margin-bottom:22px;padding:0 18px;border:1px solid var(--line);border-radius:10px;background:var(--well);color:var(--dim);font-size:18px}
 .appfind:focus-within{border-color:var(--cy)}
 #launcher .appfind input{flex:1;height:100%;min-height:0;padding:0;border:0;background:none;font-size:17px;outline:none}
 .lgroup{margin-bottom:26px}
-.lgroup h3{margin:0 0 12px;font:600 13px var(--mono);letter-spacing:.22em;text-transform:uppercase;color:var(--cy)}
-#lgroups>.secsum{display:block;max-width:560px;margin-bottom:18px;color:inherit;text-decoration:none}
+.lgroup h3{display:flex;align-items:center;gap:10px;margin:0 0 12px;font:600 13px var(--mono);letter-spacing:.22em;text-transform:uppercase;color:var(--c)}
+.lgroup h3::after{content:'';flex:1;height:1px;background:linear-gradient(90deg,color-mix(in srgb,var(--c) 45%,transparent),transparent)}
+#lgroups>.secsum{max-width:560px;margin-bottom:18px;gap:6px}
+#lgroups>.secsum p{margin:0;color:var(--dim)}
 #lgroups>.anote{margin:0 0 18px;font-size:14px}
-.ltiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px}
-.ltile{display:grid;gap:12px;align-content:start;padding:18px;border:1px solid var(--line);border-radius:10px;background:linear-gradient(180deg,rgba(0,15,40,.8),rgba(0,8,20,.8));backdrop-filter:blur(10px);color:var(--ink);text-decoration:none}
-.ltile:hover{border-color:var(--cy);box-shadow:0 0 30px rgba(20,90,150,.3)}
-.ltile .tag{width:48px;height:44px;border-radius:8px;font-size:12px}
-.ltile b{display:block;font:600 17px/1.25 var(--sans);color:#fff}
-.ltile small{display:block;margin-top:3px;font-size:14px;line-height:1.4;color:var(--dim)}
-.ltile.sec .tag{color:#ff8a9c;border-color:rgba(255,77,106,.4);background:rgba(255,77,106,.08)}
+.ltiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
+.mon.ltile{min-height:92px;padding:14px 16px}
+.apptile small.hot{color:var(--red)}
+.apptile.all .ic{border-style:dashed}
 .dock .scroll{padding-bottom:10px}
 .dk{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;align-items:center;margin:2px 8px;padding:7px 8px;border:1px solid transparent;border-left:2px solid transparent;border-radius:4px;color:var(--ink);text-decoration:none}
 .dk:hover{border-color:var(--line);background:var(--faint)}

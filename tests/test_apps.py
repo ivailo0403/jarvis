@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import threading
 import time
 
@@ -249,6 +250,22 @@ def test_the_page_has_the_apps_view(dash):
     js = httpx.get(dash.url + "static/apps.js")
     assert js.status_code == 200 and "/api/job" in js.text
     assert httpx.get(dash.url + "static/apps.css").status_code == 200
+
+
+def test_every_app_and_button_has_an_icon(dash):
+    """The page loads the icon set and the app list, and no picture it asks for is missing from the set."""
+    page = dash.client.get("/").text
+    assert "/static/icons.js?v=" in page and "/static/catalog.js?v=" in page
+    assert page.index("/static/icons.js") < page.index("/static/catalog.js") < page.index("/static/apps.js")
+    icons = httpx.get(dash.url + "static/icons.js").text
+    catalog = httpx.get(dash.url + "static/catalog.js").text
+    have = set(re.findall(r'^\s*"([a-z0-9-]+)":', icons, re.M))
+    apps_js = httpx.get(dash.url + "static/apps.js").text
+    wanted = set(re.findall(r'"[^"]*",\s*"([a-z0-9-]+)"\]', catalog))        # the last field of each app
+    wanted |= set(re.findall(r'data-icon="([a-z0-9-]+)"', page))
+    wanted |= set(re.findall(r'\bicon\("([a-z0-9-]+)"', page + apps_js))
+    assert len(re.findall(r'\["[a-z0-9]+", "[A-Z0-9]+", ', catalog)) == 30
+    assert wanted and not wanted - have, f"missing icons: {sorted(wanted - have)}"
 
 
 def test_dashboard_only_tools_check_their_input(dash, tmp_path):
