@@ -54,6 +54,8 @@ ALSO = {
     "doc": "document", "docs": "document", "pdf": "document",
     "price": "materials offer store", "quote": "offer", "paint": "materials picture",
     "forecast": "weather", "rain": "weather", "news": "briefing",
+    "bug": "code", "program": "code", "programming": "code", "coding": "code", "repo": "code repository",
+    "github": "code repository", "refactor": "code", "feature": "code", "pr": "code publish pull",
 }
 
 STOP = set("the a an and or to of in on at for with from by is are be it this that these those my me i you your "

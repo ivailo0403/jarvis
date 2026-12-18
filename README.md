@@ -56,6 +56,7 @@ Everything runs on your own machine. No subscription, no data leaves the PC
 | Weather and briefing | `weather` for any town (Open-Meteo, no account); `briefing`: the date, the weather at home (`briefing.location`) and today's reminders, now or by itself every morning ("brief me every weekday at 6:30") |
 | Video | `video`: cut, take a part out, join, convert (also to MP3 or GIF), shrink to fit a size, add music, subtitles from the speech, vertical/square for phones, speed up or slow down, save a frame. Always a new file; the original stays. `video_download` (yt-dlp) for videos you may download, with no logins or copy protection. FFmpeg goes in `tools/ffmpeg` |
 | 3D and CAD | `blender_run` (models, renders, STL/GLB export) and `freecad_run` (precise parts in mm, STL/STEP, sizes and volume reported), once Blender or FreeCAD is installed. Scripts get ready-made helpers (`cube`, `cylinder`, `cone`, `material`, `paint`; `box`, `hole`, `cut`, `fillet`, `show`) so small models don't trip over the APIs |
+| Coding jobs | "Fix the rounding bug in my shop repo": `code_task` hands the job to a coding agent (Claude Code when it is installed, or the agent you set under `coder.command`). It works on a new branch in its own folder, so your copy of the repository is left as it is; JARVIS then runs the tests itself and tells you what changed, whether the tests pass and what it cost. `code_publish` pushes the branch and opens a pull request for you to review, and always asks first. `code_jobs` lists jobs or throws one away. See [Coding jobs](#coding-jobs) |
 | Plug-ins | Tools from any MCP server you list under `mcp:` (the same plug-ins Claude uses), as `<server>__<tool>` |
 | Its own record | A daily diary (`read_diary`), and skills: methods that worked, reused next time (`skills`) |
 
@@ -79,6 +80,10 @@ Everything runs on your own machine. No subscription, no data leaves the PC
   settings or data with its file tools.
 * **Action log:** every call and decision is in `data/actions.jsonl`; type
   `/log` to see the last ten.
+* **Coding jobs:** starting one asks first (a coding agent then runs on this PC
+  as you, for minutes, and Claude Code costs money), unless you list
+  `code_task` in `tools.auto_approve`. Pushing a branch and opening a pull
+  request asks every time, with the branch and where it goes.
 * **Kill switch:** the Stop button on the dashboard, or Ctrl+C in the console.
   During keyboard/mouse control, slam the mouse into a screen corner to abort.
 
@@ -243,6 +248,45 @@ Things to try:
 * "Read my notes.txt in Documents and summarise it"
 * "Remember that I train at 7 pm on weekdays"
 
+### Coding jobs
+
+JARVIS's own brain is not the programmer. For real programming work it is the
+foreman of a coding agent:
+
+1. **Say what you want and where:** "add CSV export to my shop repo". JARVIS
+   asks once before it starts.
+2. **The agent works on a copy.** A new branch `jarvis/...` is checked out in
+   its own folder under `Documents/JARVIS/code`. Your copy of the repository,
+   your unsaved changes and everything git ignores there (settings, keys, data)
+   are not touched and are not in the new folder.
+3. **JARVIS checks the work.** It commits what changed, runs the tests itself
+   (pytest by default; `coder.tests` for anything else) and reports the files,
+   the test result, what the agent said and the cost.
+4. **You decide.** "Publish job 3" pushes the branch and opens a pull request
+   (through the GitHub CLI `gh` if it is installed, otherwise you get the link
+   that opens it). That step always asks. "Discard job 3" deletes the folder
+   and the branch.
+
+The agent: [Claude Code](https://code.claude.com/docs/en/setup) if it is
+installed (PowerShell: `irm https://claude.ai/install.ps1 | iex`). It is run
+once, without a person, with the Claude key you gave JARVIS (without one, with
+the program's own sign-in), a spending limit (`coder.budget_usd`, 2 dollars)
+and a time limit (`coder.minutes`, 20). It may read and edit files in its
+folder and run pytest; it gets no free shell and no git. Another command-line
+agent can be set instead, for example:
+
+```yaml
+coder:
+  command: [aider, --message-file, "{goal_file}", --yes, --no-stream]
+```
+
+The goal reaches the agent in a file and on standard input, never on the
+command line. Git must be installed (`winget install Git.Git`).
+
+What this is not: a sandbox. The folder and the branch keep the work apart
+from yours, but the agent runs on this PC as you. For code you don't trust,
+use a virtual machine.
+
 ## Project layout
 
 ```
@@ -252,6 +296,7 @@ jarvis/
   brain/              base.py (interface), ollama.py, claude.py
   memory/             base.py (interface), openviking_store.py, local.py (fallback)
   tools/              registry.py, guard.py (safety), files, apps, shell, control, system
+  coder.py            coding jobs: an agent works on a branch, JARVIS tests and reports (code_task)
   voice/              audio.py (mic), stt.py (whisper), tts.py (kokoro, piper), wake.py
   dashboard/          the window: core.py (one conversation, one agent thread), server.py (local
                       web server), power.py (servers, sleep/wake), voice.py, apps.py (the Apps tab),

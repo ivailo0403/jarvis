@@ -92,6 +92,11 @@ class Agent:
                 "matching tools are added for your next step.",
                 params(["what"], what={"type": "string", "description": "what you need to do, in a few words"}),
                 lambda ctx, what: self._more_tools(what)))
+        # Coding jobs on a branch (see coder.py). The tools say what is missing until a coding agent is installed.
+        if (cfg.get("coder") or {}).get("enabled", True) and registry.get("code_task") is None:
+            from . import coder
+
+            coder.register(registry, ctx)
 
     def set_brain(self, mode: str | None = None, model: str | None = None) -> dict[str, Any]:
         """Switch brains (from the dashboard or /brain). Remembered across restarts."""
