@@ -134,3 +134,21 @@ def test_openrouter_key_wins_over_a_stray_llm_api_key(tmp_path, monkeypatch):
     strix.scan(ctx, "myapp")
     rec = json.loads((tmp_path / "data" / "strix" / "strix_runs" / "demo-run" / "run.json").read_text())
     assert rec["env"]["key_seen"] is True  # the stand-in checks it got the OpenRouter key
+
+
+def test_my_own_llm(tmp_path, monkeypatch):
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
+    monkeypatch.delenv("JARVIS_LLM_KEY", raising=False)
+    ctx = make(tmp_path)
+    ctx.cfg["brain"] = {**ctx.cfg["brain"], "local": {"backend": "openai", "model": "jarvis",
+                                                      "base_url": "http://127.0.0.1:8080/v1", "api_key": "sk-test-123"}}
+    assert strix.status(ctx)["choices"][0]["id"] == strix.LOCAL
+    assert "My own LLM" in strix.pick_model(ctx, "My own LLM (JARVIS's local model)")
+    st = strix.status(ctx)
+    assert st["model"] == strix.LOCAL and st["key"] is True
+    out = strix.scan(ctx, "myapp")
+    assert "2 finding(s)" in out and "sk-test-123" not in out
+    rec = json.loads((tmp_path / "data" / "strix" / "strix_runs" / "demo-run" / "run.json").read_text())
+    assert rec["env"] == {"model": "openai/jarvis", "key_seen": True}
+    name, base, _ = strix.local_llm({"brain": {"local": {"backend": "ollama", "model": "qwen3.5:9b"}}})
+    assert (name, base) == ("ollama/qwen3.5:9b", "http://localhost:11434")

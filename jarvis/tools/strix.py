@@ -10,7 +10,8 @@ strix_model: change which AI model Strix scans with (JARVIS's OpenRouter models,
 Strix runs its agents in its own Docker sandbox, so Docker Desktop must be running. JARVIS does not
 install Strix: point strix.command in config.yaml at its strix.exe (for example the one in its .venv),
 or put strix on PATH. Its AI model is the one picked on the Strix screen (or with strix_model), else strix.model, else
-STRIX_LLM. An "openrouter/" model uses JARVIS's own OpenRouter key; any other model uses LLM_API_KEY. The key is handed to Strix
+STRIX_LLM. An "openrouter/" model uses JARVIS's own OpenRouter key; "My own LLM" (local/jarvis) uses JARVIS's
+local model server from brain.local with its key; any other model uses LLM_API_KEY. The key is handed to Strix
 in its environment only, never written into the log or a result.
 """
 
@@ -32,6 +33,7 @@ PATTERNS = [r"strix\.venv\Scripts\strix.exe", r"Programs\strix\strix.exe"]
 CODE_HOSTS = ("github.com", "gitlab.com", "bitbucket.org", "codeberg.org")
 SEVERITY = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
 MODES = ("quick", "standard", "deep")
+LOCAL = "local/jarvis"  # JARVIS's own local model (brain.local), on this PC
 SETTING = "strix_model"  # the model picked on the dashboard, kept in data/settings.json
 
 
@@ -68,8 +70,10 @@ def choices(cfg: dict) -> list[dict]:
     from ..brain.openrouter import MODELS, more_models
 
     o = ((cfg.get("brain") or {}).get("openrouter") or {}).get("models") or {}
-    out = [{"id": "openrouter/" + k, "label": v.get("label") or k, "about": v.get("about") or ""}
-           for k, v in {**MODELS, **more_models(o)}.items()]
+    out = [{"id": LOCAL, "label": "My own LLM (JARVIS's local model)",
+            "about": "free and private; slower, and its short memory can cut deep scans short"}]
+    out += [{"id": "openrouter/" + k, "label": v.get("label") or k, "about": v.get("about") or ""}
+            for k, v in {**MODELS, **more_models(o)}.items()]
     extra = conf(cfg).get("models") or {}
     for k, v in extra.items() if isinstance(extra, dict) else []:
         if "/" in str(k) and all(c["id"] != str(k) for c in out):
@@ -93,6 +97,30 @@ def pick_model(ctx: ToolContext, model: str) -> str:
         return _not_a_choice(ctx.cfg)
     settings.save(Path(ctx.data_dir), **{SETTING: hit["id"]})
     return f"Strix now scans with {hit['label']} ({hit['id']})."
+
+
+def local_llm(cfg: dict) -> tuple[str, str, str]:
+    """(Strix's model name, API base, key) for JARVIS's own local model server (brain.local)."""
+    from ..brain import _api_key
+
+    local = (cfg.get("brain") or {}).get("local") or {}
+    if local.get("backend", "ollama") == "openai":  # llama.cpp llama-server or LM Studio
+        return ("openai/" + str(local.get("model") or "jarvis"), str(local.get("base_url") or "http://127.0.0.1:8080/v1"),
+                _api_key(local, cfg))
+    return ("ollama/" + str(local.get("model") or "qwen3.5:9b"), str(local.get("host") or "http://localhost:11434"), "")
+
+
+def llm_env(ctx: ToolContext, mdl: str) -> tuple[dict, str]:
+    """What Strix needs in its environment for this model, and the key in it (to mask in its output)."""
+    if mdl == LOCAL:
+        name, base, key = local_llm(ctx.cfg)
+        env = {"STRIX_LLM": name, "LLM_API_BASE": base}
+        if key and key != "none":
+            env["LLM_API_KEY"] = key
+            return env, key
+        return env, ""
+    key = _key(ctx, mdl)
+    return ({"STRIX_LLM": mdl, "LLM_API_KEY": key} if key else {"STRIX_LLM": mdl}), key
 
 
 def _key(ctx: ToolContext, mdl: str) -> str:
@@ -172,7 +200,7 @@ def runs(ctx: ToolContext, limit: int = 20) -> list[dict]:
 def status(ctx: ToolContext) -> dict:
     b, mdl = exe(ctx.cfg), model(ctx.cfg, Path(ctx.data_dir))
     latest = runs(ctx, 10)
-    return {"installed": bool(b), "path": b or "", "model": mdl, "key": bool(_key(ctx, mdl)),
+    return {"installed": bool(b), "path": b or "", "model": mdl, "key": mdl == LOCAL or bool(_key(ctx, mdl)),
             "folder": str(folder(ctx)), "runs": latest,
             "findings": _findings(Path(latest[0]["folder"]))[:30] if latest else [], "modes": list(MODES), "choices": choices(ctx.cfg),
             "budget": float(conf(ctx.cfg).get("max_budget_usd") or 2)}
@@ -196,7 +224,7 @@ def scan(ctx: ToolContext, target: str, mode: str = "quick", instruction: str = 
     if not mdl:
         return "ERROR: Strix has no AI model set. Put one in strix.model in config.yaml (e.g. openrouter/<model>)."
     key = _key(ctx, mdl)
-    if not key and not mdl.startswith(("ollama/", "chatgpt/")):
+    if not key and mdl != LOCAL and not mdl.startswith(("ollama/", "chatgpt/")):
         return "ERROR: Strix has no key for its AI model (LLM_API_KEY, or JARVIS's OpenRouter key for openrouter/ models)."
     kind, grant = kind_of(target, ctx), None
     if kind == "folder":
@@ -218,7 +246,7 @@ def scan(ctx: ToolContext, target: str, mode: str = "quick", instruction: str = 
         argv += ["--instruction", str(instruction)[:2000]]
     cwd = folder(ctx)
     cwd.mkdir(parents=True, exist_ok=True)
-    env = {"STRIX_LLM": mdl, "LLM_API_KEY": key} if key else {"STRIX_LLM": mdl}
+    env, key = llm_env(ctx, mdl)
     t0 = time.time()
     code, out = progs.run(argv, timeout=float(conf(ctx.cfg).get("timeout") or 7200), cwd=str(cwd), env=env, stopped=ctx.stopped)
     if key:
