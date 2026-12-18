@@ -7,7 +7,7 @@
 #   2. Your account joins "Event Log Readers", so JARVIS can read failed sign-ins from the Security log.
 #   3. Windows records failed sign-ins (usually on already).
 # Sign out of Windows and back in afterwards, so the new group membership applies.
-param([string]$User = $env:USERNAME)
+param([string]$User = $env:USERNAME, [switch]$Inner)
 $ErrorActionPreference = 'Stop'
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $admin) { Write-Host "Run this in PowerShell opened with 'Run as administrator'." -ForegroundColor Red; exit 1 }
@@ -43,4 +43,5 @@ Write-Host "$User can read the Security log (Event Log Readers)" -ForegroundColo
 
 auditpol /set /subcategory:"{0CCE9215-69AE-11D9-BED3-505054503030}" /failure:enable | Out-Null  # the "Logon" subcategory, by GUID
 Write-Host "Failed sign-ins are recorded" -ForegroundColor Green
-Write-Host "Done. Sign out of Windows and back in once, then open Apps > Defense." -ForegroundColor Cyan
+if ($Inner) { Write-Host "Basic setup done. Next: Sysmon, Hayabusa and the bait files (a few minutes of downloads)..." -ForegroundColor Cyan }
+else { Write-Host "Done. Sign out of Windows and back in once, then open Apps > Defense." -ForegroundColor Cyan }

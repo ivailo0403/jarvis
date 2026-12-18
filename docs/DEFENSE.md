@@ -68,7 +68,7 @@ powershell -ExecutionPolicy Bypass -File scripts\defense\setup_deep_defense.ps1
 
 | Piece | What it does |
 |-------|--------------|
-| **Sysmon** (Microsoft Sysinternals, config: Olaf Hartong's sysmon-modular) | records every program start with its command line, network connections, autostart and driver changes. The download is checked for Microsoft's signature |
+| **Sysmon** (Microsoft Sysinternals, config: Olaf Hartong's sysmon-modular release, SwiftOnSecurity's as a fallback) | records every program start with its command line, network connections, autostart and driver changes. The download is checked for Microsoft's signature |
 | **Hayabusa** (Yamato Security) with the **Sigma** rules | every 10 minutes JARVIS copies the newest events out of the logs (`wevtutil`, no admin needed) and Hayabusa runs thousands of Sigma rules over them: encoded PowerShell, credential theft from LSASS, new scheduled tasks and services, lateral movement and more. Each hit shows with its ATT&CK tactic in **Attacker behaviour** |
 | **PowerShell script logging** | the text of every script that runs (event 4104), so a hidden script is still readable |
 | **Bait files** | `Passwords.kdbx`, `bank-logins.txt`, `crypto-wallet-backup.txt` in Documents and on the Desktop, with fake contents. Windows records every read; any read by a program other than the antivirus, search indexer, OneDrive or JARVIS itself is a high alert at once. Don't open them yourself |

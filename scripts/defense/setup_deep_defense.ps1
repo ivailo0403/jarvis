@@ -19,7 +19,7 @@ if (-not $admin) { Write-Host "Run this in PowerShell opened with 'Run as admini
 $root = 'C:\ProgramData\JarvisDefense'
 New-Item -ItemType Directory -Force $root | Out-Null
 # The basic setup first (firewall log, its read access, Event Log Readers). Running it again is harmless.
-& (Join-Path $PSScriptRoot 'setup_defense.ps1') -User $User
+& (Join-Path $PSScriptRoot 'setup_defense.ps1') -User $User -Inner
 $ErrorActionPreference = 'Stop'
 $tmp = Join-Path $env:TEMP ("jarvis-defense-" + [guid]::NewGuid())
 New-Item -ItemType Directory -Force $tmp | Out-Null
@@ -31,14 +31,35 @@ $exe = "$tmp\sysmon\Sysmon64.exe"
 $sig = Get-AuthenticodeSignature $exe
 if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
   Write-Host "Sysmon64.exe isn't signed by Microsoft; stopping." -ForegroundColor Red; exit 1 }
-Invoke-WebRequest 'https://raw.githubusercontent.com/olafhartong/sysmon-modular/master/sysmonconfig.xml' -OutFile "$root\sysmonconfig.xml" -UseBasicParsing
+# sysmon-modular publishes its ready-made configs as release files (no longer in the repository itself).
+$cfgUrl = 'https://github.com/olafhartong/sysmon-modular/releases/latest/download'
+try {
+  Invoke-WebRequest "$cfgUrl/sysmonconfig.xml" -OutFile "$root\sysmonconfig.xml" -UseBasicParsing
+  try {   # the release's SHA256SUMS, when it lists the file
+    $sums = (Invoke-WebRequest "$cfgUrl/SHA256SUMS" -UseBasicParsing).Content
+    $text = if ($sums -is [byte[]]) { [Text.Encoding]::UTF8.GetString($sums) } else { [string]$sums }
+    $line = $text -split "`n" | Where-Object { $_ -match '^([0-9a-fA-F]{64})\s+\*?(\S+/)?sysmonconfig\.xml\s*$' } | Select-Object -First 1
+    if ($line -and ($line -match '^([0-9a-fA-F]{64})')) {
+      if ((Get-FileHash "$root\sysmonconfig.xml" -Algorithm SHA256).Hash -ne $Matches[1].ToUpper()) {
+        Write-Host "The Sysmon config download is damaged; stopping." -ForegroundColor Red; exit 1 }
+    }
+  } catch { }
+  Write-Host "Sysmon config: sysmon-modular (balanced)" -ForegroundColor Green
+} catch {
+  # Fallback: SwiftOnSecurity's config, the one sysmon-modular grew out of
+  Invoke-WebRequest 'https://raw.githubusercontent.com/SwiftOnSecurity/sysmon-config/master/sysmonconfig-export.xml' -OutFile "$root\sysmonconfig.xml" -UseBasicParsing
+  Write-Host "Sysmon config: SwiftOnSecurity (sysmon-modular's download wasn't available)" -ForegroundColor Yellow
+}
 [xml](Get-Content "$root\sysmonconfig.xml" -Raw) | Out-Null   # must be valid XML
 Copy-Item $exe "$root\Sysmon64.exe" -Force
 if (Get-Service Sysmon64 -ErrorAction SilentlyContinue) {
-  & "$root\Sysmon64.exe" -c "$root\sysmonconfig.xml" | Out-Null
+  $out = & "$root\Sysmon64.exe" -c "$root\sysmonconfig.xml" 2>&1
+  if ($LASTEXITCODE) { Write-Host "Sysmon refused the config:" -ForegroundColor Red; $out | Select-Object -Last 5 | Write-Host; exit 1 }
   Write-Host "Sysmon: config updated" -ForegroundColor Green
 } else {
-  & "$root\Sysmon64.exe" -accepteula -i "$root\sysmonconfig.xml" | Out-Null
+  $out = & "$root\Sysmon64.exe" -accepteula -i "$root\sysmonconfig.xml" 2>&1
+  if ($LASTEXITCODE -or -not (Get-Service Sysmon64 -ErrorAction SilentlyContinue)) {
+    Write-Host "Sysmon didn't install:" -ForegroundColor Red; $out | Select-Object -Last 5 | Write-Host; exit 1 }
   Write-Host "Sysmon: installed and running" -ForegroundColor Green
 }
 
