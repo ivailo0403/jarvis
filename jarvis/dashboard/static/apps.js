@@ -25,7 +25,8 @@ const LIST = [
   ["Files", [["sync", "SYN", "Sync", "Cloud drives and Syncthing"]]],
   ["Business", [["shop", "SHP", "Shop dashboard", "Sales, stock and money at a glance"],
                 ["business", "BIZ", "Business apps", "ERP, CRM, accounts, inbox, marketing"]]],
-  ["Security", [["security", "SEC", "Security lab", "Scan your own network, test your own apps"]]],
+  ["Security", [["security", "SEC", "Security lab", "Scan your own network, test your own apps"],
+                ["strix", "STX", "Strix", "AI agents that test your code and apps"]]],
   ["Day", [["weather", "WEA", "Weather", "Forecast and briefing"],
            ["reminders", "REM", "Reminders", "Reminders and timers"]]],
   ["This PC", [["programs", "PRG", "Programs", "Start programs, switch windows"],
@@ -1609,6 +1610,37 @@ SCREENS.upscayl = tools => {
       h("div", { class: "acts" }, h("button", { class: "ib go", type: "submit" }, "Upscale")));
     body.append(card("Upscale pictures", f, note("Runs on your graphics card (Vulkan). The result is saved in the Upscaled pictures folder.")),
       jobsBox("upscayl"), card("Upscaled pictures", recent("upscaled", "png,jpg,jpeg,webp", 24, true)));
+  });
+};
+
+/* Strix: AI pentesting agents (usestrix/strix), started and read by JARVIS */
+SCREENS.strix = tools => {
+  const sev = s => h("i", { class: "tag" }, (s || "?").slice(0, 4).toUpperCase());
+  return xscreen("strix", (body, d, refresh) => {
+    tools.textContent = "";
+    tools.append(btn("Open runs folder", () => openPath(d.folder), "sm"), btn("Refresh", refresh, "sm"));
+    body.append(card("Connection", h("div", { class: "sstats" },
+      stat("Strix", d.installed ? "found" : "not found"), stat("AI model", d.model || "not set"), stat("Key", d.key ? "ready" : "missing")),
+      d.installed ? null : note("Set strix.command in config.yaml to Strix's strix.exe (the one in its .venv folder).", true),
+      d.model ? null : note("Set strix.model in config.yaml, for example an openrouter/ model; JARVIS then hands it his OpenRouter key.", true)));
+    const f = h("form", { class: "form", onsubmit: async e => {
+      e.preventDefault(); const v = values(f); if (!v.target) { say("Give Strix a target.", true); return; }
+      await run("strix_scan", { target: v.target, mode: v.mode, instruction: v.instruction, budget_usd: Number(v.budget) || undefined });
+      say("Strix is starting in its Docker sandbox…");
+    } },
+      fld("Target", inp("target", { placeholder: "a code folder, a repository URL, or a web app you authorized" }), "", "wide"),
+      fld("Mode", sel("mode", [["quick", "Quick"], ["standard", "Standard"], ["deep", "Deep (slow)"]], "quick")),
+      fld("Budget (USD)", inp("budget", { type: "number", min: "0.1", step: "0.1", value: String(d.budget) })),
+      fld("Focus (optional)", inp("instruction", { placeholder: "e.g. check the login and file upload" }), "", "wide"),
+      h("div", { class: "acts" }, h("button", { class: "ib go", type: "submit" }, "Start scan")));
+    body.append(card("New scan", f, note("Live web targets must be authorized first on the Security lab screen. Docker Desktop must be running.")),
+      jobsBox("strix"));
+    if (d.runs.length) body.append(card("Runs", h("div", { class: "recent" }, d.runs.map(r => h("div", { class: "frow" },
+      sev(r.worst || (r.findings ? "" : "ok")),
+      h("div", { class: "fn" }, h("span", {}, (r.target || r.name) + " — " + r.findings + " finding(s), " + r.status), h("small", {}, ago(r.mtime))),
+      h("div", { class: "fa" }, r.report ? btn("Report", () => openPath(r.report), "sm") : null, btn("Folder", () => openPath(r.folder), "sm")))))));
+    if (d.findings.length) body.append(card("Findings in the newest run", h("div", {}, d.findings.map(x => h("div", { class: "frow" },
+      sev(x.severity), h("div", { class: "fn" }, h("span", {}, x.title)))))));
   });
 };
 

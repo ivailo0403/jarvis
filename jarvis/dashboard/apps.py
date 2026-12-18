@@ -84,6 +84,7 @@ GROUPS = [
     ("Security lab", {"lab_status", "list_authorizations", "authorize_target", "revoke_authorization",
                       "nmap_scan", "run_sqlmap", "msf_run", "hashcat_crack", "wifi_scan", "wifi_capture",
                       "analyze_file", "decompile_apk"}),
+    ("Strix", {"strix_scan", "strix_runs", "strix_report"}),
     ("Documents", {"search_documents", "documents_index"}),
     ("Day", {"weather", "briefing", "remind_me", "set_timer", "reminders", "get_time"}),
     ("PC and memory", {"system_status", "run_shell", "remember", "recall", "rules", "usage_report"}),
@@ -93,7 +94,7 @@ PLUGIN_GROUPS = {"concat": "Video", "desktop": "Screen and keyboard"}  # plug-in
 # (the browser insists on one thread, and the graphics card does one big job at a time).
 INSTANT = {"workshop_prices", "obs", "music", "syncthing", "open_app", "open_with", "open_web", "close_app", "focus_window", "list_running", "calculate", "materials",
            "get_time", "system_status", "usage_report", "ai_call", "phone_line", "call_log", "weather", "briefing", "remind_me", "set_timer", "reminders", "make_offer",
-           "lab_status", "list_authorizations"}
+           "lab_status", "list_authorizations", "strix_runs", "strix_report"}
 
 
 # Which Apps screen a tool's live run belongs on, so a run JARVIS does from voice or chat shows up on
@@ -114,6 +115,7 @@ APP_FOR = {
     "list_authorizations": "security", "authorize_target": "security", "revoke_authorization": "security",
     "nmap_scan": "security", "run_sqlmap": "security", "msf_run": "security", "hashcat_crack": "security",
     "wifi_scan": "security", "wifi_capture": "security", "analyze_file": "security", "decompile_apk": "security",
+    "strix_scan": "strix", "strix_runs": "strix", "strix_report": "strix",
 }
 # Tools whose run can leave a file or picture worth showing on its card; others skip the folder scan,
 # so quick tools (the clock, a sum) stay quick.

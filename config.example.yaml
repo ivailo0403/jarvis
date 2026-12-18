@@ -198,6 +198,16 @@ services: []
 #   pause: [brain]      # which helper servers to stop while drawing
 #   timeout: 900        # seconds
 
+# Strix (github.com/usestrix/strix): AI agents that test your own code and web apps for security
+# holes, in their own Docker sandbox. JARVIS starts its scans and shows the findings (Apps > Strix).
+# Live web targets need a grant from the security lab first (authorize_target), like nmap or sqlmap.
+# strix:
+#   command: C:/Users/you/strix/.venv/Scripts/strix.exe   # Strix's own program
+#   model: openrouter/deepseek/deepseek-v4.1-flash         # an openrouter/ model uses JARVIS's OpenRouter key
+#   folder: ""            # where strix_runs is kept (empty = data/strix)
+#   max_budget_usd: 2     # the most one scan may spend on its AI model
+#   timeout: 7200         # seconds
+
 # Plug-ins: tools from MCP servers (pip install -r requirements-mcp.txt). Each server's tools
 # appear as <name>__<tool>. Destructive ones (marked so, or named delete/remove/...) ask first.
 # mcp:
