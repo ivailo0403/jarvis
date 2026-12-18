@@ -1745,8 +1745,8 @@ SCREENS.defense = tools => {
     body.append(card("Events per hour", chart(d)));
     const sig = d.incidents.filter(i => i.kind === "sigma");
     body.append(card("Attacker behaviour (Sigma rules over Sysmon and Windows logs)", sig.length ? h("div", { class: "dtable" },
-      sig.slice(0, 40).map(i => h("div", { class: "drow dsig" }, lvTag(i.level),
-        h("span", { title: i.detail }, i.rule, h("small", {}, i.sample || "")),
+      sig.slice().sort((a, b) => (a.known ? 1 : 0) - (b.known ? 1 : 0)).slice(0, 40).map(i => h("div", { class: "drow dsig" }, lvTag(i.level),
+        h("span", { title: i.detail }, i.rule, h("small", {}, (i.known ? "normal on this PC since setup, not alerted. " : "") + (i.sample || ""))),
         h("span", { class: "dtac" }, (i.tactics || []).map(t => h("em", {}, t))),
         h("span", {}, i.count + "×"), h("span", {}, ago(i.last)))))
       : note(d.hunt.ran ? "No Sigma rule fired. Hayabusa checks the newest events every 10 minutes." : "Waiting for the first hunt (needs Sysmon and Hayabusa from the deep-defense setup).")));

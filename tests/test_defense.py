@@ -280,3 +280,39 @@ def test_hunt_falls_back_to_the_old_hayabusa_command(env, tmp_path):
     used.clear()
     hunt.run(D._iso("2026-12-18T11:10:00Z"))
     assert used == ["json-timeline"]  # it remembers which one works
+
+
+def test_generic_sysmon_alert_rules_are_dropped():
+    noisy = '{"Timestamp":"2026-12-18 10:07:00.000 +00:00","RuleTitle":"Proc Access (Sysmon Alert)","Level":"high","Channel":"Microsoft-Windows-Sysmon/Operational","EventID":10,"RecordID":14}'
+    got = D.parse_hayabusa(HB_LINES + [noisy], D.HUNT_IGNORE_DEFAULT)
+    assert {d["rule"] for d in got} == {"Suspicious Encoded PowerShell"}
+    assert len(D.parse_hayabusa([noisy])) == 1  # only when asked
+
+
+def test_first_hunt_is_the_baseline_and_only_new_rules_alert(env, tmp_path):
+    exe = tmp_path / "hb" / "hayabusa-4.5.2-win-x64.exe"
+    exe.parent.mkdir()
+    exe.write_text("")
+    env["cfg"]["defense"]["hayabusa"] = str(exe)
+    batches = [HB_LINES[:1], HB_LINES[:1] + [
+        '{"Timestamp":"2026-12-18 10:30:00.000 +00:00","RuleTitle":"LSASS Memory Dump","Level":"high","Channel":"Microsoft-Windows-Sysmon/Operational","EventID":10,"RecordID":99}']]
+    argvs = []
+
+    class R:
+        returncode, stdout, stderr = 0, "", ""
+
+    def runner(argv, cwd=None):
+        if argv[0] == str(exe):
+            argvs.append(argv)
+            Path(argv[argv.index("--output") + 1]).write_text("\n".join(batches[len(argvs) - 1]), encoding="utf-8")
+        return R()
+
+    hunt = D.Hunt(env["ctx"], runner)
+    st = hunt.run(D._iso("2026-12-18T10:20:00Z"))
+    assert st["baseline"] == ["Suspicious Encoded PowerShell"]
+    assert argvs[0][argvs[0].index("--min-level") + 1] == "medium"
+    st = hunt.run(D._iso("2026-12-18T10:40:00Z"))
+    assert st["baseline"] == ["Suspicious Encoded PowerShell"]  # set once
+    inc = {i["rule"]: i for i in D.sigma_incidents(hunt.detections(0), st["baseline"])}
+    assert inc["Suspicious Encoded PowerShell"]["level"] == "low" and inc["Suspicious Encoded PowerShell"]["known"]
+    assert inc["LSASS Memory Dump"]["level"] == "high" and not inc["LSASS Memory Dump"]["known"]

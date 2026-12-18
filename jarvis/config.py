@@ -44,7 +44,8 @@ DEFAULTS: dict = {
     # Defense screen and alerts (tools/defense.py): who is knocking on this PC. ip_lookup sends internet addresses
     # (never local ones) to ipinfo.io for country/ISP; alert: the lowest level that pings you (low|medium|high).
     "defense": {"watch": True, "alert": "medium", "hours": 24, "ip_lookup": True, "ipinfo_token": "", "firewall_log": "",
-                "lookups_per_refresh": 25, "offsite_folder": "auto", "hunt_minutes": 10},
+                "lookups_per_refresh": 25, "offsite_folder": "auto", "hunt_minutes": 10,
+                "hunt_min_level": "medium", "hunt_ignore": ["(Sysmon Alert)"]},
     # strict_after_web: once a web page, email or plug-in output was read, every shell command, keystroke and
     # click asks (tools/guard.py). Off: only uploads, script files and writes outside your folders ask then.
     "security": {"strict_after_web": False, "vm": {"host": "", "port": 22, "user": "jarvis",
