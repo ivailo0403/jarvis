@@ -103,4 +103,34 @@ def test_not_set_up(tmp_path, monkeypatch):
 def test_registered_and_scan_asks_first():
     reg = build_registry(DEFAULTS)
     assert reg.get("strix_scan").risk == Risk.CONFIRM
-    assert reg.get("strix_runs") and reg.get("strix_report")
+    assert reg.get("strix_runs") and reg.get("strix_report") and reg.get("strix_model").risk == Risk.SAFE
+
+
+def test_pick_model_from_jarvis(tmp_path, monkeypatch):
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    ctx = make(tmp_path, model="openrouter/deepseek/deepseek-v4.1-flash", models={"acme/own-model": "Own model"})
+    ids = [c["id"] for c in strix.status(ctx)["choices"]]
+    assert "openrouter/deepseek/deepseek-v4-pro-0813" in ids and "acme/own-model" in ids
+    assert "Strix now scans with DeepSeek V4 Pro" in strix.pick_model(ctx, "DeepSeek V4 Pro")
+    assert strix.status(ctx)["model"] == "openrouter/deepseek/deepseek-v4-pro-0813"
+    assert strix.pick_model(ctx, "nope/nothing").startswith("ERROR")
+    strix.scan(ctx, "myapp")
+    rec = json.loads((tmp_path / "data" / "strix" / "strix_runs" / "demo-run" / "run.json").read_text())
+    assert rec["env"]["model"] == "openrouter/deepseek/deepseek-v4-pro-0813"
+    # one scan with another model leaves the picked one as it was
+    monkeypatch.setenv("LLM_API_KEY", "sk-test-123")  # a non-OpenRouter model takes LLM_API_KEY
+    strix.scan(ctx, "myapp", model_id="Own model")
+    rec = json.loads((tmp_path / "data" / "strix" / "strix_runs" / "demo-run" / "run.json").read_text())
+    assert rec["env"]["model"] == "acme/own-model"
+    assert strix.status(ctx)["model"] == "openrouter/deepseek/deepseek-v4-pro-0813"
+    assert strix.scan(ctx, "myapp", model_id="nope/nothing").startswith("ERROR")
+
+
+def test_openrouter_key_wins_over_a_stray_llm_api_key(tmp_path, monkeypatch):
+    monkeypatch.setenv("LLM_API_KEY", "other-service-key")
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    ctx = make(tmp_path)
+    strix.scan(ctx, "myapp")
+    rec = json.loads((tmp_path / "data" / "strix" / "strix_runs" / "demo-run" / "run.json").read_text())
+    assert rec["env"]["key_seen"] is True  # the stand-in checks it got the OpenRouter key
