@@ -21,7 +21,7 @@ from rich.markdown import Markdown
 from rich.panel import Panel
 
 from .agent import Agent
-from .brain import build_brains
+from .brain import build_brains, build_openrouter
 from .config import PROJECT_DIR, load_config, resolve_dir
 from .memory import build_memory
 from .services import start_all
@@ -31,8 +31,9 @@ console = Console()
 
 HELP = """[bold]Commands[/bold]
   /help              this list
-  /brain local|claude|auto  which brain answers (auto: Claude takes over when the local one is stuck)
-  /cloud <question>  send one question to Claude, whatever the brain setting
+  /brain local|cloud|auto  which brain answers (auto: the cloud brain takes over when the local one is stuck);
+                     add a model to change the cloud brain, e.g. /brain cloud deepseek/deepseek-v4.1-flash
+  /cloud <question>  send one question to the cloud brain, whatever the brain setting
   /remember <fact>   save a fact to long-term memory
   /memory <query>    search long-term memory
   /log               last 10 actions JARVIS took
@@ -79,8 +80,11 @@ def build(cfg: dict, speaker=None, dry_run: bool = False) -> Agent:
     brain, cloud = build_brains(cfg)
     if cloud is not None:
         cloud.key_file = data / "anthropic.key"  # the same file the dashboard saves the key to
+    router = build_openrouter(cfg)
+    if router is not None:
+        router.key_file = data / "openrouter.key"  # likewise
     on_tool = lambda name, summary: console.print(f"  [dim]⚙ {escape(summary)}[/dim]")
-    return Agent(brain, memory, build_registry(cfg), guard, ctx, cfg, cloud=cloud, on_tool=on_tool)
+    return Agent(brain, memory, build_registry(cfg), guard, ctx, cfg, cloud=cloud, on_tool=on_tool, openrouter=router)
 
 
 def load_voice(cfg: dict, need_ears: bool):
@@ -173,8 +177,8 @@ def text_loop(agent: Agent, cfg: dict, ears=None, mouth=None) -> None:
                 console.print("[dim]Conversation saved to memory. Fresh start.[/dim]")
             elif cmd == "/brain":
                 try:
-                    info = agent.set_brain(rest.strip() or None)
-                    console.print(f"[dim]Brain: {info['mode']} (Claude model: {info['cloud']['label']}, "
+                    info = agent.brain_command(rest)
+                    console.print(f"[dim]Brain: {info['mode']} (cloud model: {info['cloud']['label']}, "
                                   f"{'connected' if info['cloud']['ready'] else 'not connected yet'})[/dim]")
                 except ValueError as e:
                     console.print(escape(str(e)))
@@ -257,6 +261,50 @@ def check(cfg: dict) -> int:
     if cloud:
         console.print(("[green]✓[/green] Claude brain connected" if cloud.available()
                        else "[dim]-[/dim] Claude brain not connected (optional: add a key on the dashboard)"))
+    router = build_openrouter(cfg)
+    if router:
+        console.print(("[green]✓[/green] OpenRouter key found (python -m jarvis --check-openrouter tries it for real)"
+                       if router.available() else
+                       "[dim]-[/dim] OpenRouter not connected (optional: pick an OpenRouter model on the dashboard "
+                       "and add a key)"))
+    return 0 if ok else 1
+
+
+def check_openrouter(cfg: dict) -> int:
+    """Try the OpenRouter key and every ready-made model for real: one made-up question that needs a tool, per
+    model. It costs a little (well under a cent on the cheap models, a few cents on the strongest). The key is
+    read from data/openrouter.key by the brain itself and is never printed."""
+    router = build_openrouter(cfg)
+    if router is None:
+        console.print("[yellow]OpenRouter is switched off in config.yaml (brain.openrouter.enabled).[/yellow]")
+        return 1
+    if not router.available():
+        console.print("[red]✗[/red] No OpenRouter key on this PC yet. Open the dashboard, pick an OpenRouter model "
+                      "under Brain and paste the key there (it is kept in data/openrouter.key).")
+        return 1
+    acct = router.account()
+    mark = {True: "[green]✓[/green]", False: "[red]✗[/red]"}.get(acct.get("ok"), "[yellow]![/yellow]")
+    console.print(f"{mark} {escape(str(acct.get('note', '')))}")
+    if acct.get("ok") is False:
+        return 1
+    ok, total = True, 0.0
+    for mid in router.models:
+        with console.status(f"Asking {escape(str(router.models[mid]['label']))}..."):
+            res = router.test(mid)
+        total += float(res.get("cost") or 0)
+        took = f"{res.get('seconds', 0)} s, ${float(res.get('cost') or 0):.4f}"
+        if res.get("ok"):
+            console.print(f"[green]✓[/green] {escape(res['label'])} ({escape(mid)}): {' and '.join(res['steps'])}, {took}")
+            console.print(f"    [dim]answer: {escape(str(res.get('answer', '')))}[/dim]")
+            console.print(f"    [dim]its reasoning: {escape(str(res.get('reasoning', '')))}[/dim]")
+        else:
+            ok = False
+            console.print(f"[red]✗[/red] {escape(res['label'])} ({escape(mid)}): {escape(str(res.get('error', '')))} ({took})")
+            near = router.listed(mid.split("/")[0])
+            if near and mid not in near:
+                console.print(f"    [dim]OpenRouter lists these from {escape(mid.split('/')[0])} today: "
+                              f"{escape(', '.join(near[:25]))}[/dim]")
+    console.print(f"[dim]This check cost about ${total:.4f}.[/dim]")
     return 0 if ok else 1
 
 
@@ -291,8 +339,9 @@ def run_replay(cfg: dict, args) -> int:
                       f"[cyan]{escape(R.brain_label(agent))}[/cyan]. No tool runs and nothing is remembered.")
         if agent.mode != "local" and agent.cloud is not None and agent.cloud.available() and not args.yes:
             which = "are" if agent.mode == "claude" else "can be"
-            console.print(f"[yellow]With this brain these requests {which} sent to Claude, and each answer from "
-                          "Claude costs money.[/yellow]")
+            whom = escape(str(getattr(agent.cloud, "label", "") or "Claude"))
+            console.print(f"[yellow]With this brain these requests {which} sent to {whom}, and each answer from "
+                          "it costs money.[/yellow]")
             if console.input("Type yes to go ahead: ").strip().lower() != "yes":
                 return 1
 
@@ -316,6 +365,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--wake", action="store_true", help='wake-word mode ("Hey Jarvis")')
     ap.add_argument("--speak", action="store_true", help="speak replies in text mode")
     ap.add_argument("--check", action="store_true", help="check the setup and exit")
+    ap.add_argument("--check-openrouter", action="store_true",
+                    help="try the OpenRouter key and each ready-made model with one small paid question, and exit")
     ap.add_argument("--devices", action="store_true", help="list microphones and speakers/headphones and exit")
     ap.add_argument("--say", metavar="TEXT", help="speak TEXT with JARVIS's voice and exit (sound test)")
     ap.add_argument("--dry-run", action="store_true", help="never actually run tools; show what would happen")
@@ -324,7 +375,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--replay-cases", type=int, default=40, metavar="N", help="how many requests to replay (default 40)")
     ap.add_argument("--replay-out", metavar="FILE", help="save the replay as JSON, to compare a later run with")
     ap.add_argument("--replay-baseline", metavar="FILE", help="compare this replay with one saved earlier")
-    ap.add_argument("--yes", action="store_true", help="with --replay: don't ask before sending requests to Claude")
+    ap.add_argument("--yes", action="store_true",
+                    help="with --replay: don't ask before sending requests to the cloud brain")
     ap.add_argument("--config", help="path to config.yaml")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args(argv)
@@ -333,6 +385,8 @@ def main(argv: list[str] | None = None) -> int:
     cfg = load_config(args.config)
     if args.check:
         return check(cfg)
+    if args.check_openrouter:
+        return check_openrouter(cfg)
     if args.devices:
         from .voice.audio import list_devices
 

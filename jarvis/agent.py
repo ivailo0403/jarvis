@@ -42,9 +42,14 @@ How you work:
 
 class Agent:
     def __init__(self, brain: Brain, memory: Memory, registry: Registry, guard: Guard, ctx: ToolContext,
-                 cfg: dict, cloud: Brain | None = None, on_tool: Callable[[str, str], None] | None = None):
+                 cfg: dict, cloud: Brain | None = None, on_tool: Callable[[str, str], None] | None = None,
+                 openrouter: Brain | None = None):
         self.brain = brain
+        # The cloud brain in use: the direct Claude brain, or OpenRouter when one of its models is picked
+        # (see _pick_cloud). `direct` keeps the Claude brain while OpenRouter stands in.
         self.cloud = cloud
+        self.openrouter = openrouter
+        self.direct: Brain | None = None
         self.memory = memory
         self.registry = registry
         self.guard = guard
@@ -60,14 +65,15 @@ class Agent:
         # on the Apps view as its own card. The dashboard sets this; it must never raise (it's wrapped).
         self.on_tool_done: Callable[[str, str, str], None] = lambda name, summary, result: None
         self.last_steps = ""  # what it did for the previous question, told to the model once
-        # Which brain answers: local (free, private), claude (much stronger, paid per use) or
-        # auto (local first; Claude takes over a request when the local brain gets stuck).
+        # Which brain answers: local (free, private), claude (the cloud brain: much stronger, paid per use) or
+        # auto (local first; the cloud brain takes over a request when the local one gets stuck).
         saved = settings.load(ctx.data_dir)
         self.mode = saved.get("brain") or cfg.get("brain", {}).get("mode", "local")
         if self.mode not in MODES:
             self.mode = "local"
-        if cloud is not None and saved.get("cloud_model"):
-            cloud.model = saved["cloud_model"]
+        picked = str(saved.get("cloud_model") or "")
+        if picked and not self._pick_cloud(picked) and cloud is not None and "/" not in picked:
+            cloud.model = picked  # a Claude model this version doesn't list: as it was saved
         self.answered_by = ""  # the brain that gave the last answer
         # Its own record: a diary of every request, and the methods that worked (reused later).
         self.diary = Diary(ctx.data_dir / "diary") if cfg.get("diary", True) else None
@@ -92,6 +98,9 @@ class Agent:
         self.last_request = ""
         self.shown: list[Any] = []  # the tool list the local brain gets in this request
         self.current_tools: list[str] = []  # names of that list, kept for the next request (same order: cache reuse)
+        # The same two for a cloud brain that is sent a fitted list (OpenRouter; Claude searches its own).
+        self.cloud_shown: list[Any] = []
+        self.cloud_current: list[str] = []
         self.warm_sig = ""  # what the local model server last read as the start of every request
         self.asking: Any = None  # the brain whose tool calls are running now (more_tools answers each its own way)
         if registry.get("more_tools") is None:
@@ -109,28 +118,77 @@ class Agent:
             coder.register(registry, ctx)
 
     def set_brain(self, mode: str | None = None, model: str | None = None) -> dict[str, Any]:
-        """Switch brains (from the dashboard or /brain). Remembered across restarts."""
-        from .brain.claude import MODELS
-
+        """Switch brains (from the dashboard or /brain). Remembered across restarts. `model` is a Claude
+        model or one of OpenRouter's; picking it also picks whose key is used."""
+        if mode == "cloud":
+            mode = "claude"  # the name the switch has always saved for "the cloud brain answers"
+        if mode is not None and mode not in MODES:
+            raise ValueError(f"brain must be one of {', '.join(MODES)}")
+        if model is not None and (self.cloud is not None or self.openrouter is not None):
+            if not self._pick_cloud(model):
+                raise ValueError(f"model must be one of {', '.join(m['id'] for m in self.cloud_models())}")
+            settings.save(self.ctx.data_dir, cloud_model=model)
         if mode is not None:
-            if mode not in MODES:
-                raise ValueError(f"brain must be one of {', '.join(MODES)}")
             self.mode = mode
             settings.save(self.ctx.data_dir, brain=mode)
-        if model is not None and self.cloud is not None:
-            if model not in MODELS:
-                raise ValueError(f"model must be one of {', '.join(MODELS)}")
-            self.cloud.model = model
-            settings.save(self.ctx.data_dir, cloud_model=model)
         return self.brain_info()
 
+    def brain_command(self, words: str) -> dict[str, Any]:
+        """/brain auto, /brain cloud, /brain deepseek/deepseek-v4-pro-0813, or a mode and a model together."""
+        mode = model = None
+        for word in words.split():
+            if word.lower() in (*MODES, "cloud"):
+                mode = word.lower()
+            else:
+                model = word
+        if model is not None and model not in {m["id"] for m in self.cloud_models()}:
+            raise ValueError(f"brain must be one of {', '.join(MODES)}, or a model: "
+                             f"{', '.join(m['id'] for m in self.cloud_models()) or 'none set up'}")
+        return self.set_brain(mode, model)
+
+    def cloud_models(self) -> list[dict[str, str]]:
+        """Every model the Brain switch can point the cloud brain at, and whose key each one uses."""
+        from .brain.claude import ABOUT, MODELS
+
+        router = self.openrouter
+        claude = self.direct if router is not None and self.cloud is router else self.cloud
+        out = [{"id": mid, "label": label, "about": ABOUT.get(mid, ""), "provider": "claude"}
+               for mid, label in MODELS.items()] if claude is not None else []
+        return out + (list(router.choices()) if router is not None and hasattr(router, "choices") else [])
+
+    def _pick_cloud(self, model: str) -> bool:
+        """Make `model` the cloud model, moving between the Claude brain and OpenRouter as it needs. False if
+        nothing here offers it."""
+        from .brain.claude import MODELS
+
+        router = self.openrouter
+        if router is not None and model in getattr(router, "models", {}):
+            if self.cloud is not router:
+                self.direct, self.cloud = self.cloud, router
+            router.model = model
+            return True
+        if model not in MODELS:
+            return False
+        if router is not None and self.cloud is router:
+            if self.direct is None:
+                return False
+            self.cloud = self.direct
+        if self.cloud is None:
+            return False
+        self.cloud.model = model
+        return True
+
     def brain_info(self) -> dict[str, Any]:
-        cloud = self.cloud
+        cloud, router = self.cloud, self.openrouter
+        claude = self.direct if router is not None and cloud is router else cloud
         return {
             "mode": self.mode,
             "local": {"engine": getattr(self.brain, "name", ""), "model": getattr(self.brain, "model", "")},
             "cloud": {"model": getattr(cloud, "model", ""), "label": getattr(cloud, "label", ""),
-                      "ready": bool(cloud and cloud.available())},
+                      "ready": bool(cloud and cloud.available()),
+                      "provider": "openrouter" if router is not None and cloud is router else "claude"},
+            "models": self.cloud_models(),
+            "keys": {"claude": bool(claude and claude.available()), "openrouter": bool(router and router.available())},
             "answered_by": self.answered_by,
         }
 
@@ -269,7 +327,7 @@ class Agent:
         mode = "claude" if use_cloud else self.mode
         cloud_ready = bool(self.cloud and self.cloud.available())
         if mode == "claude" and not cloud_ready:
-            return NO_CLAUDE
+            return getattr(self.cloud, "not_connected", NO_CLAUDE)
         brain = self.cloud if mode == "claude" else self.brain
 
         # The context block (time, memories) is stored with the message, so every request is an
@@ -285,6 +343,7 @@ class Agent:
         tools = self.registry.specs()  # Claude gets them all
         self.shown = self._local_tools(text, tools)  # the local brain gets what fits its window
         self.current_tools = [s.name for s in self.shown]
+        self.cloud_shown = []  # fitted on first use, if this request reaches a cloud brain that needs it
         if brain is self.brain:
             self.warm_sig = _sig(system["content"], self._base_tools())  # this request reads (and keeps) it
         shrunk = False  # already sent again smaller once, after "too big for the context"
@@ -307,7 +366,7 @@ class Agent:
             force = nudged and not _used_tools(self.history[start + 1:]) and getattr(brain, "can_require_tool", False)
             asked = time.monotonic()
             try:
-                showing = self._cloud_tools(tools) if brain is self.cloud else self.shown
+                showing = self._cloud_tools(tools, text) if brain is self.cloud else self.shown
                 with _thinking(brain, loops.idle >= THINK_AFTER):
                     reply = (brain.chat([system, *self.history], showing, require_tool=True) if force
                              else brain.chat([system, *self.history], showing))
@@ -372,6 +431,8 @@ class Agent:
             step = {"role": "assistant", "content": reply.text, "tool_calls": reply.tool_calls}
             if reply.raw:
                 step["raw"] = reply.raw
+            if getattr(reply, "extra", None):
+                step["extra"] = reply.extra
             self.history.append(step)
             earlier = self.history[start + 1:-1]  # this request's steps before this round
             results = []
@@ -451,16 +512,36 @@ class Agent:
                              earlier=self.last_request if earlier is None else earlier,
                              current=self.current_tools if current is None else current)
 
-    def _cloud_tools(self, specs: list[Any]) -> list[Any]:
-        """What Claude is sent (see toolpick.for_claude). Plug-in tools named in the instructions stay loaded, and
-        so do tools the local brain already called in this conversation (Auto hands a request over with its steps):
-        Claude reads those calls in the history, and its search never loaded them. Claude's own calls need nothing,
-        since its search results travel with them."""
+    def _cloud_tools(self, specs: list[Any], text: str = "") -> list[Any]:
+        """What the cloud brain is sent. Claude (see toolpick.for_claude): plug-in tools named in the instructions
+        stay loaded, and so do tools the local brain already called in this conversation (Auto hands a request
+        over with its steps): Claude reads those calls in the history, and its search never loaded them. Claude's
+        own calls need nothing, since its search results travel with them.
+
+        A cloud brain with a tool budget (OpenRouter's models have no such search) gets what the local brain
+        gets, only with far more room: the steady start of the list, then what this request needs, in an order
+        that changes as little as possible so the provider's cache is reused. more_tools adds to it."""
         keep = set(re.findall(r"\w+__\w+", self._system()))
-        keep |= {c.name for m in self.history if not m.get("raw") for c in (m.get("tool_calls") or [])}
-        return toolpick.for_claude(specs, keep)
+        budget = int(getattr(self.cloud, "tool_budget", 0) or 0)
+        if not budget:
+            keep |= {c.name for m in self.history if not m.get("raw") for c in (m.get("tool_calls") or [])}
+            return toolpick.for_claude(specs, keep)
+        if not self.cloud_shown:
+            keep |= self.last_tools | {c.name for m in self.history for c in (m.get("tool_calls") or [])}
+            picked = toolpick.pick(specs, text, budget, keep=keep, earlier=self.last_request, current=self.cloud_current)
+            self.cloud_shown = picked[: int(getattr(self.cloud, "tool_limit", 0) or len(picked))]
+            if text:  # a real request (not the warm-up): the next one starts from this list
+                self.cloud_current = [s.name for s in self.cloud_shown]
+        return self.cloud_shown
 
     def _more_tools(self, what: str) -> str:
+        if self.asking is not None and self.asking is self.cloud and getattr(self.cloud, "tool_budget", 0):
+            found = toolpick.find(self.registry.specs(), what, shown=[s.name for s in self.cloud_shown])
+            if not found:
+                return "No other tools match that. Use the ones you have, or tell the user it can't be done."
+            self.cloud_shown = self.cloud_shown + found
+            self.cloud_current = [s.name for s in self.cloud_shown]
+            return "Added for your next step: " + "; ".join(f"{s.name}: {s.description[:120]}" for s in found)
         if self.asking is not None and self.asking is self.cloud:
             mine = self._cloud_tools(self.registry.specs())
             if any(getattr(s, "defer", False) for s in mine):
@@ -580,7 +661,7 @@ class Agent:
         if warm is not None and self.cloud.available():
             ok = bool(warm([{"role": "system", "content": self._system()}, {"role": "user", "content": "Hello"}],
                            self._cloud_tools(self.registry.specs())))
-        log.info("Claude warm-up %s in %.1f s", "done" if ok else "skipped", time.monotonic() - began)
+        log.info("cloud warm-up %s in %.1f s", "done" if ok else "skipped", time.monotonic() - began)
         return ok
 
     def reset(self) -> None:

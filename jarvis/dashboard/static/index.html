@@ -127,7 +127,7 @@ main{display:grid;grid-template-columns:300px minmax(0,1fr) 370px;gap:16px;paddi
 .brainnote{margin:0;padding:4px 14px 2px;font:12px/1.45 var(--mono);color:var(--dim)}
 .brainnote b{font-weight:600;color:var(--cy2)}.brainnote b.off{color:var(--red)}
 .pick{display:flex;align-items:center;gap:8px;padding:6px 14px 2px;font:12px var(--mono);color:var(--dim)}
-.pick select{flex:1;min-height:34px;padding:4px 8px;border:1px solid var(--line);border-radius:6px;background:#04141e;font:13px var(--mono);color:var(--cy2)}
+.pick select{flex:1;min-width:0;min-height:34px;padding:4px 8px;border:1px solid var(--line);border-radius:6px;background:#04141e;font:13px var(--mono);color:var(--cy2)}
 .keyform{display:flex;gap:6px;padding:6px 14px 2px}
 .keyform input{flex:1;min-height:36px;padding:4px 10px;border:1px solid var(--line);border-radius:6px;background:#04141e;font:13px var(--mono)}
 .keyform .ib{min-height:36px;padding:4px 10px}
@@ -247,14 +247,21 @@ main{display:grid;grid-template-columns:300px minmax(0,1fr) 370px;gap:16px;paddi
         <div class="seg3" id="brainseg" role="radiogroup" aria-label="Which brain answers">
           <button class="ib" type="button" role="radio" data-mode="local" aria-checked="true">Local</button>
           <button class="ib" type="button" role="radio" data-mode="auto" aria-checked="false">Auto</button>
-          <button class="ib" type="button" role="radio" data-mode="claude" aria-checked="false">Claude</button>
+          <button class="ib" type="button" role="radio" data-mode="claude" aria-checked="false">Cloud</button>
         </div>
         <p class="brainnote" id="brainnote"></p>
-        <label class="pick">Claude
-          <select id="cmodel" aria-label="Claude model">
-            <option value="claude-opus-5-5">Opus 5.5, smartest</option>
-            <option value="claude-sonnet-5-5">Sonnet 5.5, half the price</option>
-            <option value="claude-haiku-5-5">Haiku 5.5, cheapest</option>
+        <label class="pick">Cloud
+          <select id="cmodel" aria-label="Cloud model">
+            <optgroup label="Claude (your Claude key)">
+              <option value="claude-opus-5-5">Opus 5.5, smartest</option>
+              <option value="claude-sonnet-5-5">Sonnet 5.5, half the price</option>
+              <option value="claude-haiku-5-5">Haiku 5.5, cheapest</option>
+            </optgroup>
+            <optgroup label="OpenRouter (your OpenRouter key)">
+              <option value="deepseek/deepseek-v4.1-flash">DeepSeek V4.1 Flash, quick and cheap</option>
+              <option value="deepseek/deepseek-v4-pro-0813">DeepSeek V4 Pro, stronger, text only</option>
+              <option value="anthropic/claude-fable-5.2">Claude Fable 5.2, the strongest, costs the most</option>
+            </optgroup>
           </select>
         </label>
         <form class="keyform" id="keyform" hidden>
@@ -488,11 +495,37 @@ function setHint(text, warn) {
     : S.voice_ready && S.ptt_key ? `Enter sends. Hold ${S.ptt_key.replace(/\b\w/g, c => c.toUpperCase())} in any window to talk.`
     : S.voice_note ? `Enter sends. ${S.voice_note}.` : "Enter sends. Voice is loading…";
 }
-const BRAIN_NOTES = {
-  local: "Free and private. Runs on your graphics card.",
-  auto: "Local first. Claude takes over when the local brain gets stuck.",
-  claude: "Claude answers everything. Paid per use; what you ask is sent to Anthropic.",
+/* Whose key the picked cloud model uses, and where what you ask then goes. */
+const PROVIDERS = {
+  claude: { name: "Claude", to: "Anthropic", key: "Claude API key (sk-ant-…)", group: "Claude (your Claude key)" },
+  openrouter: { name: "OpenRouter", to: "OpenRouter and the company that runs the model",
+                key: "OpenRouter API key (sk-or-…)", group: "OpenRouter (your OpenRouter key)" },
 };
+function cloudNow() {
+  const c = (S.brain_mode && S.brain_mode.cloud) || {};
+  return { c, p: PROVIDERS[c.provider] || PROVIDERS.claude };
+}
+/* The model list comes from JARVIS (models added in config.yaml show up too); the page's own list is the fallback. */
+function fillModels(list) {
+  const sig = JSON.stringify(list);
+  if (!list.length || fillModels.sig === sig) return;
+  fillModels.sig = sig;
+  const sel = $("cmodel");
+  sel.textContent = "";
+  for (const [id, p] of Object.entries(PROVIDERS)) {
+    const mine = list.filter(m => m.provider === id);
+    if (!mine.length) continue;
+    const g = document.createElement("optgroup");
+    g.label = p.group;
+    for (const m of mine) {
+      const o = document.createElement("option");
+      o.value = m.id;
+      o.textContent = m.about ? `${m.label}, ${m.about}` : m.label;
+      g.appendChild(o);
+    }
+    sel.appendChild(g);
+  }
+}
 function renderBrain() {
   const b = S.brain_mode;
   if (!b) return;
@@ -500,14 +533,25 @@ function renderBrain() {
     x.setAttribute("aria-checked", x.dataset.mode === b.mode ? "true" : "false");
     x.disabled = S.booting;
   });
-  const ready = b.cloud && b.cloud.ready, note = $("brainnote");
-  note.textContent = BRAIN_NOTES[b.mode] + " ";
-  const st = el("b", ready ? "" : "off", ready ? "Claude connected." : "Claude not connected.");
+  const { c, p } = cloudNow(), who = c.label || "The cloud brain";
+  const ready = !!c.ready, note = $("brainnote");
+  note.textContent = ({
+    local: "Free and private. Runs on your graphics card.",
+    auto: `Local first. ${who} takes over when the local brain gets stuck.`,
+    claude: `${who} answers everything. Paid per use; what you ask is sent to ${p.to}.`,
+  })[b.mode] + " ";
+  const st = el("b", ready ? "" : "off", ready ? `${p.name} connected.` : `${p.name} not connected.`);
   note.appendChild(st);
-  if (b.cloud && b.cloud.model && $("cmodel").value !== b.cloud.model && document.activeElement !== $("cmodel")) $("cmodel").value = b.cloud.model;
+  if (document.activeElement !== $("cmodel")) {
+    fillModels(b.models || []);
+    if (c.model && $("cmodel").value !== c.model) $("cmodel").value = c.model;
+  }
   const editing = renderBrain.edit || !ready;
   $("keyform").hidden = !editing;
   $("keytoggle").hidden = editing;
+  $("ckey").placeholder = p.key;
+  $("ckey").setAttribute("aria-label", `${p.name} API key`);
+  $("keytoggle").textContent = `Change ${p.name} key`;
 }
 function renderPhone() {
   const t = S.telegram || {}, on = !!t.set;
@@ -739,12 +783,15 @@ $("brainseg").addEventListener("click", async e => {
   const b = e.target.closest("[data-mode]");
   if (!b) return;
   try { S.brain_mode = await api("/api/brain", { mode: b.dataset.mode }); renderBrain();
-        if (b.dataset.mode !== "local" && !S.brain_mode.cloud.ready) { $("ckey").focus(); setHint("Paste your Claude API key under Brain to connect Claude."); } }
+        if (b.dataset.mode !== "local" && !S.brain_mode.cloud.ready) { $("ckey").focus(); setHint(`Paste your ${cloudNow().p.name} API key under Brain to connect it.`); } }
   catch (err) { setHint(err.message, true); }
 });
 $("cmodel").addEventListener("change", async () => {
-  try { S.brain_mode = await api("/api/brain", { model: $("cmodel").value }); renderBrain(); }
-  catch (err) { setHint(err.message, true); }
+  try {
+    S.brain_mode = await api("/api/brain", { model: $("cmodel").value });
+    renderBrain.edit = false; renderBrain();
+    setHint(S.brain_mode.cloud.ready ? "" : `This model needs your ${cloudNow().p.name} API key: paste it under Brain.`);
+  } catch (err) { setHint(err.message, true); }
 });
 $("keytoggle").addEventListener("click", () => { renderBrain.edit = true; renderBrain(); $("ckey").focus(); });
 $("keyform").addEventListener("submit", async e => {
@@ -752,9 +799,10 @@ $("keyform").addEventListener("submit", async e => {
   const key = $("ckey").value.trim();
   if (!key) return;
   try {
-    S.brain_mode = await api("/api/brain/key", { key });
+    const { checked, ...info } = await api("/api/brain/key", { key, provider: cloudNow().c.provider || "claude" });
+    S.brain_mode = info;
     $("ckey").value = ""; renderBrain.edit = false; renderBrain();
-    setHint("Claude key saved on this PC.");
+    setHint(checked ? checked.note : "Claude key saved on this PC.");
   } catch (err) { setHint(err.message, true); }
 });
 

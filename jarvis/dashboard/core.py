@@ -553,8 +553,8 @@ class Core:
                 return {"answer": "Fresh start."}
             if cmd == "/brain":
                 try:
-                    info = self.agent.set_brain(rest.strip() or None)
-                    msg = f"Brain: {info['mode']}. Claude model: {info['cloud']['label']}" + (
+                    info = self.agent.brain_command(rest)
+                    msg = f"Brain: {info['mode']}. Cloud model: {info['cloud']['label']}" + (
                         "." if info["cloud"]["ready"] else ", not connected yet.")
                 except ValueError as e:
                     msg = str(e)
