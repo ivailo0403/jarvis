@@ -107,6 +107,20 @@ tools:
   # uninstall, buy/pay clicks in the browser, and running a program or code from the internet.
   auto_approve: [open_app, close_app, type_text, press_keys, mouse_click, list_dir, read_file,
                  search_files, write_file, make_dir, move_path]
+  # Who makes the safety calls:
+  #   rules       JARVIS's own fixed rules ask you and refuse (how it always worked)
+  #   model_asks  where the rules would ask, the model's own safety check decides instead: go ahead,
+  #               ask you, or stop. The refusals stay fixed.
+  #   model       the same, and the check also decides what the rules refuse outright (formatting a
+  #               disk, reading JARVIS's keys...). Nothing is refused by the guard's code any more: the
+  #               PC and your keys are then only as safe as the model's judgment.
+  # Yours in every mode: a standing rule of yours that says "ask me before...", keeping a lesson, and
+  # authorising a target for the security lab. See "Safety" in the README.
+  safety: rules
+  # The brain that makes the check. auto: the cloud brain when the mode is Cloud or Auto and it is
+  # connected (your request and the step are sent to it, secrets hidden), else the local one.
+  # local: always the local brain; nothing leaves the PC, but the step after a check starts slowly.
+  safety_brain: auto
   max_rounds: 30
 
 messages:

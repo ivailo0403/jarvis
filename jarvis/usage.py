@@ -82,23 +82,29 @@ class Meter:
         self.models: dict[str, int] = defaultdict(int)
         self.tps: list[float] = []
         self.shrunk = [0, 0]  # characters before and after shrinking tool output
+        self.checks = 0  # safety checks the model made on its own steps (tools.safety)
 
-    def brain(self, seconds: float, usage: dict[str, Any] | None, label: str = "") -> None:
-        self.rounds += 1
+    def brain(self, seconds: float, usage: dict[str, Any] | None, label: str = "", check: bool = False) -> None:
+        """One brain call. check: a safety check on a step, not a round of the work: its time, tokens
+        and cost count, but it is no round and does not name the model that did the request."""
         self.brain_s += seconds
         u = usage or {}
         model = str(u.get("model") or label or "")
-        self.models[model] += 1
+        if check:
+            self.checks += 1
+        else:
+            self.rounds += 1
+            self.models[model] += 1
         for k in self.tokens:
             self.tokens[k] += int(u.get(k) or 0)
         if u.get("cloud"):
-            self.cloud = True
+            self.cloud = self.cloud or not check
             if isinstance(u.get("cost"), (int, float)):  # the provider's own figure (OpenRouter)
                 self.cost += float(u["cost"])
             else:
                 self.cost += cost(model, int(u.get("in") or 0), int(u.get("out") or 0), int(u.get("cache_read") or 0),
                                   int(u.get("cache_write") or 0))
-        if u.get("tps"):
+        if u.get("tps") and not check:
             self.tps.append(float(u["tps"]))
 
     def tool(self, seconds: float, before: int, after: int) -> None:
@@ -117,6 +123,8 @@ class Meter:
             rec["tps"] = round(statistics.mean(self.tps), 1)
         if self.cloud:
             rec["cloud"] = True
+        if self.checks:
+            rec["checks"] = self.checks
         return rec
 
 

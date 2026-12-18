@@ -12,11 +12,23 @@
    tools.auto_approve.
 3. Action log: every call, its decision and its result go to
    data/actions.jsonl, so you can always see what JARVIS did.
+
+Who decides is a setting, tools.safety:
+  rules       the fixed rules above ask you and refuse (the default).
+  model_asks  where the rules would ask, the model's own safety check decides instead: go, ask you,
+              or stop. The hard blocks stay.
+  model       the same, and the hard blocks go to that check too: nothing is refused by code.
+The check is Agent.judge, a short conversation of its own that holds your words and the step, and
+none of the pages, mails or files the working conversation has read. Three questions stay yours in
+every mode: a standing rule of yours that says "ask me before...", keeping a lesson as a standing
+rule, and authorising a target for the security lab (whose own gate is not part of this guard).
+A step you run by hand from the dashboard has no model in it, so any question there goes to you.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import re
 import time
 from pathlib import Path
@@ -24,6 +36,17 @@ from typing import Callable
 
 from ..config import PROJECT_DIR
 from .registry import Risk, Tool, ToolContext
+
+log = logging.getLogger(__name__)
+
+# tools.safety: who decides where the fixed rules ask or refuse, and how --check words it.
+SAFETY = {"rules": "JARVIS's fixed rules ask you and refuse",
+          "model_asks": "the model's safety check decides where the rules would ask; the refusals stay fixed",
+          "model": "the model's safety check decides, also where the rules would refuse outright"}
+VERDICTS = ("go", "ask", "stop")  # what the model's safety check can answer
+DENIED = "DENIED: the user said no to this action. Do not retry it; ask what they want instead."
+STOPPED = ("STOPPED by your own safety check: {why} It was not done. Tell the user so and why, and do not "
+           "try another way to do the same thing.")
 
 # Shell commands that are refused outright (case-insensitive).
 BLOCKED_SHELL = [
@@ -66,15 +89,27 @@ def _norm(p: str | Path) -> str:
     return str(p).replace("\\", "/").rstrip("/").lower()
 
 
+def safety_mode(cfg: dict) -> str:
+    """tools.safety from the settings; a word it doesn't know means the fixed rules."""
+    word = str((cfg.get("tools") or {}).get("safety") or "rules").strip().lower().replace("-", "_").replace(" ", "_")
+    return word if word in SAFETY else "rules"
+
+
+def _sentence(text: str) -> str:
+    text = text.strip()
+    return text if text.endswith((".", "!", "?")) else text + "."
+
+
 class Guard:
     def __init__(self, ctx: ToolContext, confirm: Callable[[str], bool], log_path: Path,
-                 auto_approve: set[str] | None = None, dry_run: bool = False):
+                 auto_approve: set[str] | None = None, dry_run: bool = False, safety: str = "rules"):
         self.ctx = ctx
         self.confirm = confirm
         self.log_path = log_path
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
         self.auto_approve = auto_approve or set()
         self.dry_run = dry_run
+        self.safety = safety if safety in SAFETY else "rules"  # an unknown word: the fixed rules
 
     # ---- hard blocks -------------------------------------------------------
     def blocked_reason(self, tool: Tool, args: dict) -> str | None:
@@ -117,18 +152,23 @@ class Guard:
         return None
 
     # ---- run ---------------------------------------------------------------
-    def run(self, tool: Tool, args: dict) -> str:
+    def run(self, tool: Tool, args: dict, judge: Callable[[dict], tuple[str, str]] | None = None) -> str:
+        """Run one tool call, or refuse it. `judge` is the model's safety check (Agent.judge), handed in
+        when the model chose this step; it is used only where tools.safety gives it the decision."""
         summary = tool.summary(args)
         entry = {"ts": time.strftime("%Y-%m-%d %H:%M:%S"), "tool": tool.name, "args": args, "summary": summary}
+        if self.safety == "rules" or self.dry_run:
+            judge = None  # the fixed rules decide; and a dry run runs nothing, so there is nothing to judge
 
         reason = self.blocked_reason(tool, args)
-        if reason:
+        if reason and self.safety != "model":
             entry["decision"] = "blocked"
             self._log(entry)
             return f"BLOCKED by safety guard: {reason}. Tell the user it was refused and why."
+        if reason:  # tools.safety: model. Not refused by code: the safety check decides, or the user
+            entry["refused_by_rules"] = reason
 
         risk = tool.risk_for(args, self.ctx)
-        by_rule = None
         try:  # a desktop click on a control the last Snapshot named "Buy now", "Pay", ... always asks
             from .screen import pay_target
 
@@ -136,26 +176,50 @@ class Guard:
         except Exception:
             pay = None
         if pay:
-            risk, by_rule = Risk.CONFIRM, "pay button: " + pay
+            risk = Risk.CONFIRM
             entry["pay"] = pay
             summary = entry["summary"] = summary + ': the "' + pay + '" button'
-        if risk != Risk.CONFIRM and tool.name != "rules" and not by_rule:
+        rule = None
+        if tool.name != "rules":
             try:
                 from ..rules import store
 
-                by_rule = store(self.ctx).asks_for(tool.name, summary)  # "ask me before you email anyone"
+                rule = store(self.ctx).asks_for(tool.name, summary)  # "ask me before you email anyone"
             except Exception:
-                by_rule = None
-            if by_rule:
-                risk, entry["rule"] = Risk.CONFIRM, by_rule
+                rule = None
+            if rule:
+                risk, entry["rule"] = Risk.CONFIRM, rule
         entry["risk"] = risk.value
-        if risk == Risk.CONFIRM:
-            auto = tool.name in self.auto_approve and not tool.never_auto and not by_rule
-            if not auto and not self.confirm(summary):
-                entry["decision"] = "denied"
-                self._log(entry)
-                return "DENIED: the user said no to this action. Do not retry it; ask what they want instead."
-            entry["decision"] = "auto-approved" if auto else "approved"
+        if reason or risk == Risk.CONFIRM:
+            auto = (tool.name in self.auto_approve and not tool.never_auto
+                    and not reason and not pay and not rule)
+            if auto:
+                entry["decision"] = "auto-approved"
+            else:
+                # Whose yes it takes. The user's own: their standing rule says to ask, or the yes hands
+                # out a lasting permission. Otherwise the model's safety check, where one was handed in.
+                verdict, note = "ask", ""
+                if judge is not None and not rule and not tool.ask_user:
+                    verdict, note = self._verdict(judge, {"tool": tool.name, "summary": summary, "args": args,
+                                                          "refused": reason or "", "pay": pay or ""})
+                    entry["model"] = {"verdict": verdict, "note": note}
+                if verdict == "stop":
+                    entry["decision"] = "model-stopped"
+                    self._log(entry)
+                    return STOPPED.format(why=_sentence(note or "it gave no reason"))
+                if verdict == "go":
+                    entry["decision"] = "model-approved"
+                else:
+                    question = summary  # what the step does, from the tool itself; then why it is asked
+                    if reason:
+                        question += f"\nJARVIS's fixed rules would refuse this: {reason}."
+                    if note:
+                        question += f"\nSafety check: {note}"
+                    if not self.confirm(question):
+                        entry["decision"] = "denied"
+                        self._log(entry)
+                        return DENIED
+                    entry["decision"] = "approved"
         else:
             entry["decision"] = "allowed"
 
@@ -175,6 +239,20 @@ class Guard:
             entry["error"] = result
         self._log(entry)
         return str(result)
+
+    def _verdict(self, judge: Callable[[dict], tuple[str, str]], case: dict) -> tuple[str, str]:
+        """The safety check's answer. When it fails or can't be read, "ask": then the user decides."""
+        try:
+            verdict, note = judge(case)
+        except Exception as e:
+            if self.ctx.stopped is not None and self.ctx.stopped():
+                raise  # the user pressed Stop while it was checking: the request ends, nothing is asked
+            log.warning("safety check gave no answer, asking the user instead: %s", e)
+            return "ask", ""
+        verdict = str(verdict or "").strip().lower()
+        if verdict not in VERDICTS:
+            return "ask", ""
+        return verdict, " ".join(str(note or "").split())[:300]
 
     def _log(self, entry: dict) -> None:
         from ..redact import redact_obj

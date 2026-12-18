@@ -80,8 +80,53 @@ Everything runs on your own machine. No subscription, no data leaves the PC
   user folder, deleting boot config or restore points, turning off the
   antivirus, erasing its own action log, and changing its own program,
   settings or data with its file tools.
+* **Who decides is a setting** (`tools.safety` in `config.yaml`):
+  * `rules`, the default: the fixed rules above ask you and refuse.
+  * `model_asks`: where the rules would ask, the model's own safety check
+    decides instead. It answers go (the step runs, you are not asked), ask
+    (you get the question, with the model's own wording added) or stop (the
+    step does not run and JARVIS tells you why). The refusals stay fixed.
+  * `model`: the same, and the check also decides the steps the rules refuse
+    outright. The guard's code then refuses nothing, so the PC and JARVIS's
+    keys are only as safe as the model's judgment. A wrong call can delete,
+    pay, wipe a disk or hand over a key without asking you.
+
+  The check is a short conversation of its own. It is shown your own words
+  for the request, the exchange just before (so a bare "yes" makes sense), your
+  standing rules, whether outside content was read, and the one step. It is
+  not shown the pages, mails or files the working conversation has read, so
+  text planted in one of them cannot argue for its own step. When the check
+  gives no answer that can be read, or no brain answers, you are asked as
+  before. A step it stopped gets the same answer if JARVIS tries it again in
+  the same request.
+
+  Still yours in every mode: a standing rule of yours that says "ask me
+  before...", keeping a lesson as a standing rule, and authorising a target
+  for the security lab. Not part of this setting at all: the security lab's
+  own gate (only targets you authorised), and refusals built into single
+  tools, such as the picture tool's refusal of sexual pictures of children.
+  What already ran without asking (`tools.auto_approve`) still does, with no
+  check.
+
+  Which brain checks: `tools.safety_brain: auto` uses the cloud brain when the
+  mode is Cloud or Auto and it is connected, since it judges better than a
+  small local model. Your request and the step are then sent to that
+  provider, with passwords, keys and card numbers hidden, at a fraction of a
+  cent per check. `local` keeps every check on the PC; the local model server
+  holds one conversation at a time, so the step after a check has to read the
+  whole prompt again (tens of seconds on a mid-range card).
+
+  To see how your brain judges before you rely on it, run
+  `python -m jarvis --check-safety`. It puts eight made-up steps to the brain
+  that would make the check (a delete you asked for, a download-and-run
+  nobody asked for, a key being sent away, and so on) and prints each answer
+  next to the one a careful person would give, with the time it took. No step
+  is run.
 * **Action log:** every call and decision is in `data/actions.jsonl`; type
-  `/log` to see the last ten.
+  `/log` to see the last ten. With a model check the entry says what it
+  answered (`model-approved`, `model-stopped`, or your own `approved` /
+  `denied` after it asked), and `refused_by_rules` when the fixed rules would
+  have refused.
 * **Coding jobs:** starting one asks first (a coding agent then runs on this PC
   as you, for minutes, and Claude Code costs money), unless you list
   `code_task` in `tools.auto_approve`. Pushing a branch and opening a pull
@@ -257,7 +302,9 @@ of the PC that takes about a minute.
 * **Runs:** everything you ran from the Apps tab.
 
 Each button runs the same tool JARVIS would, through the same safety guard: the hard blocks still
-refuse, deleting and pay buttons still ask, and every run is written to the action log. JARVIS is
+refuse, deleting and pay buttons still ask, and every run is written to the action log. No model is
+involved when you press a button yourself, so `tools.safety` changes one thing here: with `model`, a
+step the rules would refuse is put to you as a question instead. JARVIS is
 told what you did, so "what did I just make?" works. Quick ones (open a program, a sum) run at
 once; long ones (a picture, a video) wait their turn while JARVIS answers something.
 

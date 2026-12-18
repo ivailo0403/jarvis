@@ -13,6 +13,7 @@ from typing import Any, Callable
 from . import journal, lessons, settings, toolpick, usage
 from .journal import Diary, Skills, worked_steps
 from .lessons import Lessons
+from .safety import PROMPT as SAFETY_PROMPT, case_text, read_verdict
 from .shrink import noisy, shrink
 from .brain import Brain, BrainError
 from .memory import Memory
@@ -28,8 +29,8 @@ Speak like a calm, capable British butler-engineer: brief, precise, a little dry
 How you work:
 - You can act on this PC through tools. Use them whenever an action or fresh information is needed; don't just describe what you would do.
 - Never claim you did something unless a tool result says it succeeded, and never describe a page you have not opened: open it first.
-- When the user asks for something, do it: their request is the yes. Don't ask whether to go ahead, don't ask them to confirm, and don't offer to do it instead of doing it. The app itself asks them before deleting or uninstalling something, a buy/pay click, or running a program from the internet, so never ask that yourself either. Ask a question only when you can't tell what they want (which of two files, who to message); if a small detail is missing, pick the most likely one and say what you picked.
-- If a result says DENIED or BLOCKED, accept it, say so plainly, and do not try a workaround.
+- When the user asks for something, do it: their request is the yes. Don't ask whether to go ahead, don't ask them to confirm, and don't offer to do it instead of doing it. {asks} Ask a question only when you can't tell what they want (which of two files, who to message); if a small detail is missing, pick the most likely one and say what you picked.
+- If a result says {refused}, accept it, say so plainly, and do not try a workaround.
 - To see the screen use the screenshot tool (browser_look for the browser page), never shell commands; when unsure what is on screen, look instead of guessing.
 - For anything on a website use the browser_ tools: browser_open, then click or type by the numbers in CONTROLS. After a step on the same page you are shown only what changed; all other numbers still work. To look up a fact on a page use browser_find, not scrolling. Keep going until the task is done. On web pages click links and buttons with browser_click (not mouse_click, type_text or press_keys); where there is no field (games), type whole words with browser_keys. If a pop-up covers the page, close it first. To play Wordle use play_wordle. If a site needs a login, ask the user to log in in that browser window. If a site shows a CAPTCHA or robot check, ask the user to solve it there. Optional cookies are turned down for you. Say a video is playing only if the page says VIDEO ON PAGE: playing.
 - Memories are about the past. Never use them to say what is open, playing or done right now: do it, or check with a tool.
@@ -38,6 +39,14 @@ How you work:
 - When the user tells you a lasting preference or fact about themselves, save it with the remember tool. When they give a standing instruction ("from now on", "always", "never", "ask me before"), save it with the rules tool.
 - Keep spoken replies short (1-3 sentences) unless asked for detail. The user sees only your final answer, not text you write next to a tool call, so put everything they asked for in the final answer.
 - Each user message may start with a [context] block (current time, your steps for the previous question, the open web page, relevant memories, the user's standing rules). Use it, also to answer questions about what you did; never mention the block itself."""
+
+# Who asks before a risky step, as the brain is told (tools.safety). The first is the wording the prompt
+# always had, kept letter for letter: the local model server keeps the prompt it has read.
+ASKS_RULES = ("The app itself asks them before deleting or uninstalling something, a buy/pay click, or running a "
+              "program from the internet, so never ask that yourself either.")
+ASKS_MODEL = ("A separate safety check weighs a risky step (deleting or uninstalling something, a buy/pay click, "
+              "running a program from the internet) against the user's own words before it runs, and puts it to "
+              "them when it is unsure, so never ask that yourself either.")
 
 
 class Agent:
@@ -91,6 +100,15 @@ class Agent:
         if self.lessons is not None and registry.get("lessons") is None:
             lessons.register(registry, self.lessons)
         self.last_answer = ""
+        # For the model's safety check: the exchange before this request in the same conversation (a bare
+        # "yes" answers it), and the running request's meter so a check's time and cost are counted.
+        self.prior: tuple[str, str] = ("", "")
+        self._meter: usage.Meter | None = None
+        # What the check answered for each step of the running request (step -> verdict, why, summary).
+        # A step it stopped or passed on to the user gets that answer again, so trying it once more is
+        # not another roll of the dice. A "go" is never reused: the same click can mean something else
+        # on the next page.
+        self._verdicts: dict[str, tuple[str, str, str]] = {}
         self.slip = ""  # how the current request went wrong by itself, if it did: stuck, steps or claimed
         self.corrected: dict[str, Any] | None = None  # the mistake this request corrects, told to the brain once
         # The local brain sees only the tools that fit this request (see toolpick): these say which.
@@ -194,10 +212,68 @@ class Agent:
 
     def _system(self) -> str:
         # Static on purpose: model servers cache this prefix (system + tools), so turns stay fast.
+        by_model = self.safety != "rules"
         return SYSTEM_PROMPT.format(
             assistant=self.cfg["assistant"]["name"], user=self.cfg["user"]["name"], os=platform.system(),
-            workspace=self.ctx.workspace,
+            workspace=self.ctx.workspace, asks=ASKS_MODEL if by_model else ASKS_RULES,
+            refused="DENIED, BLOCKED or STOPPED" if by_model else "DENIED or BLOCKED",
         ) + self._docs_hint() + self._desktop_hint()
+
+    # ---- the model's safety check ----
+    @property
+    def safety(self) -> str:
+        """tools.safety, as the guard holds it: rules | model_asks | model."""
+        return getattr(self.guard, "safety", "rules")
+
+    def safety_brain(self) -> Brain:
+        """The brain that checks a step. The cloud brain when it is doing the work, or when the mode lets
+        it work (Cloud, Auto) and it is connected: it judges better than a small local model, and a
+        second kind of request costs the local model server the prompt it has read (see warm_prefix),
+        so the step after a local check starts slowly. tools.safety_brain: local keeps every check on
+        the PC."""
+        if str(self.cfg.get("tools", {}).get("safety_brain", "auto")).lower() == "local":
+            return self.brain
+        if self.cloud is not None and (self.asking is self.cloud or self.mode in ("claude", "auto")) \
+                and self.cloud.available():
+            return self.cloud
+        return self.brain
+
+    def _safety_case(self, case: dict[str, Any]) -> str:
+        """One step, as the safety check is shown it (see safety.case_text)."""
+        try:
+            from .rules import store
+
+            rules = [("ask me before anything with: " if r["kind"] == "ask" else "") + r["text"]
+                     for r in store(self.ctx).items()]
+        except Exception as e:
+            log.warning("rules unreadable: %s", e)
+            rules = []
+        stopped = [what for verdict, _, what in self._verdicts.values() if verdict == "stop"]
+        return case_text(case, request=self.ctx.request, prior=self.prior, rules=rules,
+                         outside=self.ctx.web_seen, stopped=stopped)
+
+    def judge(self, case: dict[str, Any]) -> tuple[str, str]:
+        """Decide one step the fixed rules would ask about or refuse: ("go" | "ask" | "stop", why).
+
+        A conversation of its own, on purpose: the user's own words, their standing rules and the step
+        are in it, and none of the pages, mails or files the working conversation has read. Text
+        planted in one of those can't argue for the step it asks for. Raises BrainError when no brain
+        answers; the guard then asks the user (Guard._verdict)."""
+        key = str(case.get("tool", "")) + json.dumps(case.get("args") or {}, sort_keys=True, default=str)
+        if key in self._verdicts and self._verdicts[key][0] != "go":
+            return self._verdicts[key][:2]
+        brain = self.safety_brain()
+        self.on_tool("brain", "Checking this step against what you asked for")
+        began = time.monotonic()
+        name = self.cfg["assistant"]["name"]
+        reply = brain.chat([{"role": "system", "content": SAFETY_PROMPT.format(assistant=name)},
+                            {"role": "user", "content": self._safety_case(case)}], [])
+        if self._meter is not None:
+            self._meter.brain(time.monotonic() - began, reply.usage,
+                              getattr(brain, "model", "") or getattr(brain, "label", ""), check=True)
+        verdict, why = read_verdict(reply.text)
+        self._verdicts[key] = (verdict, why, str(case.get("summary", "")))
+        return verdict, why
 
     def _docs_hint(self) -> str:
         out = ""
@@ -351,7 +427,8 @@ class Agent:
         answer = ""
         worked = False  # True only when the brain gave a final answer (not stuck, offline or out of steps)
         began = time.monotonic()
-        meter = usage.Meter()
+        meter = self._meter = usage.Meter()
+        self._verdicts = {}
         self.last_meter = None
         aside: list[str] = []  # what the model wrote next to its tool calls
         start = len(self.history) - 1
@@ -448,7 +525,7 @@ class Agent:
                 else:
                     self.on_tool(call.name, tool.summary(call.arguments))
                     ran = time.monotonic()
-                    result = self.guard.run(tool, call.arguments)
+                    result = self.guard.run(tool, call.arguments, judge=self.judge)
                     try:  # show this run on the Apps view; a hiccup here must never break the tool loop
                         self.on_tool_done(call.name, tool.summary(call.arguments), result)
                     except Exception:
@@ -494,6 +571,8 @@ class Agent:
                            if c.name != "more_tools"}
         self.last_request = text
         self.last_answer = answer
+        self.prior = (text, answer)
+        self._meter = None
         self._trim()
         return answer
 
@@ -579,7 +658,7 @@ class Agent:
             done = worked_steps(steps)
             if self.diary is not None:
                 self.diary.add(ask, answer, done, self.answered_by, seconds)
-            denied = any(m["role"] == "tool" and str(m.get("content", "")).startswith("DENIED") for m in steps)
+            denied = any(m["role"] == "tool" and str(m.get("content", "")).startswith(("DENIED", "STOPPED")) for m in steps)
             if worked and not denied and self.skills is not None:
                 self.skills.learn(ask, done, self.answered_by)
             if self.slip and self.lessons is not None:
@@ -671,6 +750,7 @@ class Agent:
             pass
         self.history.clear()
         self.last_steps = ""
+        self.prior = ("", "")
         self.ctx.web_seen = False
 
 
@@ -719,7 +799,7 @@ NEGATED = re.compile(r"\b(?:not|never|n't|haven't|hasn't|didn't|couldn't|can't|c
                      r"won't|without|yet to|failed)\b|n't\b", re.I)
 HONEST = ("I haven't actually done that, sir: I answered without taking a single step. Ask me again, "
           "or switch me to Claude for this one.")
-FAILED = re.compile(r"^(?:ERROR|REFUSED|DENIED|BLOCKED|Couldn't|Could not|Failed)\b|\bstill open\b|didn't work", re.I)
+FAILED = re.compile(r"^(?:ERROR|REFUSED|DENIED|BLOCKED|STOPPED|Couldn't|Could not|Failed)\b|\bstill open\b|didn't work", re.I)
 
 
 def _last_failure(steps: list[dict[str, Any]]) -> str:
@@ -831,7 +911,7 @@ def steps_summary(messages: list[dict[str, Any]], stopped: bool = False, head: s
 # Small local models are poor at noticing that they repeat themselves, so this is checked in code,
 # for every tool: the same step with the same outcome is pointed out once and then refused, and a
 # run of steps that change nothing ends the request with an honest "I got stuck".
-NO_PROGRESS = ("ERROR", "REFUSED", "DENIED", "BLOCKED")
+NO_PROGRESS = ("ERROR", "REFUSED", "DENIED", "BLOCKED", "STOPPED")
 NOTHING = ("Nothing on the page changed.", "That changed nothing several times", "There is no control with that number")
 AGAIN = ("NOTE: you already did exactly this step and got exactly the same result. Repeating it will not help: "
          "do something different, or tell the user what is in the way.")

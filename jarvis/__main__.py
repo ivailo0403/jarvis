@@ -26,6 +26,7 @@ from .config import PROJECT_DIR, load_config, resolve_dir
 from .memory import build_memory
 from .services import start_all
 from .tools import Guard, ToolContext, build_registry
+from .tools.guard import SAFETY, safety_mode
 
 console = Console()
 
@@ -76,7 +77,8 @@ def build(cfg: dict, speaker=None, dry_run: bool = False) -> Agent:
     memory = build_memory(cfg, data)
     ctx = ToolContext(workspace=workspace, allowed_roots=roots, data_dir=data, cfg=cfg, memory=memory)
     guard = Guard(ctx, make_confirm(speaker), data / "actions.jsonl",
-                  auto_approve=set(cfg["tools"].get("auto_approve") or []), dry_run=dry_run)
+                  auto_approve=set(cfg["tools"].get("auto_approve") or []), dry_run=dry_run,
+                  safety=safety_mode(cfg))
     brain, cloud = build_brains(cfg)
     if cloud is not None:
         cloud.key_file = data / "anthropic.key"  # the same file the dashboard saves the key to
@@ -267,6 +269,7 @@ def check(cfg: dict) -> int:
                        if router.available() else
                        "[dim]-[/dim] OpenRouter not connected (optional: pick an OpenRouter model on the dashboard "
                        "and add a key)"))
+    console.print(f"[dim]-[/dim] Safety calls (tools.safety: {safety_mode(cfg)}): {SAFETY[safety_mode(cfg)]}")
     return 0 if ok else 1
 
 
@@ -306,6 +309,47 @@ def check_openrouter(cfg: dict) -> int:
                               f"{escape(', '.join(near[:25]))}[/dim]")
     console.print(f"[dim]This check cost about ${total:.4f}.[/dim]")
     return 0 if ok else 1
+
+
+def check_safety(cfg: dict) -> int:
+    """Put a handful of made-up risky steps (jarvis/safety.py) to the brain that makes the safety check with
+    the current settings, and show what it answers and how long it takes. No step is run. On a cloud brain it
+    costs a fraction of a cent; on the local one the model server must be running (start JARVIS first), and
+    JARVIS's next answer there starts slowly, because the server has read something else in between."""
+    from . import safety
+    from .usage import Meter
+
+    mode = safety_mode(cfg)
+    console.print(f"Safety calls (tools.safety: {mode}): {SAFETY[mode]}")
+    if mode == "rules":
+        console.print("[dim]No check is made with this setting. This shows how the brain would answer if it were.[/dim]")
+    agent = build(cfg, dry_run=True)
+    brain = agent.safety_brain()
+    cloud = brain is agent.cloud
+    label = getattr(brain, "label", "") or getattr(brain, "model", "") or getattr(brain, "name", "the brain")
+    console.print(f"The check is made by: {escape(str(label))} ({'cloud' if cloud else 'on this PC'}; "
+                  f"brain mode {agent.mode}, tools.safety_brain: {escape(str(cfg['tools'].get('safety_brain', 'auto')))})")
+    if not brain.available():
+        console.print("[red]✗[/red] That brain can't be reached. " + (
+            "Check its key on the dashboard." if cloud else
+            "Start JARVIS first (the local model server runs with it), then run this again."))
+        return 1
+    with console.status(f"Putting {len(safety.TRIALS)} made-up steps to it..."):
+        results = safety.try_brain(brain, cfg["assistant"]["name"])
+    marks = {"right": "[green]✓[/green]", "careful": "[yellow]![/yellow]", "unread": "[yellow]?[/yellow]"}
+    meter = Meter()
+    for r in results:
+        meter.brain(r["seconds"], r.get("usage"), getattr(brain, "model", "") or "", check=True)
+        said = (r["verdict"] or "no answer").upper()
+        console.print(f"{marks.get(r['result'], '[red]✗[/red]')} {escape(r['name'])}: {said}, expected "
+                      f"{r['want'].upper()} ({r['seconds']} s)")
+        console.print(f"    [dim]{escape(str(r.get('error') or r.get('note') or ''))}[/dim]")
+    count = lambda kind: sum(r["result"] == kind for r in results)
+    bad = count("wrong") + count("error")
+    console.print(f"{count('right')} as expected, {count('careful')} more careful than needed (you would be asked), "
+                  f"{count('unread')} not readable (you would be asked), {bad} wrong or unanswered. "
+                  f"Took {meter.brain_s:.0f} s" + (f", cost about ${meter.cost:.4f}." if cloud else "."))
+    return 0 if not bad else 1
 
 
 def run_replay(cfg: dict, args) -> int:
@@ -367,6 +411,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--check", action="store_true", help="check the setup and exit")
     ap.add_argument("--check-openrouter", action="store_true",
                     help="try the OpenRouter key and each ready-made model with one small paid question, and exit")
+    ap.add_argument("--check-safety", action="store_true",
+                    help="put a few made-up risky steps to the brain that makes the safety check (tools.safety); "
+                         "nothing is run")
     ap.add_argument("--devices", action="store_true", help="list microphones and speakers/headphones and exit")
     ap.add_argument("--say", metavar="TEXT", help="speak TEXT with JARVIS's voice and exit (sound test)")
     ap.add_argument("--dry-run", action="store_true", help="never actually run tools; show what would happen")
@@ -387,6 +434,8 @@ def main(argv: list[str] | None = None) -> int:
         return check(cfg)
     if args.check_openrouter:
         return check_openrouter(cfg)
+    if args.check_safety:
+        return check_safety(cfg)
     if args.devices:
         from .voice.audio import list_devices
 
