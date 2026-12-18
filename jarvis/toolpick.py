@@ -10,11 +10,13 @@ reuse what it already read) and after it the tools whose words match the request
 only come when they match well. Tools once added stay in the same place for the next questions (the
 model server then reuses everything it read), so "now send it" still finds the mail tool. If the
 model needs something it wasn't shown, more_tools finds and adds it.
-Claude has a far bigger window and always gets everything.
+Claude has a far bigger window and gets every tool, but the plug-in tools load only when its tool
+search finds them (see for_claude).
 """
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import math
 import re
@@ -210,3 +212,24 @@ def find(specs: list[ToolSpec], what: str, shown: Iterable[str] = (), limit: int
     sc = scores(specs, what)
     best = sorted((i for i in range(len(specs)) if sc[i] > 0 and specs[i].name not in shown), key=lambda i: -sc[i])
     return [specs[i] for i in best[:limit]]
+
+
+# ---------------- Claude ----------------
+# Claude's window holds every tool, but every request paid to read them all: about 70,000 tokens a round on the
+# home PC, most of it plug-in schemas (Windows-MCP, Concat's 50 video tools). A switch to Opus wrote all of it to
+# the cache again (about $0.38 of a $0.40 answer). Claude's tool search loads a schema only when it is needed,
+# so plug-in tools are sent marked "load on demand". The list is the same from one request to the next, which
+# keeps Claude's prompt cache; what the search loads is added after it.
+DEFER_FROM = 10_000  # tokens of plug-in schemas; below that the search step costs more than it saves
+
+
+def for_claude(specs: list[ToolSpec], keep: Iterable[str] = ()) -> list[ToolSpec]:
+    """The tools Claude is sent: JARVIS's own tools as they are, and the plug-in tools marked to load on demand,
+    except those in `keep` (named in the instructions, or already used in this conversation). When tools are
+    deferred, Claude's own tool search takes the place of more_tools (kept only if `keep` names it)."""
+    keep = set(keep)
+    lazy = {s.name for s in specs if plugin(s) and s.name not in keep}
+    if sum(size(s) for s in specs if s.name in lazy) / CHARS_PER_TOKEN < DEFER_FROM:
+        return list(specs)
+    return [dataclasses.replace(s, defer=True) if s.name in lazy else s
+            for s in specs if s.name != "more_tools" or s.name in keep]

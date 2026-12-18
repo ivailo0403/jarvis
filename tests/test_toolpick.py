@@ -50,6 +50,7 @@ class Brain:
     def __init__(self, replies, window=16384):
         self.replies = list(replies)
         self.tools_seen: list[list[str]] = []
+        self.specs_seen: list[list[ToolSpec]] = []
         self.msgs_seen: list[list[dict]] = []
         self.window = window
 
@@ -61,6 +62,7 @@ class Brain:
 
     def chat(self, messages, tools):
         self.tools_seen.append([t.name for t in tools])
+        self.specs_seen.append(list(tools))
         self.msgs_seen.append(messages)
         r = self.replies.pop(0)
         if isinstance(r, Exception):
@@ -115,11 +117,76 @@ def test_local_brain_gets_a_fitting_list_and_claude_gets_all(env):
     cloud.label = "Claude"
     agent = agent_with(env, local, cloud)
     agent.ask("hello")
-    total = len(env["reg"].specs())
-    assert len(local.tools_seen[0]) < total
+    every = [s.name for s in env["reg"].specs()]
+    assert len(local.tools_seen[0]) < len(every)
     agent.mode = "claude"
     agent.ask("hello again")
-    assert len(cloud.tools_seen[0]) == total
+    # every tool, but more_tools: Claude's own tool search finds the plug-in tools, which load on demand
+    assert cloud.tools_seen[0] == [n for n in every if n != "more_tools"]
+    deferred = {s.name for s in cloud.specs_seen[0] if s.defer}
+    assert deferred == {n for n in every if n.startswith("concat__")}
+
+
+def claude_agent(env, replies, local_replies=()):
+    cloud = Brain(replies, window=10 ** 6)
+    cloud.label = "Claude"
+    agent = agent_with(env, Brain(list(local_replies)), cloud)
+    return agent, cloud
+
+
+def test_claude_gets_the_same_list_for_every_request(env):
+    agent, cloud = claude_agent(env, [BrainReply("Hi."), BrainReply("It's sunny.")])
+    agent.mode = "claude"
+    agent.ask("hello")
+    agent.ask("tell me a joke about video timelines")  # other words, same list
+    first, second = ([(s.name, s.defer) for s in specs] for specs in cloud.specs_seen)
+    assert first == second  # Claude's prompt cache holds from one request to the next
+
+
+def test_a_few_small_plugin_tools_are_sent_loaded(env):
+    reg = build_registry(DEFAULTS)
+    for t in plugin_tools(2):
+        reg.add(t)
+    specs = toolpick.for_claude(reg.specs())
+    assert not any(s.defer for s in specs)
+    assert [s.name for s in specs] == [s.name for s in reg.specs()]  # nothing to search for: all as before
+
+
+def test_plugin_tools_named_in_the_instructions_stay_loaded(env):
+    for name in ("desktop__Snapshot", "desktop__Click", "desktop__Type", "desktop__Scroll", "desktop__Clipboard"):
+        env["reg"].add(Tool(name, "Windows desktop control: " + name, params([]), lambda ctx, **a: "ok"))
+    agent, cloud = claude_agent(env, [BrainReply("Hello, sir.")])
+    agent.mode = "claude"
+    agent.ask("hello")
+    defer = {s.name: s.defer for s in cloud.specs_seen[0]}
+    assert not defer["desktop__Snapshot"] and not defer["desktop__Click"]  # the instructions name these
+    assert defer["desktop__Clipboard"] and defer["concat__timeline_3"]
+
+
+def stuck_plugin(env):
+    """A plug-in tool that changes nothing, so the local brain gets stuck on it and Auto hands over."""
+    env["reg"].add(Tool("concat__preview", "Concat video editor: preview the timeline", params([]),
+                        lambda ctx, **a: "Nothing on the page changed."))
+    return [BrainReply("", [ToolCall(str(i), "concat__preview", {"at": i})]) for i in range(2)]
+
+
+def test_plugin_tools_the_local_brain_used_stay_loaded_when_claude_takes_over(env):
+    agent, cloud = claude_agent(env, [BrainReply("Trimmed.")], local_replies=stuck_plugin(env))
+    agent.mode = "auto"
+    assert agent.ask("trim the clip") == "Trimmed."
+    defer = {s.name: s.defer for s in cloud.specs_seen[0]}
+    assert defer["concat__preview"] is False and defer["concat__timeline_8"] is True
+
+
+def test_more_tools_points_claude_to_its_own_search(env):
+    local = [BrainReply("", [ToolCall("m", "more_tools", {"what": "video preview"})]), *stuck_plugin(env)]
+    agent, cloud = claude_agent(env, [BrainReply("", [ToolCall("c", "more_tools", {"what": "video captions"})]),
+                                      BrainReply("Found it.")], local_replies=local)
+    agent.mode = "auto"
+    assert agent.ask("add captions to the video") == "Found it."
+    assert "more_tools" in cloud.tools_seen[0]  # the local brain called it: kept, so the history stays valid
+    said = cloud.msgs_seen[1][-1]["content"]
+    assert "tool search" in said and "video captions" in said
 
 
 def test_follow_up_still_sees_the_tools_of_the_last_question(env):

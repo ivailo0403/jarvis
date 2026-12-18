@@ -744,6 +744,121 @@ def test_claude_request_shape_and_reply(monkeypatch, tmp_path):
     assert "fallbacks" not in sent
 
 
+class _Block(dict):
+    """A response block as the SDK gives it: attributes, and to_dict for sending it back."""
+
+    def __getattr__(self, name):
+        return self[name]
+
+    def to_dict(self, mode="python"):
+        return dict(self)
+
+
+def claude_with(responses, tool_search=True, tmp=None):
+    """A ClaudeBrain whose API answers with `responses` in turn (an Exception is raised instead)."""
+    from types import SimpleNamespace
+
+    from jarvis.brain.claude import ClaudeBrain
+
+    calls = []
+
+    def create(**kw):
+        calls.append(kw)
+        r = responses.pop(0)
+        if isinstance(r, Exception):
+            raise r
+        return r
+
+    brain = ClaudeBrain(tool_search=tool_search)
+    brain._client = SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(create=create)),
+                                    messages=SimpleNamespace(count_tokens=lambda **kw: calls.append(kw)))
+    brain._key = lambda: "sk-ant-test"
+    brain._client_key = "sk-ant-test"
+    return brain, calls
+
+
+def _resp(stop, *blocks, **usage):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(stop_reason=stop, model="claude-opus-5-5", content=[_Block(b) for b in blocks],
+                           usage=SimpleNamespace(input_tokens=usage.get("i", 0), output_tokens=usage.get("o", 0),
+                                                 cache_read_input_tokens=0, cache_creation_input_tokens=0))
+
+
+LOADED = ToolSpec("get_time", "Time", {"type": "object", "properties": {}})
+LAZY = ToolSpec("concat__trim", "Trim a clip", {"type": "object", "properties": {}}, defer=True)
+
+
+def test_claude_sends_plugin_tools_to_load_on_demand_with_its_tool_search():
+    brain, calls = claude_with([_resp("end_turn", {"type": "text", "text": "Hi."})])
+    brain.chat([{"role": "user", "content": "hi"}], [LOADED, LAZY])
+    tools = calls[0]["tools"]
+    assert tools[0] == {"name": "get_time", "description": "Time", "input_schema": {"type": "object", "properties": {}}}
+    assert tools[1]["name"] == "concat__trim" and tools[1]["defer_loading"] is True
+    assert tools[2] == {"type": "tool_search_tool_bm25_20251119", "name": "tool_search_tool_bm25"}
+    brain, calls = claude_with([_resp("end_turn", {"type": "text", "text": "Hi."})])
+    brain.chat([{"role": "user", "content": "hi"}], [LOADED])  # nothing deferred: no search tool, as before
+    assert [t["name"] for t in calls[0]["tools"]] == ["get_time"]
+
+
+def test_claude_finds_a_tool_and_its_search_steps_are_sent_back_unchanged():
+    search = [{"type": "server_tool_use", "id": "srvtoolu_1", "name": "tool_search_tool_bm25",
+               "input": {"query": "trim video"}},
+              {"type": "tool_search_tool_result", "tool_use_id": "srvtoolu_1",
+               "content": {"type": "tool_search_tool_search_result",
+                           "tool_references": [{"type": "tool_reference", "tool_name": "concat__trim"}]}},
+              {"type": "tool_use", "id": "toolu_2", "name": "concat__trim", "input": {}}]
+    brain, calls = claude_with([_resp("tool_use", *search)])
+    reply = brain.chat([{"role": "user", "content": "trim it"}], [LOADED, LAZY])
+    assert [c.name for c in reply.tool_calls] == ["concat__trim"]  # the search ran on Claude's side
+    assert reply.raw == search
+    _, sent = to_claude([{"role": "user", "content": "trim it"},
+                         {"role": "assistant", "content": "", "tool_calls": reply.tool_calls, "raw": reply.raw}])
+    assert sent[1]["content"] == search
+
+
+def test_claude_resumes_a_turn_its_server_paused():
+    paused = {"type": "server_tool_use", "id": "srvtoolu_1", "name": "tool_search_tool_bm25", "input": {"query": "x"}}
+    brain, calls = claude_with([_resp("pause_turn", paused, i=5, o=7),
+                                _resp("end_turn", {"type": "text", "text": "Done."}, i=3, o=2)])
+    reply = brain.chat([{"role": "user", "content": "go"}], [LOADED, LAZY])
+    assert len(calls) == 2 and calls[1]["messages"][-1] == {"role": "assistant", "content": [paused]}
+    assert reply.text == "Done." and reply.raw == [paused, {"type": "text", "text": "Done."}]
+    assert reply.usage["in"] == 8 and reply.usage["out"] == 9  # both parts counted
+
+
+def test_claude_sends_every_tool_loaded_if_its_api_refuses_the_search():
+    class Refused(Exception):
+        status_code = 400
+
+    brain, calls = claude_with([Refused("invalid_request_error: defer_loading is not supported"),
+                                _resp("end_turn", {"type": "text", "text": "Hi."}),
+                                _resp("end_turn", {"type": "text", "text": "Again."})])
+    assert brain.chat([{"role": "user", "content": "hi"}], [LOADED, LAZY]).text == "Hi."
+    assert [t["name"] for t in calls[1]["tools"]] == ["get_time", "concat__trim"]
+    assert not any("defer_loading" in t for t in calls[1]["tools"]) and brain.tool_search is False
+    brain.chat([{"role": "user", "content": "hi"}], [LOADED, LAZY])  # and so on from now on, in one call
+    assert len(calls) == 3 and [t["name"] for t in calls[2]["tools"]] == ["get_time", "concat__trim"]
+
+
+def test_other_claude_errors_are_not_mistaken_for_a_refused_search():
+    from jarvis.brain import BrainError
+
+    class Other(Exception):
+        status_code = 400
+
+    brain, calls = claude_with([Other("messages: tool_use ids must be unique")])
+    with pytest.raises(BrainError):
+        brain.chat([{"role": "user", "content": "hi"}], [LOADED, LAZY])
+    assert len(calls) == 1 and brain.tool_search is True
+
+
+def test_claude_warm_up_counts_only_the_loaded_tools():
+    brain, calls = claude_with([])
+    assert brain.warm([{"role": "user", "content": "Hello"}], [LOADED, LAZY])
+    assert [t["name"] for t in calls[0]["tools"]] == ["get_time"]  # the free counter takes no server tools
+
+
 def test_steps_before_a_mid_answer_fallback_are_not_sent_back():
     from jarvis.brain.claude import _echo
 

@@ -71,6 +71,7 @@ class Agent:
         # Its own record: a diary of every request, and the methods that worked (reused later).
         self.diary = Diary(ctx.data_dir / "diary") if cfg.get("diary", True) else None
         self.skills = Skills(ctx.data_dir / "skills.json") if cfg.get("skills", True) else None
+        self.notes = True  # False in a replay (see replay.prepare): both are read, neither is written
         if self.diary is not None and self.skills is not None and registry.get("read_diary") is None:
             journal.register(registry, self.diary, self.skills)
         # Speed and cost of every request (data/usage.jsonl), and the last one for the dashboard.
@@ -84,6 +85,7 @@ class Agent:
         self.shown: list[Any] = []  # the tool list the local brain gets in this request
         self.current_tools: list[str] = []  # names of that list, kept for the next request (same order: cache reuse)
         self.warm_sig = ""  # what the local model server last read as the start of every request
+        self.asking: Any = None  # the brain whose tool calls are running now (more_tools answers each its own way)
         if registry.get("more_tools") is None:
             registry.add(Tool(
                 "more_tools",
@@ -278,7 +280,7 @@ class Agent:
             force = nudged and not _used_tools(self.history[start + 1:]) and getattr(brain, "can_require_tool", False)
             asked = time.monotonic()
             try:
-                showing = tools if brain is self.cloud else self.shown
+                showing = self._cloud_tools(tools) if brain is self.cloud else self.shown
                 with _thinking(brain, loops.idle >= THINK_AFTER):
                     reply = (brain.chat([system, *self.history], showing, require_tool=True) if force
                              else brain.chat([system, *self.history], showing))
@@ -302,6 +304,7 @@ class Agent:
                 answer = (TOO_BIG if brain is self.brain and _too_big(e) else f"My brain is offline: {e}")
                 break
             self.answered_by = getattr(brain, "label", "") or "local"
+            self.asking = brain
             if not reply.tool_calls:
                 failure = _last_failure(self.history[start + 1:])
                 if failure and _claims(reply.text):
@@ -419,16 +422,36 @@ class Agent:
                              earlier=self.last_request if earlier is None else earlier,
                              current=self.current_tools if current is None else current)
 
+    def _cloud_tools(self, specs: list[Any]) -> list[Any]:
+        """What Claude is sent (see toolpick.for_claude). Plug-in tools named in the instructions stay loaded, and
+        so do tools the local brain already called in this conversation (Auto hands a request over with its steps):
+        Claude reads those calls in the history, and its search never loaded them. Claude's own calls need nothing,
+        since its search results travel with them."""
+        keep = set(re.findall(r"\w+__\w+", self._system()))
+        keep |= {c.name for m in self.history if not m.get("raw") for c in (m.get("tool_calls") or [])}
+        return toolpick.for_claude(specs, keep)
+
     def _more_tools(self, what: str) -> str:
+        if self.asking is not None and self.asking is self.cloud:
+            mine = self._cloud_tools(self.registry.specs())
+            if any(getattr(s, "defer", False) for s in mine):
+                return (f"Your plug-in tools load through your tool search: search it for what you need (for example "
+                        f"'{what}'), then use what it finds.")
+            found = toolpick.find(mine, what, limit=8)
+            if not found:
+                return "No tool matches that. Use the ones you have, or tell the user it can't be done."
+            return "You already have every tool. These fit: " + ", ".join(s.name for s in found)
         found = toolpick.find(self.registry.specs(), what, shown=[s.name for s in self.shown])
         if not found:
             return "No other tools match that. Use the ones you have, or tell the user it can't be done."
-        self.shown = self.shown + found  # Claude already has everything; the local brain gets these next step
+        self.shown = self.shown + found  # the local brain gets these next step
         self.current_tools = [s.name for s in self.shown]  # and keeps them, at the end, for the next questions
         return "Added for your next step: " + "; ".join(f"{s.name}: {s.description[:120]}" for s in found)
 
     def _note(self, ask: str, answer: str, steps: list[dict[str, Any]], worked: bool, seconds: float) -> None:
         """Write the request in the diary, and keep its method if it worked. Never fails the answer."""
+        if not self.notes:
+            return
         try:
             done = worked_steps(steps)
             if self.diary is not None:
@@ -512,7 +535,7 @@ class Agent:
         ok = False
         if warm is not None and self.cloud.available():
             ok = bool(warm([{"role": "system", "content": self._system()}, {"role": "user", "content": "Hello"}],
-                           self.registry.specs()))
+                           self._cloud_tools(self.registry.specs())))
         log.info("Claude warm-up %s in %.1f s", "done" if ok else "skipped", time.monotonic() - began)
         return ok
 

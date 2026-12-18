@@ -55,6 +55,9 @@ brain:
     # Brain: it is kept in data/anthropic.key for JARVIS alone. pip install -r requirements-cloud.txt
     model: claude-opus-5-5   # or claude-sonnet-5-5 (half the price), claude-haiku-5-5 (cheapest)
     effort: medium           # low | medium | high: how hard Claude thinks before acting
+    # Plug-in tools (Windows-MCP, Concat...) load only when Claude's tool search finds them, so a
+    # request doesn't pay to send ~50,000 tokens of schemas it won't use. false: send everything.
+    tool_search: true
 
 memory:
   backend: openviking     # openviking | local
@@ -128,6 +131,9 @@ voice:
     model: large-v3-turbo   # auto-drops to "small" if there's no NVIDIA GPU
     device: auto            # auto | cuda | cpu
     language: en            # en, bg, or leave empty to auto-detect
+    # Words Whisper keeps mishearing - your WiFi name, contacts, places, product names. JARVIS
+    # already knows its own name and tool/app words; add yours here so they transcribe correctly.
+    vocabulary: []          # e.g. [ACME_FiberNet, Petar, Reykjavik, Akaunting]
   tts:
     enabled: true
     engine: kokoro             # kokoro = natural (needs its files in voices/), piper = fastest, more robotic

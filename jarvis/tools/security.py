@@ -22,6 +22,20 @@ from .registry import Registry, Risk, Tool, ToolContext, params
 
 MAX_OUT = 8000
 
+# The root-owned WiFi wrapper (scripts/security_lab/jarvis-wifi), the only WiFi command in the VM's
+# sudo rule. An older VM provisioned before this wrapper existed won't have it yet.
+WIFI_HELPER = "/usr/local/sbin/jarvis-wifi"
+WIFI_HELPER_MISSING = (
+    "WiFi testing needs the jarvis-wifi helper, which this Kali VM doesn't have yet (it was set up "
+    "before the helper existed). The user adds it once, in two steps, then asks again. Tell them both:\n"
+    "1. On Windows, in the JARVIS folder (PowerShell), with the port from security.vm in config.yaml:\n"
+    "    scp -i data\\security\\kali_id_ed25519 -P 2222 scripts\\security_lab\\install_wifi_helper.sh jarvis@127.0.0.1:\n"
+    "2. In the VM's own window, logged in as their Kali user:\n"
+    "    sudo bash /home/jarvis/install_wifi_helper.sh\n"
+    "It adds the root-owned helper and narrows the sudo rule to just that helper; nothing else changes. "
+    "You cannot do step 2 yourself: the jarvis user has no sudo for it, by design."
+)
+
 # WiFi monitor-mode needs real hardware a VM can't fake. Returned verbatim so the brain relays the
 # true reason instead of improvising Windows "alternatives" that test nothing.
 WIFI_NEEDS_ADAPTER = (
@@ -75,6 +89,17 @@ def _wifi_iface(vm: VM) -> str:
         return ""
     lines = (out or "").strip().splitlines()
     return lines[0].strip() if lines else ""
+
+
+def _wifi_result(ctx, tool, ssid, argv, grant, rc, out):
+    """Like _finish, but turn the "helper not installed yet" failure into a plain how-to-fix message
+    (an older VM, or a sudo rule that still only covers the raw binaries)."""
+    low = (out or "").lower()
+    if "a terminal is required" in low or "jarvis-wifi: command not found" in low or (
+            rc == 1 and "sudo:" in low and WIFI_HELPER in (out or "")):
+        A.store(ctx).ran(tool, "wifi", ssid, argv, grant, out)
+        return WIFI_HELPER_MISSING
+    return _finish(ctx, tool, "wifi", ssid, argv, grant, rc, out)
 
 
 def _finish(ctx, tool, kind, target, argv, grant, rc, out):
@@ -219,10 +244,11 @@ def wifi_scan(ctx: ToolContext, ssid: str) -> str:
     iface = _wifi_iface(vm)
     if not iface:
         return WIFI_NEEDS_ADAPTER
-    # a short, bounded airodump scan on the monitor-capable adapter, then summarized
-    argv = ["sudo", "timeout", "20", "airodump-ng", "--essid", ssid, iface]
+    # jarvis-wifi (root-owned, the only WiFi command in the sudo rule) enables monitor mode, runs a
+    # short bounded airodump scan, and restores the adapter. See scripts/security_lab/jarvis-wifi.
+    argv = ["sudo", "-n", WIFI_HELPER, "scan", iface, ssid, "20"]
     rc, out = vm.run(argv, timeout=60)
-    return _finish(ctx, "wifi_scan", "wifi", ssid, argv, g, rc, out)
+    return _wifi_result(ctx, "wifi_scan", ssid, argv, g, rc, out)
 
 
 def wifi_capture(ctx: ToolContext, ssid: str, seconds: int = 60) -> str:
@@ -238,10 +264,11 @@ def wifi_capture(ctx: ToolContext, ssid: str, seconds: int = 60) -> str:
     iface = _wifi_iface(vm)
     if not iface:
         return WIFI_NEEDS_ADAPTER
-    out_file = f"/home/jarvis/work/{re.sub(r'[^A-Za-z0-9]', '_', ssid)}"
-    argv = ["sudo", "timeout", str(int(seconds)), "airodump-ng", "--essid", ssid, "-w", out_file, iface]
-    rc, out = vm.run(argv, timeout=int(seconds) + 30)
-    return _finish(ctx, "wifi_capture", "wifi", ssid, argv, g, rc, out)
+    secs = max(1, min(int(seconds), 600))
+    out_name = re.sub(r"[^A-Za-z0-9]", "_", ssid) or "capture"
+    argv = ["sudo", "-n", WIFI_HELPER, "capture", iface, ssid, str(secs), out_name]
+    rc, out = vm.run(argv, timeout=secs + 30)
+    return _wifi_result(ctx, "wifi_capture", ssid, argv, g, rc, out)
 
 
 def analyze_file(ctx: ToolContext, path: str, mode: str = "info") -> str:

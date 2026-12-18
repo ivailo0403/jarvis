@@ -158,3 +158,35 @@ WiFi tools are for *your own network only*, and the gate enforces it.
 cannot do monitor mode inside a VM. The `wifi_*` tools exist and are gated; they
 need that adapter to actually capture. This is the one piece of extra hardware the
 lab wants — everything else is software.
+
+### How the WiFi tools run as root
+
+`wifi_scan` and `wifi_capture` call one root-owned helper inside the VM,
+`/usr/local/sbin/jarvis-wifi` (`scripts/security_lab/jarvis-wifi`), which is the
+only command in the VM's sudo rule. The helper enables monitor mode with
+`airmon-ng`, runs a time-boxed `airodump-ng`, then restores the adapter. JARVIS
+runs it as `sudo -n jarvis-wifi …` — one vetted command, no password, no TTY.
+
+Earlier the tools ran `sudo timeout N airodump-ng …`, but the sudo rule only
+listed the raw binaries, so `timeout` fell outside it and every run failed with
+"a terminal is required to read the password". A VM provisioned before the helper
+existed won't have it. Add it once, in two steps.
+
+On Windows, in the JARVIS folder (PowerShell), copy the installer into the VM with
+JARVIS's own key. The address and port are the ones in `security.vm` in
+`config.yaml`; these are the installer's defaults:
+
+```
+scp -i data\security\kali_id_ed25519 -P 2222 scripts\security_lab\install_wifi_helper.sh jarvis@127.0.0.1:
+```
+
+Then in the VM's own window, logged in as your Kali user (JARVIS's `jarvis` user
+cannot do this, by design):
+
+```
+sudo bash /home/jarvis/install_wifi_helper.sh
+```
+
+It installs the helper, replaces the old sudo rule with the one-command rule and
+checks it with `visudo`. Running it again is harmless. It changes nothing about
+which networks may be tested: that gate is on the Windows side.

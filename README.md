@@ -135,7 +135,11 @@ safe way to get there.
 It also learns **skills**: when a request works in two steps or more, the steps
 are saved (`data/skills.json`), and the next similar request is shown "a method
 that worked before". A later, shorter method replaces a longer one. Ask
-"what skills do you have?" to see them, or tell it to forget one.
+"what skills do you have?" to see them, or tell it to forget one. Two things are
+never saved as a skill: a reply such as "yes, go ahead" or "try again" (it is
+not a request, and its words would match the wrong things later), and the step
+that gives or withdraws permission to test a target in the security lab (that
+is yours to say each time).
 
 And it keeps a **diary** (`data/diary/YYYY-MM-DD.md`): every request, its
 answer, which brain answered and the steps taken, so "what did you do
@@ -231,10 +235,32 @@ python -m jarvis --wake     say "Hey Jarvis", then your request (experimental)
 python -m jarvis --speak    text chat, but it also answers out loud
 python -m jarvis --dry-run  shows what it would do without doing anything
 python -m jarvis --check    checks Ollama, models, memory and voice
+python -m jarvis --replay   runs your past requests again to measure the brain
 ```
 
 In chat: `/help`, `/remember <fact>`, `/memory <query>`, `/log`, `/new`,
 `/cloud <question>`, `/quit`.
+
+### Measuring a change
+
+A new model or setting is better only if it is better at what you ask. `--replay`
+takes your recent requests from the diary (40, or `--replay-cases N`; or your own
+list in `data/replay_cases.json`), sends each one to the brain that is set up
+now, and reports how many it answered, the time, the rounds, the tools it chose
+and what Claude charged:
+
+```
+python -m jarvis --replay --replay-out before.json        # before the change
+python -m jarvis --replay --replay-baseline before.json   # after it: what moved
+```
+
+No tool runs during a replay, so nothing is opened, sent, bought or deleted, and
+nothing is added to memory, the diary or the skills. That also sets its limit:
+"answered" means the brain reached a final answer without getting stuck, not
+that the job was done right, so compare two set-ups with it rather than reading
+one number alone. Close the dashboard first (both would share the model and the
+times would be off). With Claude as the brain the requests are sent to Claude
+and cost money, so it asks before it starts.
 
 Things to try:
 * "Open Chrome and go to github.com"
@@ -256,7 +282,8 @@ jarvis/
   dashboard/          the window: core.py (one conversation, one agent thread), server.py (local
                       web server), power.py (servers, sleep/wake), voice.py, apps.py (the Apps tab),
                       static/ (the page: index.html, apps.js, apps.css)
-  __main__.py         command line: text / voice / wake / check
+  replay.py           runs past requests again to measure a model or setting (--replay)
+  __main__.py         command line: text / voice / wake / check / replay
 config.example.yaml   copy to config.yaml
 docs/                 install, hardware, architecture, roadmap
 scripts/install.ps1   one-shot Windows setup
