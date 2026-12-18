@@ -113,7 +113,8 @@ document.addEventListener('keydown', e => {
 class Site(BaseHTTPRequestHandler):
     def do_GET(self):  # noqa: N802
         path = self.path.split("?")[0]
-        body = WORDS.read_bytes() if path == "/words.txt" else PAGES.get(path, "").encode()
+        # Read as text: a Windows clone can hold the list with CRLF line endings, and the page splits on "\n".
+        body = WORDS.read_text(encoding="utf-8").encode() if path == "/words.txt" else PAGES.get(path, "").encode()
         self.send_response(200 if body else 404)
         self.send_header("Content-Type", "text/plain" if path.endswith(".txt") else "text/html; charset=utf-8")
         self.end_headers()

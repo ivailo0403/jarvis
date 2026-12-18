@@ -1,0 +1,9 @@
+# Line endings that must stay the same whatever machine the repository is cloned on.
+# (Everything else is left to Git's own settings, as before.)
+
+# Shell scripts run inside the Kali lab VM, and bash stops at a Windows line ending.
+*.sh                              text eol=lf
+scripts/security_lab/jarvis-wifi  text eol=lf
+
+# The Wordle word list: one word a line, also handed to a web page as it is.
+jarvis/tools/words5.txt           text eol=lf
