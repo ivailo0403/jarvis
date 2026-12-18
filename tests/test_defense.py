@@ -357,6 +357,7 @@ def test_shells_are_marked_only_with_the_program_that_started_them(env):
     assert D._program({"Cmdline": f'{cmd} /d /s /c "x"', "Proc": cmd, "ParentCmdline": f'"{claude}" --type=x'}) == f"{cmd} <- {claude}"
     assert D._program({"Proc": cmd}, {"ParentImage": claude}) == f"{cmd} <- {claude}"
     assert D._program({"Proc": cmd}) == ""  # no parent known: can't be marked
+    assert D._program({"Proc": cmd}, {"ParentProcessName": claude}) == f"{cmd} <- {claude}"  # Security 4688 hits
     assert "ERROR" in D.defense_mark(env["ctx"], "normal", rule="Susp CmdLine", program=cmd)
     assert "won't alert" in D.defense_mark(env["ctx"], "normal", rule="Susp CmdLine", program=f"{cmd} <- {claude}")
     old = {"t": 1.0, "rule": "Other", "level": "medium", "channel": "", "event": 1, "record": 1, "details": "", "tactics": [],

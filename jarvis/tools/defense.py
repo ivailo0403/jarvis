@@ -466,7 +466,7 @@ def _program(details, extra=None) -> str:
     if Path(proc.replace("\\", "/")).name.lower() not in GENERIC:
         return proc
     extra = extra if isinstance(extra, dict) else {}
-    parent = next((str(src[k]).strip() for src in (details, extra) for k in ("ParentImage", "ParentProc")
+    parent = next((str(src[k]).strip() for src in (details, extra) for k in ("ParentImage", "ParentProc", "ParentProcessName")
                    if src.get(k) not in (None, "", "-")), "")
     parent = parent or next((_first_word(str(src[k])) for src in (details, extra) for k in ("ParentCmdline", "ParentCommandLine")
                              if src.get(k) not in (None, "", "-")), "")
