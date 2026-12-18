@@ -37,7 +37,7 @@ Everything runs on your own machine. No subscription, no data leaves the PC
 | Area | What works |
 |---|---|
 | Talk | Text chat; push-to-talk (hold **Right Ctrl** anywhere); spoken replies in a natural British voice (Kokoro bm_daniel, on the processor; Piper if its files are missing), and talking over him stops him; "Hey Jarvis" wake word (experimental) |
-| Brain | Swappable on the dashboard: **Local** (llama.cpp or Ollama, free and private), **Claude** (Opus 5.5, Sonnet 5.5 or Haiku 5.5, paid per use), or **Auto** (local first; Claude takes over a request when the local brain gets stuck). `/brain local|auto|claude` does the same in chat. |
+| Brain | Swappable on the dashboard: **Local** (llama.cpp or Ollama, free and private), **Cloud** (paid per use: Claude Opus 5.5, Sonnet 5.5 or Haiku 5.5 with a Claude key, or DeepSeek V4.1 Flash, DeepSeek V4 Pro or Claude Fable 5.2 with an OpenRouter key), or **Auto** (local first; the cloud brain takes over a request when the local brain gets stuck). `/brain local|auto|cloud` does the same in chat. |
 | Memory | Every conversation goes to OpenViking, which distils lasting memories (your preferences, habits, past tasks). Each turn, the relevant ones are pulled back in. `/remember`, `/memory` |
 | Files | List, read (also Word, PDF, Excel, PowerPoint, e-books), search by name, create, overwrite, append, move, delete (to Recycle Bin) |
 | Your documents | `search_documents` finds a passage in your own files by meaning, in English or Bulgarian ("the paint offer from the supplier" finds "Quotation... Vinyl Matt 89 EUR"). Reads Word, PDF, Excel, PowerPoint, OpenDocument, e-books, notes and text in `documents.folders` (Documents and Desktop) while JARVIS is idle; the index stays on this PC. Files named like passwords, passes, logins or keys are never read, nor files whose lines look like saved logins (whatever their name), and card numbers or codes in results are hidden. `documents_index` shows it, refreshes it, or adds a folder |
@@ -105,6 +105,40 @@ subscription; set a monthly spend limit there). Paste its API key on the
 dashboard under **Brain**: it is kept in `data/anthropic.key` for JARVIS
 alone, never shown again, and no tool can read it. With Claude, what you ask
 and the pages and files it reads for that request are sent to Anthropic.
+
+**OpenRouter** is a second way to a cloud brain: one account and one key for
+models from many makers. Under **Brain**, the model list has an OpenRouter
+group with three ready-made choices:
+
+| Model | What it is for | Price on OpenRouter, December 2026 (per million tokens in / out) |
+|---|---|---|
+| DeepSeek V4.1 Flash | everyday requests: quick, sees pictures | about $0.05 / $0.48 |
+| DeepSeek V4 Pro | harder requests; text only, so it is not shown screenshots | about $0.55 to $1.30 / $2 to $4, by provider |
+| Claude Fable 5.2 | the hardest jobs: first on the Artificial Analysis Intelligence Index that month | $8 / $40 |
+
+Prices change and differ by provider; each answer is logged with what
+OpenRouter actually charged. Pick one of them and the key field asks for the
+OpenRouter key (it starts with `sk-or-`). It is kept in `data/openrouter.key`
+the same way as the Claude key, and the dashboard says at once whether
+OpenRouter accepts it. Then:
+
+```powershell
+python -m jarvis --check-openrouter
+```
+
+asks every model one made-up question that needs a tool and prints whether it
+called the tool, used the answer, how long it took and what it cost (a few
+cents in all; the key itself is never printed). The local brain, Auto and the
+direct Claude brain work as before: Auto hands a stuck request to whichever
+cloud model is picked. With an OpenRouter model, what you ask and the pages
+and files read for it go to OpenRouter and on to the company that runs the
+model. More models: list their OpenRouter ids under `brain.openrouter.models`
+in `config.yaml` (see `config.example.yaml`).
+
+These models have no tool search of their own, so they are sent the tools
+that fit the request (up to `brain.openrouter.tool_tokens` of descriptions,
+24,000 by default) and ask for the others with `more_tools`, the way the
+local brain does.
 
 ### Why it doesn't go round in circles
 
@@ -322,7 +356,7 @@ jarvis/
   agent.py            the loop: memory → brain → guarded tools → memory
   planner.py          the saved task list for jobs with several steps (data/plan.json)
   services.py         starts the model / embedding / memory servers when needed
-  brain/              base.py (interface), ollama.py, claude.py
+  brain/              base.py (interface), ollama.py, openai_compat.py, claude.py, openrouter.py
   memory/             base.py (interface), openviking_store.py, local.py (fallback)
   lessons.py          what went wrong, and lessons that become rules only after your yes
   tools/              registry.py, guard.py (safety), files, apps, shell, control, system

@@ -22,7 +22,7 @@ These are interfaces so parts can be swapped without touching the rest:
 
 | Seam | Interface | Today | Later |
 |---|---|---|---|
-| Brain | `brain/base.py: Brain.chat(messages, tools) -> BrainReply` | Ollama, Claude | auto-escalation (local tries, cloud takes over when stuck), a vision model for the screen |
+| Brain | `brain/base.py: Brain.chat(messages, tools) -> BrainReply` | Ollama, llama.cpp, Claude, OpenRouter | auto-escalation (local tries, cloud takes over when stuck), a vision model for the screen |
 | Memory | `memory/base.py: recall / record / remember / commit` | OpenViking, SQLite fallback | learned skills, resources (your documents indexed) |
 | Tools | `tools/registry.py: Tool(name, schema, func, risk)` | files, apps, shell, control, system | browser automation, Agent OS, email/calendar, security lab |
 

@@ -1,10 +1,11 @@
-"""Speed and cost: how long each answer took, how many tokens it used and what Claude charged for it.
+"""Speed and cost: how long each answer took, how many tokens it used and what the cloud brain charged for it.
 
 Every request leaves one line in data/usage.jsonl: when, which brain, how many rounds and tool steps,
-seconds in total and in the brain, tokens read and written (and read again from Claude's cache), the
+seconds in total and in the brain, tokens read and written (and read again from the provider's cache), the
 cost in US dollars, and how much the output shrinking saved. The question itself is not written here
-(the diary has it). Costs are estimates from Anthropic's published prices per million tokens; the
-local model costs nothing.
+(the diary has it). Claude's costs are estimates from Anthropic's published prices per million tokens;
+OpenRouter says what it charged with every answer, and that figure is used as it is; the local model
+costs nothing.
 """
 
 from __future__ import annotations
@@ -34,7 +35,10 @@ PRICES = {
 }
 NAMES = {"claude-fable-5-2": "Claude Fable 5.2", "claude-opus-5-5": "Claude Opus 5.5", "claude-opus-5": "Claude Opus 5",
          "claude-opus-4-8": "Claude Opus 4.8", "claude-sonnet-5-5": "Claude Sonnet 5.5", "claude-sonnet-5": "Claude Sonnet 5",
-         "claude-haiku-5-5": "Claude Haiku 5.5"}
+         "claude-haiku-5-5": "Claude Haiku 5.5",
+         # through OpenRouter (brain/openrouter.py)
+         "deepseek/deepseek-v4.1-flash": "DeepSeek V4.1 Flash", "deepseek/deepseek-v4-pro-0813": "DeepSeek V4 Pro",
+         "anthropic/claude-fable-5.2": "Claude Fable 5.2 (OpenRouter)"}
 PERIODS = {"today": "Today", "7d": "Last 7 days", "30d": "Last 30 days", "month": "This month"}
 MAX_BYTES = 5_000_000  # then the file starts again (the old one kept as usage.old.jsonl)
 
@@ -47,6 +51,12 @@ def price_of(model: str) -> tuple[float, float, float] | None:
         if model.startswith(name):
             return PRICES[name]
     return None
+
+
+def name_of(model: str, paid: bool = False) -> str:
+    """What a model is called in reports. A model nobody was charged for and no price list knows is the local one."""
+    model = model or ""
+    return NAMES.get(model) or (model if model and (paid or price_of(model)) else "Local model")
 
 
 def cost(model: str, inp: int, out: int, cache_read: int = 0, cache_write: int = 0) -> float:
@@ -68,6 +78,7 @@ class Meter:
         self.tool_s = 0.0
         self.tokens = {"in": 0, "out": 0, "cache_read": 0, "cache_write": 0}
         self.cost = 0.0
+        self.cloud = False  # a cloud brain answered at least one round
         self.models: dict[str, int] = defaultdict(int)
         self.tps: list[float] = []
         self.shrunk = [0, 0]  # characters before and after shrinking tool output
@@ -81,8 +92,12 @@ class Meter:
         for k in self.tokens:
             self.tokens[k] += int(u.get(k) or 0)
         if u.get("cloud"):
-            self.cost += cost(model, int(u.get("in") or 0), int(u.get("out") or 0), int(u.get("cache_read") or 0),
-                              int(u.get("cache_write") or 0))
+            self.cloud = True
+            if isinstance(u.get("cost"), (int, float)):  # the provider's own figure (OpenRouter)
+                self.cost += float(u["cost"])
+            else:
+                self.cost += cost(model, int(u.get("in") or 0), int(u.get("out") or 0), int(u.get("cache_read") or 0),
+                                  int(u.get("cache_write") or 0))
         if u.get("tps"):
             self.tps.append(float(u["tps"]))
 
@@ -100,6 +115,8 @@ class Meter:
                "cost": round(self.cost, 6), "saved": max(0, self.shrunk[0] - self.shrunk[1])}
         if self.tps:
             rec["tps"] = round(statistics.mean(self.tps), 1)
+        if self.cloud:
+            rec["cloud"] = True
         return rec
 
 
@@ -154,7 +171,7 @@ class UsageLog:
                 days[day]["requests"] += 1
                 days[day]["cost"] += float(r.get("cost") or 0)
             key = r.get("model") or r.get("brain") or "local"
-            b = by_brain.setdefault(key, {"name": NAMES.get(key, key if price_of(key) else "Local model"), "requests": 0,
+            b = by_brain.setdefault(key, {"name": name_of(key, bool(r.get("cloud"))), "requests": 0,
                                           "seconds": [], "in": 0, "out": 0, "cache_read": 0, "cost": 0.0, "tps": []})
             b["requests"] += 1
             b["seconds"].append(float(r.get("seconds") or 0))
@@ -182,7 +199,7 @@ class UsageLog:
             "brains": brains, "by_day": [dict(d, cost=round(d["cost"], 4)) for d in days.values()],
             "slowest": [{"ts": r["ts"], "seconds": r.get("seconds"), "rounds": r.get("rounds"), "tools": r.get("tools"),
                          "brain_s": r.get("brain_s"), "tool_s": r.get("tool_s"),
-                         "name": NAMES.get(r.get("model", ""), "Local model" if not price_of(r.get("model", "")) else r.get("model"))}
+                         "name": name_of(r.get("model", ""), bool(r.get("cloud")))}
                         for r in slow],
         }
 
@@ -195,12 +212,16 @@ def dollars(x: float) -> str:
     return f"${x:,.2f}"
 
 
+def _only_claude(rep: dict[str, Any]) -> bool:
+    return not any(b.get("cost") and "/" in str(b.get("model", "")) for b in rep.get("brains") or [])
+
+
 def summary(rep: dict[str, Any]) -> str:
     if not rep["requests"]:
         return f"No requests {rep['label'].lower()} yet."
     lines = [f"{rep['label']}: {rep['requests']} request{'s' if rep['requests'] != 1 else ''}, "
              f"half answered within {rep['median_s']} s and 9 in 10 within {rep['p90_s']} s. "
-             f"Claude cost about {dollars(rep['cost'])}."]
+             f"{'Claude' if _only_claude(rep) else 'The cloud brains'} cost about {dollars(rep['cost'])}."]
     for b in rep["brains"]:
         bit = f"{b['name']}: {b['requests']} request{'s' if b['requests'] != 1 else ''}, typically {b['median_s']} s"
         if b["cost"]:
@@ -220,6 +241,6 @@ def register(reg: Any, log: UsageLog) -> None:
         return summary(log.report(period))
 
     reg.add(Tool("usage_report",
-                 "How fast JARVIS has been answering and what the Claude brain has cost: requests, typical and slow "
-                 "answer times, tokens and dollars per brain. period: today, 7d (default), 30d or month.",
+                 "How fast JARVIS has been answering and what the cloud brain (Claude, OpenRouter) has cost: requests, "
+                 "typical and slow answer times, tokens and dollars per brain. period: today, 7d (default), 30d or month.",
                  params([], period={"type": "string", "enum": list(PERIODS)}), usage_report))

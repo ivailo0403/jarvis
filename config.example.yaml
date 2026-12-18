@@ -46,8 +46,10 @@ brain:
       temperature: 0.4
   # Which brain answers. Switch it any time on the dashboard (Brain) or with /brain.
   #   local  - free and private, on your graphics card
-  #   auto   - local first; Claude takes over a request when the local brain gets stuck
-  #   claude - Claude answers everything (paid per use, what you ask is sent to Anthropic)
+  #   auto   - local first; the cloud brain takes over a request when the local brain gets stuck
+  #   claude - the cloud brain answers everything (paid per use; what you ask is sent to its provider).
+  #            The dashboard calls this one Cloud. The cloud brain is the model picked there: a Claude
+  #            model with your Claude key, or one of the OpenRouter models below with your OpenRouter key.
   mode: local
   cloud:
     # Claude needs an account at platform.claude.com with credit (separate from a Claude chat
@@ -58,6 +60,23 @@ brain:
     # Plug-in tools (Windows-MCP, Concat...) load only when Claude's tool search finds them, so a
     # request doesn't pay to send ~50,000 tokens of schemas it won't use. false: send everything.
     tool_search: true
+  openrouter:
+    # One OpenRouter key (openrouter.ai, Keys) reaches models from many makers; it bills your OpenRouter
+    # credit. Pick an OpenRouter model on the dashboard under Brain and paste the key there: it is kept
+    # in data/openrouter.key for JARVIS alone. Never put the key in this file.
+    # Ready-made choices: DeepSeek V4.1 Flash (quick and cheap), DeepSeek V4 Pro (stronger, text only)
+    # and Claude Fable 5.2 (the strongest, and by far the dearest).
+    # python -m jarvis --check-openrouter tries the key and each model with one small paid question.
+    enabled: true
+    max_tokens: 16000        # the longest answer, the model's thinking included
+    effort: ""               # "" = each model's own (Flash: low, the others: medium), or low | medium | high
+    tool_tokens: 24000       # how much of each request may be tool descriptions; the rest load on demand
+    # provider: {data_collection: deny}   # OpenRouter's routing preferences, passed on as they are.
+    #                                       This one skips providers that keep what you send; a model
+    #                                       left without any provider then answers with an error.
+    # models:                              # more choices for the picker, by OpenRouter model id
+    #   google/gemini-4-neon: Gemini 4 Neon
+    #   some-maker/some-model: {label: Some Model, vision: true, effort: low}
 
 memory:
   backend: openviking     # openviking | local

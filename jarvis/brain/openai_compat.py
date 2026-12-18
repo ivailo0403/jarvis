@@ -12,7 +12,7 @@ import json
 import logging
 import re
 import uuid
-from typing import Any
+from typing import Any, Callable
 
 import httpx
 
@@ -25,10 +25,13 @@ log = logging.getLogger(__name__)
 PROBE = ToolSpec("zz_warm_probe", "Probe.", {"type": "object", "properties": {}})
 
 
-def to_openai_messages(messages: list[dict[str, Any]], vision: bool = False) -> list[dict[str, Any]]:
+def to_openai_messages(messages: list[dict[str, Any]], vision: bool = False,
+                       extra: Callable[[dict[str, Any]], dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     """Neutral messages to the OpenAI wire format. Tool results can't hold pictures there, so a
     picture goes in a user message right after the run of tool results it belongs to (llama-server
-    with --mmproj reads image_url data URLs); without vision the tool result says it wasn't shown."""
+    with --mmproj reads image_url data URLs); without vision the tool result says it wasn't shown.
+    `extra` may add fields of the backend's own to a tool-call step (OpenRouter: the reasoning that
+    came with it)."""
     out: list[dict[str, Any]] = []
     pics: list[dict[str, Any]] = []
 
@@ -51,6 +54,8 @@ def to_openai_messages(messages: list[dict[str, Any]], vision: bool = False) -> 
                     for tc in m["tool_calls"]
                 ],
             })
+            if extra is not None:
+                out[-1].update(extra(m))
         elif role == "tool":
             content = m["content"]
             img = m.get("image")
