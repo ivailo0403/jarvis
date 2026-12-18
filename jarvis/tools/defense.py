@@ -630,7 +630,9 @@ class Marks:
         return {"normal": list(d.get("normal") or []), "dismissed": dict(d.get("dismissed") or {})}
 
     def normal(self) -> set[tuple[str, str]]:
-        return {(m["rule"], m["proc"].lower()) for m in self.load()["normal"] if m.get("rule") and m.get("proc")}
+        # a bare shell (marked before marks needed the parent program) is too broad: ignored, so its rule alerts again
+        return {(m["rule"], m["proc"].lower()) for m in self.load()["normal"]
+                if m.get("rule") and m.get("proc") and markable(str(m["proc"]))}
 
     def apply(self, items: list[dict]) -> None:
         """Dismissed incidents drop to low (a later occurrence brings them back); every incident gets its key."""

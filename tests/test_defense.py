@@ -362,3 +362,9 @@ def test_shells_are_marked_only_with_the_program_that_started_them(env):
     old = {"t": 1.0, "rule": "Other", "level": "medium", "channel": "", "event": 1, "record": 1, "details": "", "tactics": [],
            "rule_id": "", "proc": cmd}  # stored by an older version
     assert D.sigma_incidents([old])[0]["proc"] == ""  # no Mark normal button for it
+
+
+def test_old_marks_on_a_bare_shell_are_ignored(env):
+    D._save(D.Marks(env["ctx"]).path, {"normal": [{"rule": "Susp CmdLine", "proc": r"C:\WINDOWS\system32\cmd.exe"},
+                                                  {"rule": "Shellcode", "proc": r"C:\Program Files\Vendor\svc.exe"}]})
+    assert D.Marks(env["ctx"]).normal() == {("Shellcode", r"c:\program files\vendor\svc.exe")}
