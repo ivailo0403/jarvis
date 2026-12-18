@@ -31,6 +31,9 @@ class ToolSpec:
     name: str
     description: str
     parameters: dict[str, Any]
+    # Claude only: leave the schema out of the prompt until Claude's tool search finds it (see
+    # toolpick.for_claude). Other brains ignore it.
+    defer: bool = False
 
 
 @dataclass

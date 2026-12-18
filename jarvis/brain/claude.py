@@ -36,6 +36,11 @@ FALLBACK_BETA = "server-side-fallback-2026-07-01"
 # shortened) instead of failing with a 400.
 BINDING_BETA = "thinking-binding-controls-2026-08-01"
 STEP_TYPES = {"thinking", "redacted_thinking", "tool_use"}
+# Claude's tool search: tools marked `defer` (toolpick.for_claude) are sent with defer_loading, and Claude finds and
+# loads the ones a request needs with this server-side search over tool names and descriptions.
+SEARCH_TOOL = {"type": "tool_search_tool_bm25_20251119", "name": "tool_search_tool_bm25"}
+SEARCH_BLOCKS = {"server_tool_use", "tool_search_tool_result"}
+RESUMES = 4  # a server-side step (the search) can pause a turn; it is resumed this many times at most
 
 
 def to_claude(messages: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
@@ -96,11 +101,13 @@ class ClaudeBrain:
     vision = True
 
     def __init__(self, model: str = DEFAULT_MODEL, max_tokens: int = 16000, effort: str = "medium",
-                 key_file: Path | None = None):
+                 key_file: Path | None = None, tool_search: bool = True):
         self.model = model if model in MODELS else DEFAULT_MODEL
         self.max_tokens = max_tokens
         self.effort = effort
         self.key_file = key_file
+        # Off by config, or after Claude refused it once: then every tool is sent loaded, as before.
+        self.tool_search = tool_search
         self._client = None
         self._client_key: str | None = None
 
@@ -136,8 +143,9 @@ class ClaudeBrain:
             kwargs: dict[str, Any] = {"model": self.model, "messages": msgs}
             if system:
                 kwargs["system"] = system
-            if tools:
-                kwargs["tools"] = [{"name": t.name, "description": t.description, "input_schema": t.parameters} for t in tools]
+            loaded = [t for t in tools if not getattr(t, "defer", False)]  # the counter takes no server tools
+            if loaded:
+                kwargs["tools"] = _tool_list(loaded, search=False)
             self._get().messages.count_tokens(**kwargs)
             return True
         except Exception as e:
@@ -160,36 +168,112 @@ class ClaudeBrain:
             kwargs["fallbacks"] = "default"
         if system:
             kwargs["system"] = system
+        search = self.tool_search and any(getattr(t, "defer", False) for t in tools)
         if tools:
-            kwargs["tools"] = [
-                {"name": t.name, "description": t.description, "input_schema": t.parameters} for t in tools
-            ]
+            kwargs["tools"] = _tool_list(tools, search)
         try:
-            resp = self._get().beta.messages.create(betas=betas, **kwargs)
-        except BrainError:
-            raise
-        except Exception as e:  # network, sign-in, credit, rate limit
-            raise BrainError(f"Claude API error: {_short(e)}") from e
-        usage = _usage(resp, self.model)
-        if resp.stop_reason == "refusal":
+            resps = self._send(betas, kwargs, searching=search)
+        except _SearchRefused as e:
+            # Claude's API turned the tool search down (not on this account or endpoint): send every tool
+            # loaded from now on, as before, and drop earlier search steps it would no longer accept.
+            log.warning("Claude tool search refused, sending every tool from now on: %s", e)
+            self.tool_search = False
+            kwargs["tools"] = _tool_list(tools, search=False)
+            kwargs["messages"] = _without_search(kwargs["messages"])
+            resps = self._send(betas, kwargs, searching=False)
+        usage = _usage(resps, self.model)
+        if resps[-1].stop_reason == "refusal":
             return BrainReply(text="Claude declined to help with that one.", usage=usage)
         text, calls, raw = [], [], []
-        for block in resp.content:
-            raw.append(block.to_dict(mode="json") if hasattr(block, "to_dict") else dict(block))
-            if block.type == "text":
-                text.append(block.text)
-            elif block.type == "tool_use":
-                calls.append(ToolCall(id=block.id, name=block.name, arguments=dict(block.input or {})))
+        for resp in resps:
+            for block in resp.content:
+                raw.append(_as_dict(block))
+                if block.type == "text":
+                    text.append(block.text)
+                elif block.type == "tool_use":
+                    calls.append(ToolCall(id=block.id, name=block.name, arguments=dict(block.input or {})))
         return BrainReply(text="\n".join(text).strip(), tool_calls=calls, raw=_echo(raw), usage=usage)
 
+    def _send(self, betas: list[str], kwargs: dict[str, Any], searching: bool) -> list[Any]:
+        """One answer: the response, plus the parts before it when a server-side step paused the turn (each
+        paused part is sent back unchanged and the server carries on where it stopped)."""
+        resps: list[Any] = []
+        msgs = kwargs["messages"]
+        for _ in range(RESUMES + 1):
+            try:
+                resp = self._get().beta.messages.create(betas=betas, **{**kwargs, "messages": msgs})
+            except BrainError:
+                raise
+            except Exception as e:  # network, sign-in, credit, rate limit
+                if searching and _about_search(e):
+                    raise _SearchRefused(_short(e)) from e
+                raise BrainError(f"Claude API error: {_short(e)}") from e
+            resps.append(resp)
+            if getattr(resp, "stop_reason", None) != "pause_turn":
+                return resps
+            msgs = msgs + [{"role": "assistant", "content": [_as_dict(b) for b in resp.content]}]
+        return resps  # still paused after the resumes: use what it gave
 
-def _usage(resp: Any, model: str) -> dict[str, Any]:
-    """Tokens as Claude counted them, for the meter (the model that answered: a fallback may differ)."""
-    u = getattr(resp, "usage", None)
-    n = lambda name: int(getattr(u, name, 0) or 0) if u is not None else 0  # noqa: E731
-    return {"model": str(getattr(resp, "model", "") or model), "cloud": True, "in": n("input_tokens"),
-            "out": n("output_tokens"), "cache_read": n("cache_read_input_tokens"),
-            "cache_write": n("cache_creation_input_tokens")}
+
+def _tool_list(tools: list[ToolSpec], search: bool) -> list[dict[str, Any]]:
+    """Tools in Claude's format. With `search`, tools marked defer are sent with defer_loading (Claude loads them
+    through its tool search, added last); without, every tool is sent loaded."""
+    out = []
+    for t in tools:
+        d: dict[str, Any] = {"name": t.name, "description": t.description, "input_schema": t.parameters}
+        if search and getattr(t, "defer", False):
+            d["defer_loading"] = True
+        out.append(d)
+    if search:
+        out.append(dict(SEARCH_TOOL))
+    return out
+
+
+class _SearchRefused(Exception):
+    """Claude's API turned down the tool search request (see ClaudeBrain.chat)."""
+
+
+def _about_search(e: Exception) -> bool:
+    """A 400 about the tool search or deferred tools, rather than about the conversation itself."""
+    if getattr(e, "status_code", None) != 400:
+        return False
+    msg = str(e).lower()
+    return any(w in msg for w in ("defer_loading", "tool_search", "tool search", "tool_reference"))
+
+
+def _without_search(msgs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The conversation minus earlier tool-search steps, for a request sent without the search tool."""
+    out = []
+    for m in msgs:
+        blocks = m.get("content")
+        if m.get("role") == "assistant" and isinstance(blocks, list):
+            kept = [b for b in blocks if not (isinstance(b, dict) and b.get("type") in SEARCH_BLOCKS)]
+            if not kept:
+                continue
+            m = {**m, "content": kept}
+        out.append(m)
+    return out
+
+
+def _as_dict(block: Any) -> dict[str, Any]:
+    return block.to_dict(mode="json") if hasattr(block, "to_dict") else dict(block)
+
+
+def _usage(resps: Any, model: str) -> dict[str, Any]:
+    """Tokens as Claude counted them, for the meter (the model that answered: a fallback may differ). A turn that
+    paused and resumed counts all its parts."""
+    if not isinstance(resps, list):
+        resps = [resps]
+    total = {"in": 0, "out": 0, "cache_read": 0, "cache_write": 0}
+    for resp in resps:
+        u = getattr(resp, "usage", None)
+        n = lambda name: int(getattr(u, name, 0) or 0) if u is not None else 0  # noqa: E731
+        total["in"] += n("input_tokens")
+        total["out"] += n("output_tokens")
+        total["cache_read"] += n("cache_read_input_tokens")
+        total["cache_write"] += n("cache_creation_input_tokens")
+    last = resps[-1] if resps else None
+    return {"model": str(getattr(last, "model", "") or model), "cloud": True, **total}
 
 
 def _short(e: Exception) -> str:

@@ -58,7 +58,8 @@ def build_brains(cfg: dict) -> tuple[Brain, Brain | None]:
 
     c = b.get("cloud") or {}
     cloud = ClaudeBrain(model=c.get("model", "claude-opus-5-5"), max_tokens=int(c.get("max_tokens", 16000)),
-                        effort=c.get("effort", "medium"), key_file=_data_dir(cfg) / "anthropic.key")
+                        effort=c.get("effort", "medium"), key_file=_data_dir(cfg) / "anthropic.key",
+                        tool_search=bool(c.get("tool_search", True)))
     return primary, cloud
 
 
