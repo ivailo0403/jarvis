@@ -127,6 +127,22 @@ def find_repo(ctx: ToolContext, repo: str) -> Path:
     return found
 
 
+def _drop(root: Path, folder: str | Path, branch: str = "") -> str:
+    """Remove a job's folder and, if given, its local branch. Returns "" or what went wrong.
+    Windows can hold a folder for a moment after the program in it has ended, so this tries a few times."""
+    out = ""
+    for wait in (0, 0.3, 0.6, 1.2, 2.4):
+        time.sleep(wait)
+        code, out = _git(root, "worktree", "remove", "--force", str(folder))
+        if not code or not Path(folder).exists():
+            out = ""
+            break
+    if not out and branch:
+        _git(root, "worktree", "prune")
+        _git(root, "branch", "-D", branch)
+    return out
+
+
 def _slug(text: str) -> str:
     words = re.findall(r"[a-z0-9]+", text.lower())[:6]
     return "-".join(words)[:40].strip("-") or "job"
@@ -399,8 +415,7 @@ def code_task(ctx: ToolContext, repo: str, goal: str) -> str:
         changed = _git(folder, "diff", "--shortstat", base, "HEAD")[1].strip()
         job["seconds"] = time.monotonic() - began
         if not changed:
-            _git(root, "worktree", "remove", "--force", str(folder))
-            _git(root, "branch", "-D", branch)
+            _drop(root, folder, branch)
             made = False
             job["state"] = "stopped" if why else "failed" if job.get("why") else "nothing changed"
             return _report(store(ctx).save(job))
@@ -419,8 +434,7 @@ def code_task(ctx: ToolContext, repo: str, goal: str) -> str:
             if goal_file is not None:
                 goal_file.unlink(missing_ok=True)
             if made and root is not None and folder is not None:  # something broke half-way: leave nothing behind
-                _git(root, "worktree", "remove", "--force", str(folder))
-                _git(root, "branch", "-D", branch)
+                _drop(root, folder, branch)
         except (CodeError, OSError):
             pass
         _BUSY.release()
@@ -494,10 +508,11 @@ def code_jobs(ctx: ToolContext, action: str = "list", job: int | None = None) ->
         try:
             root = Path(found["repo"])
             if found.get("folder") and Path(found["folder"]).exists():
-                code, out = _git(root, "worktree", "remove", "--force", found["folder"])
-                if code:
-                    return f"ERROR: I couldn't remove {found['folder']}: {out[-300:]}"
+                wrong = _drop(root, found["folder"])
+                if wrong:
+                    return f"ERROR: I couldn't remove {found['folder']}: {wrong[-300:]}"
             if found.get("branch"):
+                _git(root, "worktree", "prune")
                 _git(root, "branch", "-D", found["branch"])
             kept = " The branch you published stays on the git host." if found.get("published") else ""
             found.update(state="discarded", branch="", folder="")
