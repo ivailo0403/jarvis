@@ -146,9 +146,15 @@ on Windows itself (not in the Kali VM), with its agents inside Strix's own Docke
 Docker Desktop must be running.
 
 - **Targets.** A folder of your own code (inside JARVIS's allowed folders) or a git repository
-  URL is reviewed as code. Any other URL, host or IP is a live target and goes through the same
-  authorization gate as nmap and sqlmap: authorize it first (kind `web`). Every live run is logged.
-- **Asking first.** `strix_scan` always shows Allow / Refuse before it starts.
+  URL is reviewed as code, with no authorization needed. Any other URL, host or IP is a live
+  target. Unlike nmap and sqlmap, Strix does not need a separate `authorize_target` step: the one
+  Allow / Refuse prompt on the scan *is* the authorization. The prompt names the target and says
+  that approving it authorizes security testing of that target and adds it to your authorized list,
+  so approve only for a site or server you own or have written permission to test. A target you
+  already authorized just reuses its grant. Every live run is logged, and you can revoke a target
+  on the Security lab screen like any other.
+- **Asking first.** `strix_scan` always shows Allow / Refuse before it starts, and can never be
+  auto-approved.
 - **Setup.** Install Strix yourself (its own installer, or `pipx install strix-agent`), then in
   `config.yaml` set `strix.command` to its `strix.exe`.
 - **AI model.** Pick it on the Strix screen, or tell JARVIS ("use DeepSeek V4 Pro for Strix"); the

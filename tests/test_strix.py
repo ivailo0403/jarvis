@@ -73,22 +73,35 @@ def test_scan_of_own_code_folder(tmp_path, monkeypatch):
     assert "Two issues" in strix.report(ctx) and "demo-run" in strix.list_runs(ctx)
 
 
-def test_folder_outside_roots_and_web_without_grant_are_blocked(tmp_path, monkeypatch):
+def test_folder_outside_roots_is_blocked(tmp_path, monkeypatch):
     monkeypatch.delenv("LLM_API_KEY", raising=False)
     ctx = make(tmp_path)
     (tmp_path / "elsewhere").mkdir()
     assert strix.scan(ctx, str(tmp_path / "elsewhere")).startswith("BLOCKED")
-    assert strix.scan(ctx, "https://shop.example.com").startswith("BLOCKED")
     assert not (tmp_path / "data" / "strix" / "strix_runs").exists()
 
 
-def test_web_target_with_grant_runs_and_is_logged(tmp_path, monkeypatch):
+def test_web_scan_authorizes_the_target_and_is_logged(tmp_path, monkeypatch):
+    # Approving the scan (reaching scan()) authorizes the target: no separate authorize_target step.
     monkeypatch.delenv("LLM_API_KEY", raising=False)
     ctx = make(tmp_path)
-    A.store(ctx).grant("web", "shop.example.com", "written-permission", permission_ref="test contract")
+    assert A.store(ctx).find("web", "shop.example.com") is None
     assert "2 finding(s)" in strix.scan(ctx, "https://shop.example.com")
+    g = A.store(ctx).find("web", "shop.example.com")
+    assert g is not None and g.basis == "written-permission"  # a public host: recorded as permission-based
+    # It persisted to the authorized list (a fresh store reads it back from disk).
+    assert A.Authz(tmp_path / "data").find("web", "shop.example.com") is not None
     log = (tmp_path / "data" / "security" / "audit.jsonl").read_text()
     assert '"tool": "strix"' in log and "sk-test-123" not in log
+
+
+def test_web_scan_reuses_an_existing_grant(tmp_path, monkeypatch):
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
+    ctx = make(tmp_path)
+    made = A.store(ctx).grant("web", "shop.example.com", "written-permission", permission_ref="test contract")
+    assert "2 finding(s)" in strix.scan(ctx, "https://shop.example.com")
+    g = A.store(ctx).find("web", "shop.example.com")
+    assert g.id == made.id and g.permission_ref == "test contract"
 
 
 def test_not_set_up(tmp_path, monkeypatch):
