@@ -18,6 +18,14 @@ if (-not $admin) { Write-Host "Run this in PowerShell opened with 'Run as admini
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $root = 'C:\ProgramData\JarvisDefense'
 New-Item -ItemType Directory -Force $root | Out-Null
+# Runs a program and returns its output as text. Windows PowerShell turns anything a program writes to stderr
+# (Sysmon prints its banner there) into an error, which 'Stop' would make fatal; here it is just text.
+# The exit code stays in $LASTEXITCODE.
+function Invoke-Native([string]$Exe, [string[]]$ArgList) {
+  $ErrorActionPreference = 'Continue'
+  & $Exe @ArgList 2>&1 | ForEach-Object { "$_" }
+}
+
 # The basic setup first (firewall log, its read access, Event Log Readers). Running it again is harmless.
 & (Join-Path $PSScriptRoot 'setup_defense.ps1') -User $User -Inner
 $ErrorActionPreference = 'Stop'
@@ -53,11 +61,11 @@ try {
 [xml](Get-Content "$root\sysmonconfig.xml" -Raw) | Out-Null   # must be valid XML
 Copy-Item $exe "$root\Sysmon64.exe" -Force
 if (Get-Service Sysmon64 -ErrorAction SilentlyContinue) {
-  $out = & "$root\Sysmon64.exe" -c "$root\sysmonconfig.xml" 2>&1
+  $out = Invoke-Native "$root\Sysmon64.exe" @("-c", "$root\sysmonconfig.xml")
   if ($LASTEXITCODE) { Write-Host "Sysmon refused the config:" -ForegroundColor Red; $out | Select-Object -Last 5 | Write-Host; exit 1 }
   Write-Host "Sysmon: config updated" -ForegroundColor Green
 } else {
-  $out = & "$root\Sysmon64.exe" -accepteula -i "$root\sysmonconfig.xml" 2>&1
+  $out = Invoke-Native "$root\Sysmon64.exe" @("-accepteula", "-i", "$root\sysmonconfig.xml")
   if ($LASTEXITCODE -or -not (Get-Service Sysmon64 -ErrorAction SilentlyContinue)) {
     Write-Host "Sysmon didn't install:" -ForegroundColor Red; $out | Select-Object -Last 5 | Write-Host; exit 1 }
   Write-Host "Sysmon: installed and running" -ForegroundColor Green
@@ -76,7 +84,7 @@ if (Test-Path $hb) { Remove-Item $hb -Recurse -Force }
 Expand-Archive "$tmp\hayabusa.zip" $hb -Force
 $hexe = Get-ChildItem $hb -Filter 'hayabusa*.exe' -Recurse | Where-Object { $_.Name -notmatch 'live-response' } | Select-Object -First 1
 if ($hexe.DirectoryName -ne $hb) { Get-ChildItem $hexe.DirectoryName | Move-Item -Destination $hb -Force; $hexe = Get-Item (Join-Path $hb $hexe.Name) }
-Push-Location $hb; & $hexe.FullName update-rules 2>&1 | Out-Null; Pop-Location
+Push-Location $hb; Invoke-Native $hexe.FullName @("update-rules") | Out-Null; Pop-Location
 icacls $hb /grant "${User}:(OI)(CI)RX" | Out-Null
 Write-Host "Hayabusa $($rel.tag_name): installed with fresh Sigma rules" -ForegroundColor Green
 
