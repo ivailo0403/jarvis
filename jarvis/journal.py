@@ -32,6 +32,39 @@ def words(text: str) -> set[str]:
     return {w for w in (x.lower() for x in WORD.findall(text or "")) if w not in STOP and len(w) > 1}
 
 
+# A saved skill is matched to future requests by the words of its `ask`, so a conversational reply
+# makes a bad skill: "try again", "yes i have everything i think" and "open it for me please" were
+# all stored (each continued a job, so each had steps), and their words then pulled unrelated steps
+# into new requests. Two checks keep them out. An ask that opens with an answer word replies to
+# something said before; "please", "ok" or "right" in front of a request do not, so they are not
+# in that list. And whatever is asked must have two words that carry meaning once filler is gone.
+ANSWER_OPENERS = set("""yes yeah yep yup no nope nah sure thanks thank ta correct exactly absolutely
+definitely maybe cheers""".split())
+FILLER = set("""try again retry redo continue ahead stop wait hold done thanks thank sure fine good great
+maybe think actually really still correct right perfect cool nice yeah yep nope nah lovely cheers well
+alright hmm um uh""".split())
+
+
+def is_task(ask: str) -> bool:
+    """True if `ask` reads like a request worth keeping as a skill, not a reply or a fragment."""
+    toks = [x.lower() for x in WORD.findall(ask or "")]
+    if not toks or toks[0] in ANSWER_OPENERS:
+        return False
+    return len(words(ask) - FILLER) >= 2
+
+
+# Saying a target may be tested, or taking that back, is the user's decision each time it is made.
+# It is never part of a remembered method: a skill once held authorize_target(...) with a WiFi
+# name speech recognition had misheard, ready to be offered again. The lab tools say what is
+# missing when a target has no permission, so a method does not need the step either.
+CONSENT_STEPS = ("authorize_target(", "revoke_authorization(")
+
+
+def method(steps: list[str]) -> list[str]:
+    """The steps worth remembering: everything but giving or withdrawing permission."""
+    return [s for s in steps if not s.startswith(CONSENT_STEPS)]
+
+
 def step_text(name: str, args: dict[str, Any]) -> str:
     parts = []
     for k, v in args.items():
@@ -109,6 +142,27 @@ class Skills:
             self.items: list[dict[str, Any]] = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             self.items = []
+        if not isinstance(self.items, list):
+            self.items = []
+        self._tidy()
+
+    def _tidy(self) -> None:
+        """Bring skills saved by older versions up to today's rules, once, when any break them:
+        drop chat fragments (see is_task) and permission steps (see method). The file as it was
+        stays next to it as skills.json.bak."""
+        kept = []
+        for s in self.items:
+            steps = method(s.get("steps") or []) if isinstance(s, dict) else []
+            if len(steps) >= 2 and is_task(s.get("ask", "")):
+                kept.append(s if len(steps) == len(s["steps"]) else {**s, "steps": steps})
+        if kept == self.items:
+            return
+        self.items = kept
+        try:
+            self.path.with_suffix(self.path.suffix + ".bak").write_bytes(self.path.read_bytes())
+            self.save()
+        except OSError:
+            pass
 
     def save(self) -> None:
         _write(self.path, json.dumps(self.items, ensure_ascii=False, indent=1))
@@ -125,7 +179,8 @@ class Skills:
     def learn(self, ask: str, steps: list[str], brain: str = "") -> dict[str, Any] | None:
         """Keep the method of a request that worked (two steps or more). A request like an earlier
         one updates it, keeping the shorter method."""
-        if len(steps) < 2:
+        steps = method(steps)
+        if len(steps) < 2 or not is_task(ask):
             return None
         w = words(ask)
         if not w:
