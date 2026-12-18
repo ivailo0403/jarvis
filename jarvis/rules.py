@@ -48,8 +48,10 @@ class Rules:
         tmp.write_text(json.dumps(items, indent=1, ensure_ascii=False), encoding="utf-8")
         tmp.replace(self.path)
 
-    def add(self, text: str, kind: str = "do") -> dict[str, Any]:
+    def add(self, text: str, kind: str = "do", origin: str = "") -> dict[str, Any]:
         rule = {"kind": kind if kind in KINDS else "do", "text": " ".join(str(text).split())[:300], "made": time.time()}
+        if origin:  # "lesson": JARVIS proposed it after a mistake and the user said yes (see lessons.py)
+            rule["origin"] = origin
         items = self.items()
         with _LOCK:
             items = [r for r in items if not (r["kind"] == rule["kind"] and r["text"].lower() == rule["text"].lower())]
@@ -112,7 +114,8 @@ def rules(ctx: ToolContext, action: str = "list", rule: str = "", kind: str = "d
     items = box.items()
     if not items:
         return "No standing rules yet."
-    return "\n".join(f"{n}. " + (f"ask before: {r['text']}" if r["kind"] == "ask" else r["text"]) for n, r in enumerate(items, 1))
+    return "\n".join(f"{n}. " + (f"ask before: {r['text']}" if r["kind"] == "ask" else r["text"])
+                     + (" (a lesson you approved)" if r.get("origin") == "lesson" else "") for n, r in enumerate(items, 1))
 
 
 def register(reg: Registry) -> None:

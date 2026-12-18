@@ -47,7 +47,7 @@ Everything runs on your own machine. No subscription, no data leaves the PC
 | Control | Type text, press shortcuts, click, look at the screen (screenshots reach the brain as pictures) |
 | System | Time, CPU/RAM/disk/battery |
 | Pictures | `make_picture`: pictures from a description on your graphics card (stable-diffusion.cpp, Z-Image Turbo), once set up under `pictures:` |
-| Asking | The few asks left (deleting, uninstalling, buy/pay clicks on web pages and in desktop apps, programs from the internet) are said aloud; answer with a short yes or no by voice or in the text box, or press Allow / Refuse |
+| Asking | The few asks left (deleting, uninstalling, buy/pay clicks on web pages and in desktop apps, programs from the internet, keeping a lesson as a standing rule) are said aloud; answer with a short yes or no by voice or in the text box, or press Allow / Refuse |
 | Your rules | Say "from now on, ask me before emails" or "always answer in English": JARVIS keeps standing rules (`rules`: list, remove) and follows them every time. Only your own words make a rule, never a web page or a file |
 | Phone | Message JARVIS from Telegram, from anywhere: make a bot with @BotFather (your account step), paste its token on the dashboard under Phone, press Pair a phone and send the bot the code. Only paired phones get replies; his asks come there too ("May I...?", reply yes or no); phone requests aren't spoken aloud at home. `/stop`, `/new`, `/help`. Messages pass through Telegram's servers like any Telegram chat |
 | Tray | A tray icon while JARVIS runs: Open, Voice replies, Sleep/Wake, Start with Windows (off until you turn it on; then it starts in the tray, without its window), Quit |
@@ -58,6 +58,7 @@ Everything runs on your own machine. No subscription, no data leaves the PC
 | 3D and CAD | `blender_run` (models, renders, STL/GLB export) and `freecad_run` (precise parts in mm, STL/STEP, sizes and volume reported), once Blender or FreeCAD is installed. Scripts get ready-made helpers (`cube`, `cylinder`, `cone`, `material`, `paint`; `box`, `hole`, `cut`, `fillet`, `show`) so small models don't trip over the APIs |
 | Plug-ins | Tools from any MCP server you list under `mcp:` (the same plug-ins Claude uses), as `<server>__<tool>` |
 | Its own record | A daily diary (`read_diary`), and skills: methods that worked, reused next time (`skills`) |
+| Learning from mistakes | When you correct it ("no, I said the December one", "that's wrong", "try again"), when it gets stuck, or when it says something is done that is not, JARVIS writes that down (`data/lessons.json`). After a correction it may propose a lesson ("When asked for the report, open the newest one"). A proposed lesson changes nothing: say "show lessons", then "approve lesson 1" or "dismiss lesson 1". Approving always asks you with the exact wording and only then makes it one of your standing rules, so nothing it reads on a web page can teach it behind your back. Turn it off with `lessons: false` in config.yaml |
 
 ## Safety model
 
@@ -69,9 +70,9 @@ Everything runs on your own machine. No subscription, no data leaves the PC
   outside your folders; commands that delete or uninstall; a buy/pay click in
   the browser; and running a program or code that came from the internet
   (download-and-run, encoded commands, programs in Downloads or marked by
-  Windows as downloaded), since a web page could try to plant one. Your
-  request is the yes for everything else. Passwords and card numbers are left
-  for you to type.
+  Windows as downloaded), since a web page could try to plant one; and keeping
+  a lesson JARVIS proposed as one of your standing rules. Your request is the
+  yes for everything else. Passwords and card numbers are left for you to type.
 * **Refused outright, even if you say yes:** formatting disks, deleting system
   folders (`C:\Windows`, `Program Files`), wiping a whole drive or your whole
   user folder, deleting boot config or restore points, turning off the
@@ -251,6 +252,7 @@ jarvis/
   services.py         starts the model / embedding / memory servers when needed
   brain/              base.py (interface), ollama.py, claude.py
   memory/             base.py (interface), openviking_store.py, local.py (fallback)
+  lessons.py          what went wrong, and lessons that become rules only after your yes
   tools/              registry.py, guard.py (safety), files, apps, shell, control, system
   voice/              audio.py (mic), stt.py (whisper), tts.py (kokoro, piper), wake.py
   dashboard/          the window: core.py (one conversation, one agent thread), server.py (local
