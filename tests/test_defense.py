@@ -316,3 +316,37 @@ def test_first_hunt_is_the_baseline_and_only_new_rules_alert(env, tmp_path):
     inc = {i["rule"]: i for i in D.sigma_incidents(hunt.detections(0), st["baseline"])}
     assert inc["Suspicious Encoded PowerShell"]["level"] == "low" and inc["Suspicious Encoded PowerShell"]["known"]
     assert inc["LSASS Memory Dump"]["level"] == "high" and not inc["LSASS Memory Dump"]["known"]
+
+
+def test_marking_a_rule_normal_only_covers_that_program(env):
+    def hit(rec, proc):
+        return {"t": 1000.0 + rec, "rule": "Potential Shellcode Injection", "level": "medium", "channel": "Sysmon", "event": 8,
+                "record": rec, "details": "", "tactics": [], "rule_id": "", "proc": proc}
+    vendor, other = r"C:\Program Files\Vendor\svc.exe", r"C:\Users\x\AppData\Local\Temp\evil.exe"
+    assert D._program({"Proc": vendor}) == vendor
+    assert D._program({"Cmdline": f'"{vendor}" /run'}) == vendor
+    out = D.defense_mark(env["ctx"], "normal", rule="Potential Shellcode Injection", program=vendor)
+    assert "won't alert" in out
+    inc = D.sigma_incidents([hit(1, vendor), hit(2, other)], (), D.Marks(env["ctx"]).normal())
+    by = {i["proc"]: i for i in inc}
+    assert by[vendor]["level"] == "low" and by[vendor]["marked"] and by[other]["level"] == "medium" and not by[other]["known"]
+    D.defense_mark(env["ctx"], "not_normal", rule="Potential Shellcode Injection", program=vendor)
+    assert not D.Marks(env["ctx"]).normal()
+
+
+def test_dismissed_incident_comes_back_when_it_happens_again(env):
+    i = {"kind": "bait", "ip": "", "level": "high", "detail": "bait file x was opened by y", "last": time.time() - 5}
+    D.defense_mark(env["ctx"], "dismiss", key=D.incident_key(i))
+    D.Marks(env["ctx"]).apply([i])
+    assert i["level"] == "low" and i["dismissed"]
+    again = {"kind": "bait", "ip": "", "level": "high", "detail": "bait file x was opened by y", "last": time.time() + 5}
+    D.Marks(env["ctx"]).apply([again])
+    assert again["level"] == "high" and not again.get("dismissed")
+
+
+def test_defense_mark_always_asks():
+    from jarvis.tools.registry import Registry, Risk
+    reg = Registry()
+    D.register(reg)
+    t = reg.get("defense_mark")
+    assert t.risk == Risk.CONFIRM and t.never_auto

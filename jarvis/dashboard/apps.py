@@ -85,7 +85,7 @@ GROUPS = [
                       "nmap_scan", "run_sqlmap", "msf_run", "hashcat_crack", "wifi_scan", "wifi_capture",
                       "analyze_file", "decompile_apk"}),
     ("Strix", {"strix_scan", "strix_model", "strix_runs", "strix_report"}),
-    ("Defense", {"intrusion_report", "block_ip"}),
+    ("Defense", {"intrusion_report", "block_ip", "defense_mark"}),
     ("Documents", {"search_documents", "documents_index"}),
     ("Day", {"weather", "briefing", "remind_me", "set_timer", "reminders", "get_time"}),
     ("PC and memory", {"system_status", "run_shell", "remember", "recall", "rules", "usage_report"}),
@@ -117,7 +117,7 @@ APP_FOR = {
     "nmap_scan": "security", "run_sqlmap": "security", "msf_run": "security", "hashcat_crack": "security",
     "wifi_scan": "security", "wifi_capture": "security", "analyze_file": "security", "decompile_apk": "security",
     "strix_scan": "strix", "strix_model": "strix", "strix_runs": "strix", "strix_report": "strix",
-    "intrusion_report": "defense", "block_ip": "defense",
+    "intrusion_report": "defense", "block_ip": "defense", "defense_mark": "defense",
 }
 # Tools whose run can leave a file or picture worth showing on its card; others skip the folder scan,
 # so quick tools (the clock, a sum) stay quick.
