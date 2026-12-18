@@ -49,7 +49,7 @@ class Agent:
     def warm_up(self):
         self.warmed += 1
 
-    def ask(self, text, use_cloud=False):
+    def ask(self, text, use_cloud=False, image=None):
         self.memory.record("user", text)
         time.sleep(0.3)  # answering
         self.memory.record("assistant", "ok")
@@ -86,8 +86,8 @@ def test_memory_learns_once_jarvis_has_been_quiet_a_while():
         commits_during = []
         orig = core.agent.ask
 
-        def ask(text, use_cloud=False):
-            out = orig(text, use_cloud)
+        def ask(text, use_cloud=False, image=None):
+            out = orig(text, use_cloud, image)
             commits_during.append(mem.commits)
             return out
 

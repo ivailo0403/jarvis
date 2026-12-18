@@ -60,7 +60,15 @@ def to_openai_messages(messages: list[dict[str, Any]], vision: bool = False) -> 
                 content += "\n" + NO_SIGHT
             out.append({"role": "tool", "tool_call_id": m.get("tool_call_id", ""), "content": content})
         else:
-            out.append({"role": role, "content": m.get("content") or ""})
+            img = m.get("image")
+            if img and role == "user" and vision:  # a photo the user attached in chat
+                out.append({"role": "user", "content": [
+                    {"type": "text", "text": m.get("content") or ""},
+                    {"type": "image_url", "image_url": {"url": f"data:{img['media_type']};base64,{img['data']}"}}]})
+            elif img and role == "user":
+                out.append({"role": "user", "content": (m.get("content") or "") + "\n" + NO_SIGHT})
+            else:
+                out.append({"role": role, "content": m.get("content") or ""})
     flush()
     return out
 

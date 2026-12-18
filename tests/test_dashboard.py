@@ -149,8 +149,32 @@ def test_chat_runs_tools_and_shows_them(dash):
 def test_empty_and_bad_requests(dash):
     assert dash.client.post("/api/chat", json={"text": "  "}).status_code == 400
     assert dash.client.post("/api/chat", content=b"not json").status_code == 400
+    assert dash.client.post("/api/chat", json={"text": "look", "image": "not base64!!"}).status_code == 400
     assert dash.client.post("/api/nope", json={}).status_code == 404
     assert dash.client.post("/api/confirm", json={"id": "missing", "allow": True}).status_code == 404
+
+
+def test_a_photo_attached_in_chat_reaches_the_agent(dash):
+    import base64
+    import io
+
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (12, 12), (0, 140, 0)).save(buf, "PNG")  # a green square, as raw file bytes
+    b64 = base64.b64encode(buf.getvalue()).decode()
+
+    dash.brain.replies.append(BrainReply("A green square, sir."))
+    assert dash.client.post("/api/chat", json={"text": "what colour?", "image": b64}).status_code == 202
+    wait_for(lambda: roles(dash)[-1:] == ["jarvis"])
+
+    # The photo rides on the user message in the agent's history, normalised to JPEG by from_bytes.
+    with_photo = [m for m in dash.core.agent.history if m["role"] == "user" and m.get("image")]
+    assert with_photo and with_photo[-1]["image"]["media_type"] == "image/jpeg"
+
+    # The transcript only marks that a photo came, never the base64 itself.
+    user = [m for m in dash.client.get("/api/state").json()["transcript"] if m["role"] == "user"][-1]
+    assert user.get("photo") is True and "image" not in user
 
 
 def run_until_asked(dash, what):

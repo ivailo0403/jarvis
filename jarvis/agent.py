@@ -233,7 +233,7 @@ class Agent:
             self.last_steps = steps_summary(tail)  # so it can still say what it did and why
             self.history = self.history[:last + 1] + final[-1:]
 
-    def ask(self, text: str, use_cloud: bool = False) -> str:
+    def ask(self, text: str, use_cloud: bool = False, image: dict | None = None) -> str:
         BROWSER.new_request()
         self._close_last_request()
         self.ctx.request = text
@@ -246,7 +246,10 @@ class Agent:
         # The context block (time, memories) is stored with the message, so every request is an
         # exact extension of the previous one. Local model servers then reuse their cache instead
         # of re-reading the whole conversation (this matters a lot for hybrid models like Qwen3.5).
-        self.history.append({"role": "user", "content": self._context(text) + text})
+        msg = {"role": "user", "content": self._context(text) + text}
+        if image:  # a photo the user attached in chat; the brain sees it if it has vision
+            msg["image"] = image
+        self.history.append(msg)
         self.memory.record("user", text)
         system = {"role": "system", "content": self._system()}
         tools = self.registry.specs()  # Claude gets them all

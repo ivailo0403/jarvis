@@ -54,6 +54,10 @@ def to_claude(messages: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]
             system_parts.append(m["content"])
         elif role == "user":
             push("user", {"type": "text", "text": m["content"]})
+            if m.get("image"):  # a photo the user attached in chat
+                img = m["image"]
+                push("user", {"type": "image", "source": {"type": "base64",
+                     "media_type": img["media_type"], "data": img["data"]}})
         elif role == "assistant":
             if m.get("raw"):  # Claude's own turn: sent back exactly as it came, reasoning included
                 for block in m["raw"]:

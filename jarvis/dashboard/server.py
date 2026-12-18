@@ -7,6 +7,7 @@ Safety: it binds to 127.0.0.1, accepts only requests addressed to this PC by nam
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -24,7 +25,7 @@ from .core import Core, Hub
 from .power import Power
 
 STATIC = Path(__file__).parent / "static"
-MAX_BODY = 1_000_000
+MAX_BODY = 16_000_000  # room for a photo attached in chat (base64); the dashboard is localhost-only
 STATIC_TYPES = {".woff2": "font/woff2", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
                 ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".txt": "text/plain; charset=utf-8"}
 PAGE_HEADERS = {
@@ -330,9 +331,17 @@ class Dashboard:
             return 503, {"error": "JARVIS is still starting"}
         if path == "/api/chat":
             text = str(body.get("text", "")).strip()
-            if not text:
+            image = None
+            if body.get("image"):  # a photo attached in chat: raw file bytes, base64 in the JSON
+                try:
+                    from ..tools import pictures
+                    raw = base64.b64decode(str(body["image"]), validate=True)
+                    image = pictures.from_bytes(raw)  # downscales to 1280 px, re-encodes (drops EXIF)
+                except Exception as e:
+                    return 400, {"error": f"bad image: {type(e).__name__}"}
+            if not text and not image:
                 return 400, {"error": "empty"}
-            if "error" in core.chat_async(text, "text"):
+            if "error" in core.chat_async(text, "text", image=image):
                 return 409, {"error": "busy"}
             return 202, {"ok": True}
         if path == "/api/stop":

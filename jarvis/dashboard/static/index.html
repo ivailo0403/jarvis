@@ -157,12 +157,20 @@ main{display:grid;grid-template-columns:300px minmax(0,1fr) 370px;gap:16px;paddi
 .ask div{display:flex;gap:8px;padding:0 12px 12px}
 .ask .yes{border-color:var(--red);background:rgba(255,51,85,.18);color:#fff}
 
-.compose{flex:none;display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;padding:12px 14px 6px;border-top:1px solid var(--line);background:var(--head)}
+.compose{flex:none;display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;gap:8px;padding:12px 14px 6px;border-top:1px solid var(--line);background:var(--head)}
+.compose.drop{outline:2px dashed var(--cy);outline-offset:-4px}
 .compose textarea{resize:none;min-height:44px;max-height:132px;padding:10px 12px;border:1px solid var(--line);border-radius:6px;background:rgba(3,6,8,.8);line-height:1.4}
 .compose textarea::placeholder{color:var(--dim)}
 .compose textarea:focus{outline:none;border-color:var(--cy)}
 .compose .ib{min-width:64px;text-align:center;align-self:end;min-height:44px}
+.compose .prev{grid-column:1/-1;display:flex;align-items:center;gap:10px;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:rgba(3,6,8,.6);font:12px var(--mono);color:var(--dim)}
+.compose .prev img{width:40px;height:40px;object-fit:cover;border-radius:4px;flex:none}
+.compose .prev span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.compose .prevx{margin-left:auto;flex:none;border:1px solid var(--line);border-radius:4px;background:transparent;width:28px;height:28px;cursor:pointer;font-size:16px;line-height:1}
+#attach.has{border-color:var(--cy);color:var(--cy)}
 #mic.live,#send.stop{border-color:var(--red);background:rgba(255,51,85,.2);color:#fff}
+.msg .shot{display:block;max-width:220px;max-height:200px;border-radius:6px;margin:6px 0 2px;border:1px solid var(--line)}
+.msg .clip{font:12px var(--mono);color:var(--dim)}
 .hint{flex:none;padding:0 14px 10px;background:var(--head);font:12px var(--mono);color:var(--dim);min-height:28px}
 .hint.warn{color:var(--red)}
 
@@ -286,9 +294,12 @@ main{display:grid;grid-template-columns:300px minmax(0,1fr) 370px;gap:16px;paddi
       <div class="scroll" id="scroll"><div id="log" aria-live="polite"></div></div>
       <div id="asks"></div>
       <form class="compose" id="form">
+        <div class="prev" id="prev" hidden><img id="previmg" alt="Photo to send"><span id="prevname"></span><button type="button" id="prevx" class="prevx" title="Remove photo" aria-label="Remove photo">&times;</button></div>
         <textarea id="text" rows="1" placeholder="Message JARVIS" aria-label="Message JARVIS" autocomplete="off"></textarea>
+        <button class="ib" type="button" id="attach" title="Attach a photo" aria-label="Attach a photo">Photo</button>
         <button class="ib" type="button" id="mic" disabled title="Hold to talk">Hold to talk</button>
         <button class="ib" type="submit" id="send">Send</button>
+        <input type="file" id="file" accept="image/*" hidden>
       </form>
       <div class="hint" id="hint"></div>
     </section>
@@ -339,7 +350,8 @@ const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls)
 const S = { state: "idle", services: [], vitals: null, changing: false, speak: false, voice_ready: false, voice_note: "",
             last_seconds: null, pending: [], ptt_key: "", user: "", online: false, booted: false,
             booting: false, boot_note: "", boot_error: "", browser: false, quit: false,
-            memory: "", memory_note: "", memory_warn: false, brain_mode: null, autostart: null, telegram: null, documents: null };
+            memory: "", memory_note: "", memory_warn: false, brain_mode: null, autostart: null, telegram: null, documents: null,
+            photo: null, sentPhotos: [] };
 const NAMES = { brain: "Brain", embed: "Memory search", memory: "Memory" };
 const WORDS = { idle: "Ready", listening: "Listening", thinking: "Thinking", speaking: "Speaking", asleep: "Asleep",
                 starting: "Starting", fault: "Not started", asking: "Your call" };
@@ -543,7 +555,12 @@ function addMessage(m) {
     }
     box.appendChild(el("div", "who", who));
   }
-  box.appendChild(el("div", "txt", m.text));
+  if (m.role === "user" && m.photo) {
+    const url = S.sentPhotos.shift();  // the preview this browser kept when it sent the photo
+    if (url) { const img = el("img", "shot"); img.src = url; img.alt = "Photo you sent"; box.appendChild(img); }
+    else box.appendChild(el("div", "clip", "\uD83D\uDCCE Photo attached"));
+  }
+  if (m.text) box.appendChild(el("div", "txt", m.text));
   $("log").appendChild(box);
   if (stick || m.role === "user") $("scroll").scrollTop = $("scroll").scrollHeight;
   if (m.role === "tool") refreshActionsSoon();
@@ -570,10 +587,50 @@ async function answer(id, allow) {
   try { await api("/api/confirm", { id, allow }); } catch (e) {}
 }
 async function send(text) {
-  text = (text || "").trim(); if (!text) return;
+  text = (text || "").trim();
+  const photo = S.photo;
+  if (!text && !photo) return;
   if (S.booting) { setHint("One moment, I'm still starting up.", true); return; }
-  try { await api("/api/chat", { text }); $("text").value = ""; grow(); }
-  catch (e) { setHint(e.status === 409 ? "One moment, I'm still working on the last request. Press Stop to cut it short." : "Couldn't send: " + e.message, true); }
+  const body = { text };
+  if (photo) { body.image = photo.data; S.sentPhotos.push(photo.url); if (S.sentPhotos.length > 8) S.sentPhotos.shift(); }
+  try {
+    await api("/api/chat", body);
+    $("text").value = ""; grow(); clearPhoto();
+  }
+  catch (e) {
+    if (photo) S.sentPhotos.pop();
+    setHint(e.status === 409 ? "One moment, I'm still working on the last request. Press Stop to cut it short."
+      : e.status === 413 ? "That photo is too large to send." : "Couldn't send: " + e.message, true);
+  }
+}
+
+/* ---- attach a photo ---- */
+function clearPhoto() {
+  S.photo = null;
+  $("prev").hidden = true; $("previmg").removeAttribute("src"); $("prevname").textContent = "";
+  $("attach").classList.remove("has"); $("file").value = "";
+}
+function loadPhoto(file) {
+  if (!file || !file.type.startsWith("image/")) { setHint("That isn't an image file.", true); return; }
+  const reader = new FileReader();
+  reader.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      const long = Math.max(img.width, img.height), scale = Math.min(1, 1600 / long);
+      const c = document.createElement("canvas");
+      c.width = Math.max(1, Math.round(img.width * scale)); c.height = Math.max(1, Math.round(img.height * scale));
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      const url = c.toDataURL("image/jpeg", 0.85);
+      S.photo = { data: url.split(",")[1], url, name: file.name || "photo.jpg" };
+      $("previmg").src = url; $("prevname").textContent = S.photo.name;
+      $("prev").hidden = false; $("attach").classList.add("has");
+      setHint("Photo ready. Add a note and send, or send as is.");
+    };
+    img.onerror = () => setHint("Couldn't read that image.", true);
+    img.src = reader.result;
+  };
+  reader.onerror = () => setHint("Couldn't read that file.", true);
+  reader.readAsDataURL(file);
 }
 async function stopNow() {
   try { await api("/api/stop", {}); setHint("Stopping before the next action."); } catch (e) { setHint("Couldn't stop: " + e.message, true); }
@@ -717,6 +774,23 @@ $("form").addEventListener("submit", e => {
 });
 $("text").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send($("text").value); } });
 $("text").addEventListener("input", grow);
+$("attach").onclick = () => $("file").click();
+$("file").addEventListener("change", e => { if (e.target.files && e.target.files[0]) loadPhoto(e.target.files[0]); });
+$("prevx").onclick = () => { clearPhoto(); setHint(""); };
+$("text").addEventListener("paste", e => {
+  const item = [...(e.clipboardData && e.clipboardData.items || [])].find(i => i.type.startsWith("image/"));
+  if (item) { e.preventDefault(); loadPhoto(item.getAsFile()); }
+});
+(() => {
+  const form = $("form");
+  ["dragenter", "dragover"].forEach(ev => form.addEventListener(ev, e => { e.preventDefault(); form.classList.add("drop"); }));
+  ["dragleave", "drop"].forEach(ev => form.addEventListener(ev, e => { if (ev === "drop" || e.target === form) form.classList.remove("drop"); }));
+  form.addEventListener("drop", e => {
+    e.preventDefault(); form.classList.remove("drop");
+    const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (file) loadPhoto(file);
+  });
+})();
 $("autostart").onclick = async () => {
   try { const r = await api("/api/autostart", { on: !S.autostart }); S.autostart = r.autostart; renderControls(); setHint(r.note); } catch (e) {}
 };

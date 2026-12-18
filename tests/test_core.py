@@ -481,6 +481,29 @@ def test_openai_compat_round_trip():
     assert r.tool_calls[0].name == "get_time" and r.tool_calls[0].arguments == {}
 
 
+def test_a_user_photo_reaches_both_brains():
+    from jarvis.brain.base import NO_SIGHT
+    from jarvis.brain.openai_compat import to_openai_messages
+
+    img = {"media_type": "image/jpeg", "data": "QUJD", "width": 4, "height": 4, "scale": 1.0}
+    msgs = [{"role": "user", "content": "what colour is this?", "image": img}]
+
+    # Claude always sees it: the image block follows the text in the same user turn.
+    _system, out = to_claude(msgs)
+    blocks = out[0]["content"]
+    assert blocks[0] == {"type": "text", "text": "what colour is this?"}
+    assert blocks[1]["type"] == "image" and blocks[1]["source"]["data"] == "QUJD"
+
+    # Local brain with vision loaded: the photo as an image_url data URL.
+    seeing = to_openai_messages(msgs, vision=True)[0]["content"]
+    assert seeing[0] == {"type": "text", "text": "what colour is this?"}
+    assert seeing[1]["image_url"]["url"].startswith("data:image/jpeg;base64,QUJD")
+
+    # Local brain without vision: told plainly it couldn't see it, no image block.
+    blind = to_openai_messages(msgs, vision=False)[0]
+    assert isinstance(blind["content"], str) and NO_SIGHT in blind["content"]
+
+
 def test_services_skip_when_ready_and_report_missing(tmp_path, monkeypatch):
     from jarvis import services
 

@@ -504,13 +504,17 @@ class Core:
             except Exception:
                 pass
 
-    def chat(self, text: str, source: str = "text", wait: bool = True, interrupt: bool = False) -> dict[str, Any]:
+    def chat(self, text: str, source: str = "text", wait: bool = True, interrupt: bool = False,
+             image: dict[str, Any] | None = None) -> dict[str, Any]:
         """Hand a request to JARVIS. One at a time: a second request while he is working gets "busy",
         unless `interrupt` is set (the user spoke again): then the running one is stopped first.
-        While he waits for a "may I?", a plain yes or no (said or typed) answers it instead."""
+        While he waits for a "may I?", a plain yes or no (said or typed) answers it instead.
+        image: a photo the user attached in chat (picture() dict), shown to the brain if it can see."""
         text = (text or "").strip()
-        if not text:
+        if not text and not image:
             return {"error": "empty"}
+        if not text and image:
+            text = "Look at this photo."
         verdict = yes_or_no(text) if self._pending else None
         if verdict is not None:
             cid = next(iter(self._pending), None)
@@ -524,17 +528,20 @@ class Core:
             if not self._chat_lock.acquire(timeout=90):
                 return {"error": "busy"}
         self._stop.clear()
-        result = self.on_worker(lambda: self._answer(text, source), wait=wait)
+        result = self.on_worker(lambda: self._answer(text, source, image), wait=wait)
         return result if wait else {"ok": True}
 
-    def chat_async(self, text: str, source: str = "text") -> dict[str, Any]:
-        return self.chat(text, source, wait=False)
+    def chat_async(self, text: str, source: str = "text",
+                   image: dict[str, Any] | None = None) -> dict[str, Any]:
+        return self.chat(text, source, wait=False, image=image)
 
-    def _answer(self, text: str, source: str) -> dict[str, Any]:
+    def _answer(self, text: str, source: str, image: dict[str, Any] | None = None) -> dict[str, Any]:
         """Runs on the agent's thread, with the chat lock held; releases it when done."""
         self.source = source
         try:
-            self.add("user", text, source=source)
+            # Mark that a photo came with this message (a thumbnail, not the whole image), so the
+            # chat shows a paperclip without pushing multi-MB base64 back through the hub/transcript.
+            self.add("user", text, source=source, **({"photo": True} if image else {}))
             cmd, _, rest = text.partition(" ")
             if cmd == "/remember" and rest.strip():
                 self.agent.memory.remember(rest.strip())
@@ -561,7 +568,7 @@ class Core:
             started = time.time()
             stopped = False
             try:
-                answer = self.agent.ask(rest.strip() if use_cloud else text, use_cloud=use_cloud)
+                answer = self.agent.ask(rest.strip() if use_cloud else text, use_cloud=use_cloud, image=image)
             except Stopped:
                 stopped = True
                 answer = self._after_stop(text)
