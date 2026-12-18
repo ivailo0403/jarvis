@@ -1638,12 +1638,12 @@ SCREENS.strix = tools => {
       await run("strix_scan", { target: v.target, mode: v.mode, instruction: v.instruction, budget_usd: Number(v.budget) || undefined });
       say("Strix is starting in its Docker sandbox…");
     } },
-      fld("Target", inp("target", { placeholder: "a code folder, a repository URL, or a web app you authorized" }), "", "wide"),
+      fld("Target", inp("target", { placeholder: "a code folder, a repository URL, or a web app you own" }), "", "wide"),
       fld("Mode", sel("mode", [["quick", "Quick"], ["standard", "Standard"], ["deep", "Deep (slow)"]], "quick")),
       fld("Budget (USD)", inp("budget", { type: "number", min: "0.1", step: "0.1", value: String(d.budget) })),
       fld("Focus (optional)", inp("instruction", { placeholder: "e.g. check the login and file upload" }), "", "wide"),
       h("div", { class: "acts" }, h("button", { class: "ib go", type: "submit" }, "Start scan")));
-    body.append(card("New scan", f, note("Live web targets must be authorized first on the Security lab screen. Docker Desktop must be running.")),
+    body.append(card("New scan", f, note("Your own code folders and repos scan straight away. For a live web app or host, approving the scan also authorizes that target — do it only for something you own or have permission to test. Docker Desktop must be running.")),
       jobsBox("strix"));
     if (d.runs.length) body.append(card("Runs", h("div", { class: "recent" }, d.runs.map(r => h("div", { class: "frow" },
       sev(r.worst || (r.findings ? "" : "ok")),

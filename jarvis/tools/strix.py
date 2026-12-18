@@ -1,8 +1,10 @@
 """Strix (open-source AI pentesting agents, github.com/usestrix/strix) connected to JARVIS.
 
 strix_scan: start a Strix run on a target. A folder of your own code, or a git repository URL, is
-            reviewed as code; any other URL, host or IP is a live target and needs the same grant from
-            the security lab's authorization gate as nmap or sqlmap (authorize_target, kind "web").
+            reviewed as code; any other URL, host or IP is a live target. Approving the scan's one
+            confirm prompt (which names the target and says so) authorizes that target in the security
+            lab and adds it to the authorized list, so there is no separate authorize_target step; a
+            target already authorized just reuses its grant. Every run is logged.
 strix_runs: the runs in Strix's strix_runs folder, newest first, with how many findings each has.
 strix_report: one run's findings (title and severity) and the start of its report.
 strix_model: change which AI model Strix scans with (JARVIS's OpenRouter models, plus strix.models).
@@ -97,6 +99,30 @@ def pick_model(ctx: ToolContext, model: str) -> str:
         return _not_a_choice(ctx.cfg)
     settings.save(Path(ctx.data_dir), **{SETTING: hit["id"]})
     return f"Strix now scans with {hit['label']} ({hit['id']})."
+
+
+def authorize_web(ctx: ToolContext, target: str):
+    """A grant for a live web/host target, creating one if the user just approved this scan.
+
+    strix_scan is a CONFIRM, never-auto tool whose prompt names the exact target and says that
+    approving authorizes security testing of it and that the user owns it or has permission. So
+    reaching here means the user gave that yes: we record the grant (which adds the target to the
+    authorized list) and return it, exactly as authorize_target would, with the user's claim of
+    ownership/permission as its basis. A target already authorized reuses its grant. Returns the
+    Grant, or an error string if it can't be authorized (e.g. a public range too broad for the lab)."""
+    box = A.store(ctx)
+    g = box.find("web", target)
+    if g is not None:
+        box.audit("allowed", {"tool": "strix", "kind": "web", "target": target, "grant": g.id, "basis": g.basis})
+        return g
+    by = (ctx.cfg.get("user") or {}).get("name", "") if hasattr(ctx, "cfg") else ""
+    try:
+        return box.grant("web", target, "written-permission",
+                         permission_ref="confirmed by the user when approving the Strix scan",
+                         by=by, note="authorized by approving a Strix scan in the dashboard",
+                         evidence=getattr(ctx, "request", "") or "")
+    except ValueError as e:
+        return f"ERROR: Strix can't authorize {target}: {e}"
 
 
 def local_llm(cfg: dict) -> tuple[str, str, str]:
@@ -235,10 +261,9 @@ def scan(ctx: ToolContext, target: str, mode: str = "quick", instruction: str = 
             return f"BLOCKED: {p} is outside the folders JARVIS may use."
         target = str(p)
     elif kind == "web":
-        try:
-            grant = A.require(ctx, "web", target, tool="strix")
-        except A.AuthzDenied as e:
-            return f"BLOCKED by the authorization gate: {e}"
+        grant = authorize_web(ctx, target)
+        if isinstance(grant, str):  # an error, e.g. a public range too broad to authorize
+            return grant
     mode = mode if mode in MODES else "quick"
     budget = float(budget_usd or conf(ctx.cfg).get("max_budget_usd") or 2)
     argv = [b, "--non-interactive", "--target", target, "--scan-mode", mode, "--max-budget-usd", f"{budget:g}"]
@@ -286,16 +311,28 @@ def list_runs(ctx: ToolContext) -> str:
                      + (f", worst {r['worst']}" if r["worst"] else "") for r in rows)
 
 
+def _describe_scan(a: dict) -> str:
+    """The one line the confirm prompt shows. For a live web/host target it says plainly that
+    approving also authorizes testing that target, so the user's Allow is an informed yes."""
+    target, mode = str(a.get("target", "")), a.get("mode", "quick")
+    if kind_of(target) == "web":
+        return (f"Strix {mode} scan of {target}. Approving authorizes security testing of {target} and "
+                f"adds it to your authorized list — do this only for a site or server you own or have "
+                f"written permission to test.")
+    return f"Strix {mode} scan of {target}"
+
+
 def register(reg: Registry) -> None:
     reg.add(Tool("strix_scan", "Run Strix, the AI pentesting agents, on a target: a folder of the user's own code, a git "
-                 "repository URL, or a web app/host the user has authorized in the security lab. Runs in Strix's Docker "
-                 "sandbox and can take a long time; mode quick is fastest. Returns the findings.",
+                 "repository URL, or a web app/host. Approving the scan of a live web/host target also authorizes that "
+                 "target (the user owns it or has permission). Runs in Strix's Docker sandbox and can take a long time; "
+                 "mode quick is fastest. Returns the findings.",
                  params(["target"], target={"type": "string", "description": "a code folder, repository URL, or authorized URL/host"},
                         mode={"type": "string", "enum": list(MODES)},
                         instruction={"type": "string", "description": "optional focus, e.g. 'check the login flow'"},
                         budget_usd={"type": "number", "description": "most it may spend on the AI model (default from config)"},
                         model_id={"type": "string", "description": "a model for this scan only (default: the picked one)"}),
-                 scan, risk=Risk.CONFIRM, describe=lambda a: f"Strix {a.get('mode', 'quick')} scan of {a.get('target', '')}"))
+                 scan, risk=Risk.CONFIRM, never_auto=True, describe=_describe_scan))
     reg.add(Tool("strix_model", "Change which AI model Strix scans with from now on (kept after a restart). Choices: "
                  + "; ".join(f"{c['label']} ({c['id']})" for c in choices({})) + ".",
                  params(["model"], model={"type": "string", "description": "the model's name or id"}), pick_model,
