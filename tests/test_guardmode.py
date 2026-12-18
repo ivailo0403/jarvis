@@ -74,6 +74,12 @@ def test_guard_without_the_helper_says_how_to_install_it(env, monkeypatch):
     assert "couldn't act" in text and "setup_guard_mode.ps1" in text and G.status(env["ctx"])["frozen"] == []
 
 
+def test_alarms_leave_guard_alone_until_the_helper_is_installed(env, monkeypatch):
+    monkeypatch.setattr(G, "GUARD_DIR", env["dir"] / "nowhere")
+    told: list[str] = []
+    assert G.on_alarms(env["ctx"], [bait()], told.append) is None and not told
+
+
 def test_a_missed_wake_up_still_works_within_two_minutes(env, monkeypatch):
     monkeypatch.setattr(G, "_wake", lambda name: False)
     assert "within 2 minutes" in G.guard(env["ctx"], [bait()]) and _requests(env["dir"])

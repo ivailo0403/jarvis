@@ -32,6 +32,7 @@ def _iso(t: float) -> str:
 @pytest.fixture
 def env(tmp_path: Path):
     cfg = copy.deepcopy(DEFAULTS)
+    cfg["defense"]["guard"] = "off"  # these tests are about alerts; Guard mode must never act on the real PC from a test
     ctx = ToolContext(workspace=tmp_path / "ws", allowed_roots=[tmp_path], data_dir=tmp_path / "data", cfg=cfg)
     now = time.time()
     fw = _fw([(now - 300 + i, "DROP", SCANNER, str(20 + i)) for i in range(15)]
