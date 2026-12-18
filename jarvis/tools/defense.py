@@ -386,7 +386,8 @@ def tamper_incidents(raw: dict, since: float) -> list[dict]:
         rows.sort(key=lambda r: r["t"])
         procs = sorted({Path(str(r.get("process") or "?").replace("\\", "/")).name for r in rows})
         out.append({"kind": "bait", "level": "high", "ip": "", "count": len(rows), "first": rows[0]["t"], "last": rows[-1]["t"],
-                    "ports": [], "detail": f"bait file {f} was opened by {', '.join(procs)} as {rows[-1].get('user') or '?'}"})
+                    "ports": [], "pids": sorted({int(r.get("pid") or 0) for r in rows} - {0}),
+                    "procs": sorted({str(r.get("process") or "") for r in rows} - {""}), "detail": f"bait file {f} was opened by {', '.join(procs)} as {rows[-1].get('user') or '?'}"})
     return out
 
 
@@ -497,6 +498,11 @@ def parse_hayabusa(lines: list[str], ignore: tuple[str, ...] | list[str] = ()) -
             continue
         details = r.get("Details")
         proc = _program(details, r.get("ExtraFieldInfo"))
+        try:
+            raw_pid = str((details if isinstance(details, dict) else {}).get("PID") or 0).strip()
+            pid = int(raw_pid, 16) if raw_pid.lower().startswith("0x") else int(raw_pid)  # Security 4688 writes hex
+        except (TypeError, ValueError):
+            pid = 0
         if isinstance(details, dict):
             details = " ¦ ".join(f"{k}: {v}" for k, v in details.items() if v not in ("", "-", None))
         tactics = r.get("MitreTactics") or []
@@ -506,7 +512,7 @@ def parse_hayabusa(lines: list[str], ignore: tuple[str, ...] | list[str] = ()) -
         out.append({"t": _iso(stamp), "rule": str(r.get("RuleTitle", "?")), "level": level,
                     "channel": str(r.get("Channel", "")), "event": r.get("EventID", ""), "record": r.get("RecordID", ""),
                     "details": str(details or "")[:400], "tactics": list(tactics)[:4], "rule_id": str(r.get("RuleID", "")),
-                    "proc": proc})
+                    "proc": proc, "pid": pid})
     return out
 
 
@@ -611,6 +617,7 @@ def sigma_incidents(dets: list[dict], baseline: set[str] | list[str] = (), norma
         known = rule in baseline or marked
         why = " (marked normal by you for this program, not alerted)" if marked else " (normal on this PC since setup, not alerted)"
         out.append({"kind": "sigma", "level": "low" if known else top["level"], "ip": "", "count": len(rows), "first": rows[0]["t"],
+                    "pids": sorted({int(d.get("pid") or 0) for d in rows[-3:]} - {0}),
                     "last": rows[-1]["t"], "ports": [], "rule": rule, "tactics": tactics, "sample": rows[-1]["details"][:300],
                     "known": known, "marked": marked, "rule_level": top["level"],
                     "proc": rows[-1].get("proc", "") if marked or markable(rows[-1].get("proc", "")) else "",
@@ -813,7 +820,9 @@ def watch(ctx: ToolContext) -> Watch:
 
 # ---------------------------------------------------------------- the screen, the tools, the alerts
 def status(ctx: ToolContext) -> dict:
-    return watch(ctx).report(int(conf(ctx.cfg).get("hours", 24)))
+    from . import guardmode
+
+    return {**watch(ctx).report(int(conf(ctx.cfg).get("hours", 24))), "guard": guardmode.status(ctx)}
 
 
 def _when(t: float) -> str:
@@ -919,6 +928,12 @@ class Alerts:
             if where:
                 text += f"\n(Copied off this PC to {where}.)"
             self.tell(text)
+            from . import guardmode
+
+            try:
+                guardmode.on_alarms(self.ctx, new, self.tell)
+            except Exception as e:  # the alarm itself already went out
+                log.info("guard mode failed: %s", e)
         return [describe(i) for i in new]
 
     def loop(self) -> None:
@@ -980,3 +995,6 @@ def register(reg: Registry) -> None:
                  defense_mark, risk=Risk.CONFIRM, never_auto=True,
                  describe=lambda a: (f"Mark '{a.get('rule', '')}' from {a.get('program', '')} as normal (no alerts)"
                                      if a.get("action") == "normal" else f"Defense: {a.get('action', '')} {a.get('rule') or a.get('key', '')}")))
+    from . import guardmode
+
+    guardmode.register(reg)

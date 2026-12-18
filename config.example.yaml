@@ -180,6 +180,7 @@ defense:
   hunt_minutes: 10        # how often Hayabusa's Sigma rules check the newest events (scripts/defense/setup_deep_defense.ps1)
   hunt_min_level: medium  # Sigma hits below this are dropped (low is hundreds a day on a normal PC)
   hunt_ignore: ["(Sysmon Alert)"]  # rule titles containing these are dropped (Hayabusa's generic Sysmon-tag rules)
+  guard: auto  # Guard mode: auto = on a new high alarm, block the attacker's address and freeze the program by itself; manual = only when you ask; off. Lockdown always waits for you (needs scripts/defense/setup_guard_mode.ps1 once)
 
 apps:
   # Extra names you can say -> what to launch (program, path, or URI)
