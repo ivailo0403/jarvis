@@ -80,7 +80,7 @@ files:
     - ~/Downloads
 
 tools:
-  enabled: [files, apps, shell, control, system, browser, cad, video, reminders, briefing, rules, documents, store]
+  enabled: [files, apps, shell, control, system, browser, cad, video, reminders, briefing, rules, planner, documents, store]
   # Modules added later (contacts, mail, messages, business) are on unless you list them here.
   disabled: []
   # These run without asking. Remove a name to be asked first.
