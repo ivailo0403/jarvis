@@ -234,4 +234,4 @@ def register(reg: Registry, box: Lessons) -> None:
         params([], action={"type": "string", "enum": ["list", "propose", "approve", "dismiss"]},
                lesson={"type": "string"}, number={"type": "integer"}),
         lambda ctx, **kw: lessons(ctx, box, **kw),
-        risk_fn=risk, describe=lambda a: _summary(box, a), never_auto=True))
+        risk_fn=risk, describe=lambda a: _summary(box, a), never_auto=True, ask_user=True))

@@ -334,7 +334,7 @@ def register(reg: Registry) -> None:
                basis={"type": "string", "enum": ["owned", "written-permission"]},
                own_network={"type": "boolean"}, permission_ref={"type": "string"},
                note={"type": "string"}, hours={"type": "integer"}),
-        authorize_target, risk=Risk.CONFIRM, never_auto=True,
+        authorize_target, risk=Risk.CONFIRM, never_auto=True, ask_user=True,
         describe=lambda a: f"Authorize {a.get('kind','?')} target {a.get('target','?')} "
                            f"({a.get('basis','owned')}) for security testing"))
 

@@ -23,7 +23,8 @@ from jarvis.memory.local import LocalMemory
 from jarvis.tools import Guard, ToolContext, build_registry
 
 KEY = "sk-or-v1-" + "t" * 48  # made up; shaped like a real one
-FLASH, PRO, FABLE = "deepseek/deepseek-v4.1-flash", "deepseek/deepseek-v4-pro-0813", "anthropic/claude-fable-5.2"
+FLASH, PRO, KIMI = "deepseek/deepseek-v4.1-flash", "deepseek/deepseek-v4-pro-0813", "moonshotai/kimi-k3.1-pro"
+CLAUDE_VIA_ROUTER = "anthropic/claude-sonnet-5.5"
 LOOKUP = ToolSpec("lookup", "Look something up.", {"type": "object", "properties": {"q": {"type": "string"}}})
 THOUGHT = [{"type": "reasoning.text", "text": "They want the note.", "signature": "sig-1"}]
 
@@ -117,8 +118,8 @@ class FakeCloud(FakeBrain):
 
 # ---------------- the request and the answer ----------------
 def test_the_three_ready_made_choices_and_what_each_can_do():
-    assert list(MODELS) == [FLASH, PRO, FABLE]
-    assert MODELS[FLASH]["vision"] and not MODELS[PRO]["vision"] and MODELS[FABLE]["vision"]
+    assert list(MODELS) == [FLASH, PRO, KIMI]
+    assert MODELS[FLASH]["vision"] and not MODELS[PRO]["vision"] and MODELS[KIMI]["vision"]
     b = OpenRouterBrain()
     assert b.model == FLASH and b.label == "DeepSeek V4.1 Flash" and b.vision
     b.model = PRO
@@ -151,18 +152,18 @@ def test_each_model_thinks_as_hard_as_it_should_and_claude_is_asked_to_cache(tmp
                               provider={"data_collection": "deny"}, max_tokens=4000)
     brain.model = PRO
     brain.chat(ASK, [])
-    brain.model = FABLE
+    brain.model = CLAUDE_VIA_ROUTER  # one listed in config.yaml: Claude through OpenRouter is asked to cache
     brain.chat(ASK, [])
     brain.think = True  # the agent does this for one call when the last steps got nowhere
     brain.chat(ASK, [])
     brain.think, brain.effort = False, "high"  # config: one effort for every model
     brain.model = FLASH
     brain.chat(ASK, [])
-    pro, fable, stuck, forced = stand.bodies()
+    pro, claude, stuck, forced = stand.bodies()
     assert pro["reasoning"] == {"effort": "medium"} and "cache_control" not in pro and "tools" not in pro
-    assert fable["reasoning"] == {"effort": "medium"} and fable["cache_control"] == {"type": "ephemeral"}
+    assert claude["reasoning"] == {"effort": "medium"} and claude["cache_control"] == {"type": "ephemeral"}
     assert stuck["reasoning"] == {"effort": "high"} and forced["reasoning"] == {"effort": "high"}
-    assert all(b["provider"] == {"data_collection": "deny"} and b["max_tokens"] == 4000 for b in (pro, fable, stuck, forced))
+    assert all(b["provider"] == {"data_collection": "deny"} and b["max_tokens"] == 4000 for b in (pro, claude, stuck, forced))
 
 
 def test_no_more_than_128_tools_go_in_one_request(tmp_path):
@@ -344,7 +345,7 @@ def test_more_models_can_be_listed_in_config(tmp_path):
     cfg = {"paths": {"data": str(tmp_path)}, "brain": {"openrouter": {
         "model": "acme/big-one", "tool_tokens": 10000, "effort": "high", "models": {"acme/big-one": "Big One"}}}}
     brain = build_openrouter(cfg)
-    assert brain.model == "acme/big-one" and brain.label == "Big One" and list(brain.models)[:3] == [FLASH, PRO, FABLE]
+    assert brain.model == "acme/big-one" and brain.label == "Big One" and list(brain.models)[:3] == [FLASH, PRO, KIMI]
     assert brain.key_file == tmp_path / "openrouter.key" and brain.tool_budget == 33000 and brain.effort == "high"
     assert build_openrouter({"brain": {"openrouter": {"enabled": False}}}) is None
     assert build_openrouter(DEFAULTS).model == FLASH  # on unless switched off; does nothing without a key
@@ -392,7 +393,7 @@ def test_picking_a_model_picks_whose_key_is_used_and_it_is_remembered(env):
     agent, router, _ = routed(env, cloud=claude)
     info = agent.brain_info()
     assert info["cloud"] == {"model": "claude-opus-5-5", "label": "Claude Opus 5.5", "ready": True, "provider": "claude"}
-    assert [m["id"] for m in info["models"]] == ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", FLASH, PRO, FABLE]
+    assert [m["id"] for m in info["models"]] == ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", FLASH, PRO, KIMI]
     assert info["keys"] == {"claude": True, "openrouter": True}
 
     info = agent.set_brain("cloud", PRO)  # "cloud" is the dashboard's word for the mode saved as "claude"
@@ -407,14 +408,14 @@ def test_picking_a_model_picks_whose_key_is_used_and_it_is_remembered(env):
     with pytest.raises(ValueError, match="model must be one of"):
         agent.set_brain(model="gpt")
     with pytest.raises(ValueError, match="brain must be one of"):
-        agent.set_brain("gpt", FABLE)
+        agent.set_brain("gpt", KIMI)
     assert agent.cloud is claude  # a refused switch changes nothing
 
 
 def test_openrouter_alone_and_a_saved_model_that_is_gone(env):
     agent, router, _ = routed(env)  # no Claude brain at all
     assert [m["provider"] for m in agent.cloud_models()] == ["openrouter"] * 3 and agent.cloud is None
-    agent.set_brain(model=FABLE)
+    agent.set_brain(model=KIMI)
     assert agent.cloud is router and agent.brain_info()["keys"] == {"claude": False, "openrouter": True}
     with pytest.raises(ValueError):
         agent.set_brain(model="claude-opus-5-5")
@@ -465,10 +466,10 @@ def test_auto_hands_a_stuck_request_to_the_picked_openrouter_model(env):
     steps = []
     agent, router, local = routed(env, [BrainReply("A pop-up was in the way; closed it and clicked. Done.")], local=stuck)
     agent.on_tool = lambda name, summary: steps.append((name, summary))
-    agent.set_brain("auto", FABLE)
+    agent.set_brain("auto", KIMI)
     assert agent.ask("click it").endswith("Done.")
     assert len(local.seen) == 2 and len(router.seen) == 1
-    assert ("brain", "Handing this over to Claude Fable 5.2") in steps
+    assert ("brain", "Handing this over to Kimi K3.1 Pro") in steps
     assert router.seen[0][-1]["role"] == "tool"  # it sees everything tried so far
 
 
@@ -498,10 +499,10 @@ def test_with_many_plug_ins_it_gets_the_tools_that_fit_and_can_ask_for_more(env)
 # ---------------- what it cost ----------------
 def test_the_meter_takes_openrouters_own_figure(tmp_path):
     m = U.Meter()
-    m.brain(1.0, {"model": FABLE, "cloud": True, "in": 1000, "out": 200, "cache_read": 5000, "cost": 0.0123})
-    m.brain(1.0, {"model": FABLE, "cloud": True, "in": 100, "out": 20, "cost": 0.002})
+    m.brain(1.0, {"model": KIMI, "cloud": True, "in": 1000, "out": 200, "cache_read": 5000, "cost": 0.0123})
+    m.brain(1.0, {"model": KIMI, "cloud": True, "in": 100, "out": 20, "cost": 0.002})
     m.brain(1.0, {"model": "claude-haiku-5-5", "cloud": True, "in": 1000, "out": 100})  # Claude direct: the price list
-    rec = m.done("Claude Fable 5.2", True)
+    rec = m.done("Kimi K3.1 Pro", True)
     assert rec["cost"] == round(0.0143 + U.cost("claude-haiku-5-5", 1000, 100), 6) and rec["cloud"] is True
     assert "cloud" not in U.Meter().done("local", True)
 
@@ -631,13 +632,13 @@ def test_the_command_tries_every_model_and_prints_no_key(tmp_path, monkeypatch, 
                               *weather(), answer("4 C.", cost=0.002),          # Flash: fine
                               failure(404, "No endpoints found."),                # Pro: gone
                               {"data": [{"id": "deepseek/deepseek-v4-pro-1201"}, {"id": FLASH}]},
-                              *weather(), answer("4 C.", cost=0.002))            # Fable: fine
+                              *weather(), answer("4 C.", cost=0.002))            # Kimi: fine
     monkeypatch.setattr(cli, "build_openrouter", lambda cfg: brain)
     assert cli.check_openrouter(cfg) == 1
     out = capsys.readouterr().out
     assert "OpenRouter accepts the key. $9.50" in out and KEY not in out and "sk-or" not in out
     assert "DeepSeek V4.1 Flash" in out and "called the tool and used the tool's answer" in out
-    assert "nowhere to send" in out and "deepseek/deepseek-v4-pro-1201" in out and "Claude Fable 5.2" in out
+    assert "nowhere to send" in out and "deepseek/deepseek-v4-pro-1201" in out and "Kimi K3.1 Pro" in out
     assert "This check cost about $0.0100" in out
 
     brain, _ = brain_with(tmp_path, (401, {"error": {"code": 401, "message": "bad"}}))

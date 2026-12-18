@@ -33,7 +33,10 @@ DEFAULTS: dict = {
     # Everyday actions run without asking. The few that always ask are listed in tools/guard.py.
     "tools": {"enabled": ["files", "apps", "shell", "control", "system", "browser", "cad", "video", "reminders", "briefing", "rules", "planner", "documents", "store"], "max_rounds": 30,
               "auto_approve": ["open_app", "close_app", "type_text", "press_keys", "mouse_click", "list_dir",
-                               "read_file", "search_files", "write_file", "make_dir", "move_path"]},
+                               "read_file", "search_files", "write_file", "make_dir", "move_path"],
+              # Who decides where the guard would ask or refuse (tools/guard.py): rules | model_asks | model.
+              # safety_brain: auto (the cloud brain when the mode uses one and it is connected) | local.
+              "safety": "rules", "safety_brain": "auto"},
     "browser": {"channel": "chrome", "headless": False},  # channel: chrome | msedge
     # The ethical-hacking lab (jarvis/tools/security.py). Its tools show on the dashboard but
     # refuse to run until the Kali VM is set up (scripts/security_lab) and security.vm.host is
