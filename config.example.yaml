@@ -222,7 +222,8 @@ services: []
 # Live web targets need a grant from the security lab first (authorize_target), like nmap or sqlmap.
 # strix:
 #   command: C:/Users/you/strix/.venv/Scripts/strix.exe   # Strix's own program
-#   model: openrouter/deepseek/deepseek-v4.1-flash         # an openrouter/ model uses JARVIS's OpenRouter key
+#   model: openrouter/deepseek/deepseek-v4.1-flash         # the starting model; change it on the Strix screen
+#   models: {}            # extra choices for the picker, e.g. {"anthropic/claude-sonnet-5-5": "Sonnet (own key)"}
 #   folder: ""            # where strix_runs is kept (empty = data/strix)
 #   max_budget_usd: 2     # the most one scan may spend on its AI model
 #   timeout: 7200         # seconds
