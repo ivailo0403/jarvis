@@ -37,7 +37,7 @@ Everything runs on your own machine. No subscription, no data leaves the PC
 | Area | What works |
 |---|---|
 | Talk | Text chat; push-to-talk (hold **Right Ctrl** anywhere); spoken replies in a natural British voice (Kokoro bm_daniel, on the processor; Piper if its files are missing), and talking over him stops him; "Hey Jarvis" wake word (experimental) |
-| Brain | Swappable on the dashboard: **Local** (llama.cpp or Ollama, free and private), **Cloud** (paid per use: Claude Opus 5.5, Sonnet 5.5 or Haiku 5.5 with a Claude key, or DeepSeek V4.1 Flash, DeepSeek V4 Pro or Claude Fable 5.2 with an OpenRouter key), or **Auto** (local first; the cloud brain takes over a request when the local brain gets stuck). `/brain local|auto|cloud` does the same in chat. |
+| Brain | Swappable on the dashboard: **Local** (llama.cpp or Ollama, free and private), **Cloud** (paid per use: Claude Opus 5.5, Sonnet 5.5 or Haiku 5.5 with a Claude key, or DeepSeek V4.1 Flash, DeepSeek V4 Pro or Kimi K3.1 Pro with an OpenRouter key), or **Auto** (local first; the cloud brain takes over a request when the local brain gets stuck). `/brain local|auto|cloud` does the same in chat. |
 | Memory | Every conversation goes to OpenViking, which distils lasting memories (your preferences, habits, past tasks). Each turn, the relevant ones are pulled back in. `/remember`, `/memory` |
 | Files | List, read (also Word, PDF, Excel, PowerPoint, e-books), search by name, create, overwrite, append, move, delete (to Recycle Bin) |
 | Your documents | `search_documents` finds a passage in your own files by meaning, in English or Bulgarian ("the paint offer from the supplier" finds "Quotation... Vinyl Matt 89 EUR"). Reads Word, PDF, Excel, PowerPoint, OpenDocument, e-books, notes and text in `documents.folders` (Documents and Desktop) while JARVIS is idle; the index stays on this PC. Files named like passwords, passes, logins or keys are never read, nor files whose lines look like saved logins (whatever their name), and card numbers or codes in results are hidden. `documents_index` shows it, refreshes it, or adds a folder |
@@ -159,7 +159,7 @@ group with three ready-made choices:
 |---|---|---|
 | DeepSeek V4.1 Flash | everyday requests: quick, sees pictures | about $0.05 / $0.48 |
 | DeepSeek V4 Pro | harder requests; text only, so it is not shown screenshots | about $0.55 to $1.30 / $2 to $4, by provider |
-| Claude Fable 5.2 | the hardest jobs: first on the Artificial Analysis Intelligence Index that month | $8 / $40 |
+| Kimi K3.1 Pro | the hardest jobs: Moonshot AI's flagship, sees pictures, 1M-token window | about $2 / $10 at Moonshot's own price; $0.20 to $4.60 / $5 to $23 across providers |
 
 Prices change and differ by provider; each answer is logged with what
 OpenRouter actually charged. Pick one of them and the key field asks for the

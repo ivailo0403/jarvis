@@ -38,7 +38,7 @@ NAMES = {"claude-fable-5-2": "Claude Fable 5.2", "claude-opus-5-5": "Claude Opus
          "claude-haiku-5-5": "Claude Haiku 5.5",
          # through OpenRouter (brain/openrouter.py)
          "deepseek/deepseek-v4.1-flash": "DeepSeek V4.1 Flash", "deepseek/deepseek-v4-pro-0813": "DeepSeek V4 Pro",
-         "anthropic/claude-fable-5.2": "Claude Fable 5.2 (OpenRouter)"}
+         "moonshotai/kimi-k3.1-pro": "Kimi K3.1 Pro"}
 PERIODS = {"today": "Today", "7d": "Last 7 days", "30d": "Last 30 days", "month": "This month"}
 MAX_BYTES = 5_000_000  # then the file starts again (the old one kept as usage.old.jsonl)
 

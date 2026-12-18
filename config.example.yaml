@@ -65,7 +65,7 @@ brain:
     # credit. Pick an OpenRouter model on the dashboard under Brain and paste the key there: it is kept
     # in data/openrouter.key for JARVIS alone. Never put the key in this file.
     # Ready-made choices: DeepSeek V4.1 Flash (quick and cheap), DeepSeek V4 Pro (stronger, text only)
-    # and Claude Fable 5.2 (the strongest, and by far the dearest).
+    # and Kimi K3.1 Pro (the strongest, and the dearest).
     # python -m jarvis --check-openrouter tries the key and each model with one small paid question.
     enabled: true
     max_tokens: 16000        # the longest answer, the model's thinking included

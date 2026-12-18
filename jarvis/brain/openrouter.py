@@ -3,9 +3,9 @@
 Pick one on the dashboard (Brain). The ready-made choices:
   deepseek/deepseek-v4.1-flash    DeepSeek V4.1 Flash   quick and very cheap, sees pictures
   deepseek/deepseek-v4-pro-0813   DeepSeek V4 Pro       DeepSeek's strongest, text only
-  anthropic/claude-fable-5.2      Claude Fable 5.2      first on the Artificial Analysis Intelligence Index in
-                                                        December 2026, and priced like it ($8 in, $40 out per
-                                                        million tokens: many times DeepSeek V4 Pro)
+  moonshotai/kimi-k3.1-pro        Kimi K3.1 Pro         Moonshot AI's flagship (October 2026): sees pictures,
+                                                        1M-token window, about $2 in and $10 out per million
+                                                        tokens at Moonshot's own price
 More can be listed in config.yaml under brain.openrouter.models. The local brain and the direct Claude
 brain stay exactly as they were; this is one more thing the Brain switch can point at.
 
@@ -40,8 +40,8 @@ MODELS: dict[str, dict[str, Any]] = {
                                      "effort": "low"},
     "deepseek/deepseek-v4-pro-0813": {"label": "DeepSeek V4 Pro", "about": "stronger, text only", "vision": False,
                                       "effort": "medium"},
-    "anthropic/claude-fable-5.2": {"label": "Claude Fable 5.2", "about": "the strongest, costs the most",
-                                   "vision": True, "effort": "medium"},
+    "moonshotai/kimi-k3.1-pro": {"label": "Kimi K3.1 Pro", "about": "the strongest, costs the most", "vision": True,
+                                 "effort": "medium"},
 }
 DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash"
 EFFORTS = ("minimal", "low", "medium", "high", "xhigh", "max")
