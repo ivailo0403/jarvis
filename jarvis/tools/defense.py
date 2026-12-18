@@ -12,6 +12,11 @@ other side's IP and what is known about it:
   programs talk out, flagged when the program runs from a temp or download folder or uses
   a port malware likes.
 
+Deep watch (scripts/defense/setup_deep_defense.ps1) adds what catches a careful intruder: Sysmon,
+Hayabusa running the Sigma rules over the newest events every few minutes (Hunt), bait files whose
+every read is audited, alarms for erased logs and protection switched off, and a copy of every alert
+off this PC (Telegram, and a cloud-synced folder).
+
 Addresses on the internet are looked up (country, city, ISP, network) at ipinfo.io, which is
 sent the address and nothing else; local addresses never leave the PC. Answers are kept in
 data/security/defense/ for a week. defense.ip_lookup: false turns the lookups off.
@@ -55,7 +60,9 @@ LOCAL_NETS = [ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "
 CGNAT = ipaddress.ip_network("100.64.0.0/10")
 LEVELS = ("info", "low", "medium", "high")
 WHAT = {"scan": "Port scan", "blocked": "Blocked connection", "login": "Failed sign-in", "guessing": "Password guessing",
-        "threat": "Threat found by Defender", "inbound": "Connection in from outside", "outgoing": "Unusual outgoing connection"}
+        "threat": "Threat found by Defender", "inbound": "Connection in from outside", "outgoing": "Unusual outgoing connection",
+        "sigma": "Attacker behaviour (Sigma rule)", "wiped": "Logs erased", "tamper": "Protection switched off",
+        "bait": "Bait file opened"}
 
 # One PowerShell run gathers everything Windows-side; each part fails on its own (no permission, not on).
 PS_COLLECT = r"""
@@ -81,6 +88,19 @@ $out.listen = @(Get-NetTCPConnection -State Listen | ForEach-Object {
   $q = $procs[[int]$_.OwningProcess]
   [ordered]@{ local = "$($_.LocalAddress)"; lport = $_.LocalPort; pid = $_.OwningProcess; name = "$($q[0])"; path = "$($q[1])" } })
 $out.blocked_rules = @(Get-NetFirewallRule -DisplayName 'JARVIS block *' | ForEach-Object { "$($_.DisplayName)" } | Sort-Object -Unique)
+# Signs a careful intruder leaves: logs wiped, Sysmon or Defender switched off, a bait file opened.
+$out.wiped = @(Get-WinEvent -FilterHashtable @{LogName='Security'; Id=1102; StartTime=$since} -MaxEvents 20 | ForEach-Object { [ordered]@{ t = $_.TimeCreated.ToUniversalTime().ToString('o'); log = 'Security' } }) +
+             @(Get-WinEvent -FilterHashtable @{LogName='System'; Id=104; StartTime=$since} -MaxEvents 20 | ForEach-Object { [ordered]@{ t = $_.TimeCreated.ToUniversalTime().ToString('o'); log = "$($_.Properties[2].Value)" } })
+$svc = Get-Service Sysmon64, Sysmon -ErrorAction SilentlyContinue | Select-Object -First 1
+$out.sysmon = if ($svc) { "$($svc.Status)" } else { 'missing' }
+$mp = Get-MpComputerStatus
+$out.defender = if ($mp) { [ordered]@{ realtime = [bool]$mp.RealTimeProtectionEnabled; tamper = [bool]$mp.IsTamperProtected; antivirus = [bool]$mp.AntivirusEnabled } } else { $null }
+$bait = @($env:JD_BAIT -split '\|' | Where-Object { $_ })
+if ($bait.Count) {
+  $out.bait = @(Get-WinEvent -FilterHashtable @{LogName='Security'; Id=4663; StartTime=$since} -MaxEvents 3000 | Where-Object { $bait -contains "$($_.Properties[6].Value)" } | ForEach-Object {
+    $p = $_.Properties
+    [ordered]@{ t = $_.TimeCreated.ToUniversalTime().ToString('o'); file = "$($p[6].Value)"; user = "$($p[1].Value)"; pid = [int64]$p[10].Value; process = "$($p[11].Value)" } })
+}
 $out | ConvertTo-Json -Depth 5 -Compress
 """
 
@@ -88,6 +108,32 @@ $out | ConvertTo-Json -Depth 5 -Compress
 # ---------------------------------------------------------------- settings and storage
 def conf(cfg: dict) -> dict:
     return (cfg or {}).get("defense") or {}
+
+
+DEFENSE_DIR = Path(r"C:\ProgramData\JarvisDefense")
+# Bait files the setup script makes; nobody has a reason to open them, so any read is a strong sign.
+BAIT_DEFAULT = ("~/Documents/Passwords.kdbx", "~/Desktop/bank-logins.txt", "~/Documents/crypto-wallet-backup.txt")
+# Programs that read every file as part of their job (antivirus, search, cloud sync): their reads aren't alarms.
+BAIT_READERS = {"msmpeng.exe", "mpdefendercoreservice.exe", "searchprotocolhost.exe", "searchindexer.exe",
+                "searchfilterhost.exe", "onedrive.exe", "filecoauth.exe"}
+
+
+def bait_files(cfg: dict) -> list[str]:
+    items = conf(cfg).get("bait_files")
+    if items is None:  # the setup script writes where it really put them (Documents may live in OneDrive)
+        try:
+            items = [ln.strip() for ln in (DEFENSE_DIR / "bait.txt").read_text(encoding="utf-8-sig").splitlines() if ln.strip()]
+        except OSError:
+            items = list(BAIT_DEFAULT)
+    return [str(Path(p).expanduser()) for p in items or []]
+
+
+def hayabusa_exe(cfg: dict) -> Path | None:
+    given = conf(cfg).get("hayabusa")
+    if given:
+        return Path(given) if Path(given).is_file() else None
+    found = sorted((DEFENSE_DIR / "hayabusa").glob("hayabusa*.exe")) if (DEFENSE_DIR / "hayabusa").is_dir() else []
+    return next((f for f in found if "live-response" not in f.name.lower()), None)
 
 
 def folder(ctx: ToolContext) -> Path:
@@ -309,6 +355,38 @@ def incidents(drops: list[dict], logins: list[dict], threats: list[dict], conns:
     return out
 
 
+def tamper_incidents(raw: dict, since: float) -> list[dict]:
+    """A careful intruder's traces: wiped logs, Sysmon or Defender off, a bait file opened."""
+    out, now = [], time.time()
+    for w in raw.get("wiped") or []:
+        t = _iso(w.get("t", ""))
+        if t >= since:
+            out.append({"kind": "wiped", "level": "high", "ip": "", "count": 1, "first": t, "last": t, "ports": [],
+                        "detail": f"the {w.get('log') or '?'} log was erased; intruders do this to hide what they did"})
+    if raw.get("sysmon") not in (None, "missing", "Running"):
+        out.append({"kind": "tamper", "level": "high", "ip": "", "count": 1, "first": now, "last": now, "ports": [],
+                    "detail": f"Sysmon is {raw['sysmon']}: it records everything that runs, and it was switched off"})
+    mp = raw.get("defender") or {}
+    if mp and (mp.get("realtime") is False or mp.get("antivirus") is False):
+        out.append({"kind": "tamper", "level": "high", "ip": "", "count": 1, "first": now, "last": now, "ports": [],
+                    "detail": "Microsoft Defender's real-time protection is off"})
+    me = __import__("os").getpid()
+    reads: dict[str, list[dict]] = defaultdict(list)
+    for b in raw.get("bait") or []:
+        proc = str(b.get("process") or "")
+        if Path(proc.replace("\\", "/")).name.lower() in BAIT_READERS or int(b.get("pid") or 0) == me:
+            continue
+        t = _iso(b.get("t", ""))
+        if t >= since:
+            reads[str(b.get("file"))].append({**b, "t": t})
+    for f, rows in reads.items():
+        rows.sort(key=lambda r: r["t"])
+        procs = sorted({Path(str(r.get("process") or "?").replace("\\", "/")).name for r in rows})
+        out.append({"kind": "bait", "level": "high", "ip": "", "count": len(rows), "first": rows[0]["t"], "last": rows[-1]["t"],
+                    "ports": [], "detail": f"bait file {f} was opened by {', '.join(procs)} as {rows[-1].get('user') or '?'}"})
+    return out
+
+
 def overall(items: list[dict]) -> str:
     top = max((LEVELS.index(i["level"]) for i in items), default=0)
     return LEVELS[top]
@@ -349,28 +427,173 @@ def hourly(items: list[dict], drops: list[dict], hours: int, now: float) -> list
     return buckets
 
 
+# ---------------------------------------------------------------- hunting with Sigma rules (Hayabusa)
+# Logs worth hunting in. Missing ones (Sysmon not installed yet) are skipped.
+HUNT_CHANNELS = ("Security", "System", "Microsoft-Windows-Sysmon/Operational", "Microsoft-Windows-PowerShell/Operational",
+                 "Windows PowerShell", "Microsoft-Windows-Windows Defender/Operational", "Microsoft-Windows-TaskScheduler/Operational",
+                 "Microsoft-Windows-WMI-Activity/Operational", "Microsoft-Windows-Bits-Client/Operational",
+                 "Microsoft-Windows-TerminalServices-LocalSessionManager/Operational", "Microsoft-Windows-Windows Firewall With Advanced Security/Firewall")
+HUNT_LEVEL = {"crit": "high", "critical": "high", "high": "high", "med": "medium", "medium": "medium", "low": "low"}
+HUNT_KEEP_DAYS = 7
+
+
+def parse_hayabusa(lines: list[str]) -> list[dict]:
+    """Hayabusa's JSONL output (json-timeline -L) as detections: rule, level, when, details, ATT&CK tactics."""
+    out = []
+    for line in lines:
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        level = HUNT_LEVEL.get(str(r.get("Level", "")).lower())
+        if not level:
+            continue  # informational
+        details = r.get("Details")
+        if isinstance(details, dict):
+            details = " ¦ ".join(f"{k}: {v}" for k, v in details.items() if v not in ("", "-", None))
+        tactics = r.get("MitreTactics") or []
+        if isinstance(tactics, str):
+            tactics = [t.strip() for t in tactics.split("¦") if t.strip()]
+        stamp = re.sub(r"^(\S+) (\S+) ?", r"\1T\2", str(r.get("Timestamp", "")).strip())  # "2026-12-18 10:00:00.000 +00:00"
+        out.append({"t": _iso(stamp), "rule": str(r.get("RuleTitle", "?")), "level": level,
+                    "channel": str(r.get("Channel", "")), "event": r.get("EventID", ""), "record": r.get("RecordID", ""),
+                    "details": str(details or "")[:400], "tactics": list(tactics)[:4], "rule_id": str(r.get("RuleID", ""))})
+    return out
+
+
+class Hunt:
+    """Every few minutes: copy the newest events out of the logs (wevtutil, no admin needed with Event Log
+    Readers), let Hayabusa run thousands of Sigma rules over them, keep a week of detections."""
+
+    def __init__(self, ctx: ToolContext, runner: Callable[..., subprocess.CompletedProcess] | None = None):
+        self.ctx = ctx
+        self.dir = folder(ctx) / "hunt"
+        self.path = folder(ctx) / "detections.json"
+        self.runner = runner or (lambda argv, cwd=None: subprocess.run(argv, capture_output=True, text=True, timeout=600, cwd=cwd,
+                                                                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)))
+        self.lock = threading.Lock()
+
+    def state(self) -> dict:
+        return _load(self.path, {"last": 0, "items": [], "ran": 0, "note": ""})
+
+    def detections(self, since: float) -> list[dict]:
+        return [d for d in self.state()["items"] if d["t"] >= since]
+
+    def run(self, now: float | None = None) -> dict:
+        with self.lock:
+            now = now or time.time()
+            st = self.state()
+            exe = hayabusa_exe(self.ctx.cfg)
+            if not exe:
+                st["note"] = "Hayabusa isn't installed (run scripts/defense/setup_deep_defense.ps1 as administrator)"
+                _save(self.path, st)
+                return st
+            start = max(st.get("last", 0) - 60, now - 24 * 3600)  # a minute of overlap; never more than a day
+            ms = int((now - start) * 1000)
+            self.dir.mkdir(parents=True, exist_ok=True)
+            for old in self.dir.glob("*.evtx"):
+                old.unlink(missing_ok=True)
+            got = 0
+            for i, ch in enumerate(HUNT_CHANNELS):
+                r = self.runner(["wevtutil", "epl", ch, str(self.dir / f"{i:02d}.evtx"), f"/q:*[System[TimeCreated[timediff(@SystemTime) <= {ms}]]]", "/ow:true"])
+                got += r.returncode == 0
+            out = self.dir / "detections.jsonl"
+            r = self.runner([str(exe), "json-timeline", "--directory", str(self.dir), "--output", str(out), "--JSONL-output",
+                             "--no-wizard", "--UTC", "--quiet", "--no-summary", "--clobber", "--min-level", "low", "--profile", "verbose"],
+                            str(exe.parent))  # its rules folder is found from where it runs
+            if r.returncode != 0 and not out.exists():
+                st["note"] = f"Hayabusa failed: {(r.stderr or r.stdout or '').strip()[-200:]}"
+                _save(self.path, st)
+                return st
+            try:
+                found = parse_hayabusa(out.read_text(encoding="utf-8", errors="replace").splitlines())
+            except OSError:
+                found = []
+            seen = {(d["rule"], d["channel"], str(d["record"])) for d in st["items"]}
+            new = [d for d in found if (d["rule"], d["channel"], str(d["record"])) not in seen]
+            keep = now - HUNT_KEEP_DAYS * 86400
+            st["items"] = sorted([d for d in st["items"] + new if d["t"] >= keep], key=lambda d: d["t"], reverse=True)[:2000]
+            st.update({"last": now, "ran": now, "logs": got, "note": "" if got else "no logs could be read (Event Log Readers?)",
+                       "new": len(new)})
+            _save(self.path, st)
+            return st
+
+
+def sigma_incidents(dets: list[dict]) -> list[dict]:
+    """One incident per rule: how often it fired, when last, and the newest details."""
+    by_rule: dict[str, list[dict]] = defaultdict(list)
+    for d in dets:
+        by_rule[d["rule"]].append(d)
+    out = []
+    for rule, rows in by_rule.items():
+        rows.sort(key=lambda d: d["t"])
+        top = max(rows, key=lambda d: LEVELS.index(d["level"]))
+        tactics = sorted({t for d in rows for t in d.get("tactics", [])})
+        out.append({"kind": "sigma", "level": top["level"], "ip": "", "count": len(rows), "first": rows[0]["t"], "last": rows[-1]["t"],
+                    "ports": [], "rule": rule, "tactics": tactics, "sample": rows[-1]["details"][:300],
+                    "detail": f"{rule}" + (f" [{', '.join(tactics)}]" if tactics else "") + f": {rows[-1]['details'][:200]}"})
+    return out
+
+
+# ---------------------------------------------------------------- copies off this PC
+def offsite_dir(cfg: dict) -> Path | None:
+    """Where every alert is also written, so wiping this PC's logs can't hide it: a folder a cloud drive
+    uploads. "auto" = OneDrive's folder when there is one."""
+    import os
+
+    want = str(conf(cfg).get("offsite_folder", "auto") or "")
+    if not want:
+        return None
+    if want == "auto":
+        base = os.environ.get("OneDrive") or os.environ.get("OneDriveConsumer")
+        return Path(base) / "JarvisDefense" if base and Path(base).is_dir() else None
+    return Path(want).expanduser()
+
+
+def copy_offsite(cfg: dict, items: list[dict]) -> str:
+    """Append alerts to today's file in the off-PC folder. Returns the folder, or "" when there is none."""
+    where = offsite_dir(cfg)
+    if not where or not items:
+        return str(where or "")
+    try:
+        where.mkdir(parents=True, exist_ok=True)
+        with (where / time.strftime("alerts-%Y-%m-%d.jsonl")).open("a", encoding="utf-8") as f:
+            for i in items:
+                f.write(json.dumps({k: v for k, v in i.items() if k != "info"} | {"where": (i.get("info") or {}).get("where", ""),
+                                                                                  "logged": time.time()}, ensure_ascii=False) + "\n")
+    except OSError as e:
+        log.info("couldn't copy alerts off the PC: %s", e)
+        return ""
+    return str(where)
+
+
 # ---------------------------------------------------------------- gathering
 class Watch:
     """Collects and caches; the dashboard screen, the tool and the alert loop all read from here."""
 
     def __init__(self, ctx: ToolContext, runner: Callable[[int], dict] | None = None,
-                 firewall: Callable[[dict], tuple[str, str]] | None = None, lookup: Lookup | None = None):
+                 firewall: Callable[[dict], tuple[str, str]] | None = None, lookup: Lookup | None = None,
+                 hunt: Hunt | None = None):
         self.ctx = ctx
         self.runner = runner or self._powershell
         self.firewall = firewall or read_firewall
         c = conf(ctx.cfg)
         self.lookup = lookup or Lookup(folder(ctx) / "ipinfo.json", bool(c.get("ip_lookup", True)), token=str(c.get("ipinfo_token") or ""))
+        self.hunt = hunt or Hunt(ctx)
         self.cached: tuple[float, int, dict] | None = None
         self.lock = threading.Lock()
 
-    @staticmethod
-    def _powershell(hours: int) -> dict:
+    def _powershell(self, hours: int) -> dict:
+        cfg = self.ctx.cfg
         if platform.system() != "Windows":
             return {"unsupported": True}
         import os
 
         r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", PS_COLLECT], capture_output=True,
-                           text=True, timeout=60, env={**os.environ, "JD_HOURS": str(hours)},
+                           text=True, timeout=60, env={**os.environ, "JD_HOURS": str(hours), "JD_BAIT": "|".join(bait_files(cfg))},
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         try:
             return json.loads(r.stdout.strip() or "{}")
@@ -393,6 +616,9 @@ class Watch:
         drops = parse_firewall(text) if text else []
         items = incidents(drops, raw.get("logins") or [], raw.get("threats") or [], raw.get("conns") or [],
                           raw.get("listen") or [], since)
+        hunt = self.hunt.state()
+        items += tamper_incidents(raw, since) + sigma_incidents(self.hunt.detections(since))
+        items.sort(key=lambda i: i["last"], reverse=True)
         budget = [int(conf(self.ctx.cfg).get("lookups_per_refresh", 25))]
         for i in items:
             if i["ip"]:
@@ -414,21 +640,32 @@ class Watch:
                        "note": "" if raw.get("logins_ok", True) else "no permission to read the Security log (Event Log Readers)"},
             "defender": {"ok": bool(raw.get("threats_ok", not raw.get("unsupported"))) and not raw.get("unsupported"), "note": ""},
             "connections": {"ok": not raw.get("unsupported") and "conns" in raw, "note": ""},
+            "sysmon": {"ok": raw.get("sysmon") == "Running",
+                       "note": "" if raw.get("sysmon") == "Running" else "Sysmon isn't installed (scripts/defense/setup_deep_defense.ps1)"},
+            "sigma": {"ok": bool(hunt.get("ran")) and not hunt.get("note"), "note": hunt.get("note") or ("" if hunt.get("ran") else "first hunt runs a minute after the dashboard starts")},
+            "bait": {"ok": bool(bait_files(self.ctx.cfg)) and all(Path(b).exists() for b in bait_files(self.ctx.cfg)),
+                     "note": "" if all(Path(b).exists() for b in bait_files(self.ctx.cfg)) else "bait files not made yet (scripts/defense/setup_deep_defense.ps1)"},
         }
         if raw.get("unsupported"):
             for s in sources.values():
                 s["note"] = s["note"] or "Windows only"
         counts = Counter(i["kind"] for i in items)
+        counts["tamper"] += counts["wiped"] + counts["bait"]
         return {"level": overall(items), "hours": hours, "at": now, "incidents": items[:300],
                 "counts": {"blocked": sum(1 for d in drops if d["t"] >= since), "scans": counts["scan"],
                            "logins": sum(i["count"] for i in items if i["kind"] in ("login", "guessing")),
                            "guessing": counts["guessing"], "threats": counts["threat"],
-                           "outgoing": counts["outgoing"], "inbound": counts["inbound"]},
+                           "outgoing": counts["outgoing"], "inbound": counts["inbound"],
+                           "sigma": counts["sigma"], "tamper": counts["tamper"]},
                 "attackers": len({i["ip"] for i in items if i["ip"] and i["kind"] != "outgoing"}),
                 "hourly": hourly(items, [d for d in drops if d["t"] >= since], hours, now),
                 "exposed": exposed(raw.get("listen") or []), "talkers": talkers, "blocked_ips": sorted(blocked),
                 "sources": sources, "error": raw.get("error", ""), "setup": "scripts/defense/setup_defense.ps1",
-                "lookups": bool(conf(self.ctx.cfg).get("ip_lookup", True))}
+                "lookups": bool(conf(self.ctx.cfg).get("ip_lookup", True)),
+                "hunt": {"ran": hunt.get("ran", 0), "rules_fired": len({d["rule"] for d in self.hunt.detections(since)}),
+                         "note": hunt.get("note", "")},
+                "bait_files": [{"path": b, "there": Path(b).exists()} for b in bait_files(self.ctx.cfg)],
+                "offsite": str(offsite_dir(self.ctx.cfg) or ""), "defender": raw.get("defender"), "sysmon": raw.get("sysmon", "")}
 
 
 _WATCH: dict[int, Watch] = {}
@@ -466,7 +703,8 @@ def intrusion_report(ctx: ToolContext, hours: int = 24) -> str:
     head = {"info": "All quiet", "low": "Nothing serious", "medium": "Worth a look", "high": "Act now"}[d["level"]]
     c = d["counts"]
     lines = [f"{head}. Last {hours} h: {c['blocked']} blocked packet(s), {c['scans']} port scan(s), {c['logins']} failed sign-in(s), "
-             f"{c['threats']} threat(s), {c['outgoing']} unusual outgoing connection(s), from {d['attackers']} address(es)."]
+             f"{c['threats']} threat(s), {c['outgoing']} unusual outgoing connection(s), {c['sigma']} attacker-behaviour rule(s) fired, "
+             f"{c['tamper']} sign(s) of tampering, from {d['attackers']} address(es)."]
     serious = [i for i in d["incidents"] if i["level"] in ("medium", "high")]
     lines += [describe(i) for i in (serious or d["incidents"])[:12]]
     if d["exposed"]:
@@ -527,7 +765,7 @@ class Alerts:
         self.stop = threading.Event()
 
     def key(self, i: dict) -> str:
-        return f"{i['kind']}|{i['ip']}|{i['detail'][:60] if i['kind'] in ('threat', 'outgoing') else ''}"
+        return f"{i['kind']}|{i['ip']}|{i.get('rule') or (i['detail'][:60] if i['kind'] in ('threat', 'outgoing', 'bait', 'wiped', 'tamper') else '')}"
 
     def check(self) -> list[str]:
         c = conf(self.ctx.cfg)
@@ -544,12 +782,20 @@ class Alerts:
             text = "Defense alert:\n" + "\n".join(describe(i) for i in new[:6])
             if len(new) > 6:
                 text += f"\n…and {len(new) - 6} more. Open Apps > Defense."
+            where = copy_offsite(self.ctx.cfg, new)
+            if where:
+                text += f"\n(Copied off this PC to {where}.)"
             self.tell(text)
         return [describe(i) for i in new]
 
     def loop(self) -> None:
+        hunt_every = max(60.0, float(conf(self.ctx.cfg).get("hunt_minutes", 10)) * 60)
+        last_hunt = 0.0
         while not self.stop.wait(self.every):
             try:
+                if time.monotonic() - last_hunt >= hunt_every and hayabusa_exe(self.ctx.cfg):
+                    last_hunt = time.monotonic()
+                    watch(self.ctx).hunt.run()
                 self.check()
             except Exception as e:
                 log.info("defense check failed: %s", e)

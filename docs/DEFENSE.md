@@ -55,6 +55,28 @@ account may read), adds your account to *Event Log Readers* so failed sign-ins c
 sure Windows records failed sign-ins. Sign out and back in once afterwards. Until then the screen says
 which parts it can't see yet. Defender and live connections work without it.
 
+## Deep watch: catching a careful intruder
+
+The cards above catch noisy attacks. Someone who knows what they are doing gets in quietly (a phishing link,
+a stolen password), uses Windows' own tools and wipes logs. A second admin script adds what catches that:
+
+```
+powershell -ExecutionPolicy Bypass -File scripts\defense\setup_deep_defense.ps1
+```
+
+| Piece | What it does |
+|-------|--------------|
+| **Sysmon** (Microsoft Sysinternals, config: Olaf Hartong's sysmon-modular) | records every program start with its command line, network connections, autostart and driver changes. The download is checked for Microsoft's signature |
+| **Hayabusa** (Yamato Security) with the **Sigma** rules | every 10 minutes JARVIS copies the newest events out of the logs (`wevtutil`, no admin needed) and Hayabusa runs thousands of Sigma rules over them: encoded PowerShell, credential theft from LSASS, new scheduled tasks and services, lateral movement and more. Each hit shows with its ATT&CK tactic in **Attacker behaviour** |
+| **PowerShell script logging** | the text of every script that runs (event 4104), so a hidden script is still readable |
+| **Bait files** | `Passwords.kdbx`, `bank-logins.txt`, `crypto-wallet-backup.txt` in Documents and on the Desktop, with fake contents. Windows records every read; any read by a program other than the antivirus, search indexer, OneDrive or JARVIS itself is a high alert at once. Don't open them yourself |
+| **Tamper alarms** | erased Security/System logs (events 1102, 104), Sysmon stopped, Defender real-time protection off: each is a high alert |
+| **Copies off this PC** | every alert goes to your Telegram at once, and is also appended to `JarvisDefense\alerts-<date>.jsonl` in your OneDrive folder (`defense.offsite_folder`: `auto`, a folder path, or empty for none). Wiping this PC afterwards doesn't erase what was already sent |
+
+Honest limits: a skilled intruder who gets administrator rights can switch these off, but switching them off is
+itself recorded and alerted before it takes effect. A network-wide view (every device in the house) still needs
+a small always-on box running Suricata and Zeek.
+
 ## Privacy
 
 Everything stays on this PC under `data/security/defense/` (git-ignored). Internet addresses, and only

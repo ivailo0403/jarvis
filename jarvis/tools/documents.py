@@ -45,7 +45,7 @@ SKIP_DIRS = {"node_modules", "__pycache__", "venv", ".venv", "site-packages", "a
 # Files that look like they hold passwords or keys are never read.
 # "passes", "pw", "logins" too ("lol passes.txt" was found on the home PC); a "boarding pass" is skipped
 # with them, which is a fair price.
-SECRET_NAME = re.compile(r"(^\.env|\.(key|pem|pfx|p12|kdbx|ppk)$|id_rsa|id_ed25519|credential|password|passwd|парол"
+SECRET_NAME = re.compile(r"(^\.env|\.(key|pem|pfx|p12|kdbx|ppk)$|id_rsa|id_ed25519|credential|password|passwd|logins|парол"
                          r"|secret|token|wallet|recovery|backup.?codes|2fa|api.?keys?|licen[cs]e.?keys?"
                          r"|(?<![a-z])(?:pass(?:es|code|codes|phrase|phrases|key|keys|wd|words?)?|pw|pwd|pwds|pins?"
                          r"|logins?|акаунт\w*|пасове|пин(?:ове)?)(?![a-z]))", re.I)
