@@ -32,7 +32,7 @@ CORE = (
     "type_text", "press_keys", "mouse_click", "screenshot",
     "browser_open", "browser_read", "browser_click", "browser_type", "browser_keys", "browser_find",
     "browser_look", "browser_back", "browser_scroll",
-    "calculate", "remind_me", "set_timer", "reminders", "read_diary", "more_tools",
+    "calculate", "remind_me", "set_timer", "reminders", "read_diary", "plan", "more_tools",
 )
 
 # Words people say that tool descriptions don't: each adds the words the tools do use.

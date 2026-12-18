@@ -136,6 +136,10 @@ class Agent:
             out += ("\n- Never do arithmetic in your head: use calculate for every sum (prices, VAT, discounts, lev/euro, sizes), "
                     "materials for how much paint, tiles, flooring, wallpaper, bags or concrete a job takes, and make_offer "
                     "for a customer offer.")
+        if "plan" in self.registry.tools:
+            out += ("\n- For a job that takes more than two or three steps, write the steps down first with plan(action='set'), "
+                    "then do them one at a time and mark each done as you finish it. Your open steps come back in the "
+                    "[context] block until the job is finished.")
         return out
 
     def _desktop_hint(self) -> str:
@@ -176,6 +180,12 @@ class Agent:
             lines += store(self.ctx).context_lines()
         except Exception as e:
             log.warning("rules unreadable: %s", e)
+        try:
+            from .planner import store as plan_store
+
+            lines += plan_store(self.ctx).context_lines()
+        except Exception as e:
+            log.warning("plan unreadable: %s", e)
         if known:
             lines.append("Methods that worked before for similar requests (reuse them if they fit):")
             lines += [f"- '{k['ask']}': {' -> '.join(k['steps'])[:400]}" for k in known]

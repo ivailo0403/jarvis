@@ -3,7 +3,7 @@ from .registry import Registry, Risk, Tool, ToolContext
 
 
 NEWER = ("contacts", "mail", "messages", "business", "phone", "workshop", "upscayl", "obs", "music", "audiobooks", "openscad",
-         "sketch", "sync", "security", "motion", "recolour")
+         "sketch", "sync", "security", "motion", "recolour", "planner")
 # Each module with its own Apps screen; status(ctx) feeds the screen (GET /api/x/<name>).
 SCREEN_MODULES = ("workshop", "upscayl", "obs", "music", "audiobooks", "openscad", "sketch", "sync", "motion")
 
@@ -29,6 +29,10 @@ def build_registry(cfg: dict) -> Registry:
         from .. import rules
 
         rules.register(reg)
+    if "planner" in enabled:
+        from .. import planner
+
+        planner.register(reg)
     if "documents" in enabled:
         from . import documents
 
