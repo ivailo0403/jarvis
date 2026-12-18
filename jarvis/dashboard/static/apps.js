@@ -1717,6 +1717,11 @@ SCREENS.defense = tools => {
     if (j && j.state === "done") { say(j.result); SCREENS.defense.ref && SCREENS.defense.ref(); }
   };
 
+  const mark = async args => {
+    const j = await run("defense_mark", args, { wait: 120, quiet: true });
+    if (j && j.state === "done") { say(j.result); SCREENS.defense.ref && SCREENS.defense.ref(); }
+  };
+
   const wrap = xscreen("defense", (body, d, refresh) => {
     SCREENS.defense.ref = refresh;
     tools.textContent = "";
@@ -1748,7 +1753,10 @@ SCREENS.defense = tools => {
       sig.slice().sort((a, b) => (a.known ? 1 : 0) - (b.known ? 1 : 0)).slice(0, 40).map(i => h("div", { class: "drow dsig" }, lvTag(i.level),
         h("span", { title: i.detail }, i.rule, h("small", {}, (i.known ? "normal on this PC since setup, not alerted. " : "") + (i.sample || ""))),
         h("span", { class: "dtac" }, (i.tactics || []).map(t => h("em", {}, t))),
-        h("span", {}, i.count + "×"), h("span", {}, ago(i.last)))))
+        h("span", {}, i.count + "×"), h("span", {}, ago(i.last)),
+        h("span", { class: "fa" }, i.marked ? btn("Alert again", () => mark({ action: "not_normal", rule: i.rule, program: i.proc }), "sm")
+          : !i.known && i.proc ? btn("Mark normal", () => mark({ action: "normal", rule: i.rule, program: i.proc }), "sm",
+            "Checked it and it's fine: stop alerting on this rule from " + i.proc + " (other programs still alert)") : null))))
       : note(d.hunt.ran ? "No Sigma rule fired. Hayabusa checks the newest events every 10 minutes." : "Waiting for the first hunt (needs Sysmon and Hayabusa from the deep-defense setup).")));
     const list = d.incidents.filter(i => i.kind !== "sigma" && (showLow || i.level !== "low"));
     const hidden = d.incidents.filter(i => i.kind !== "sigma").length - list.length;
@@ -1761,7 +1769,9 @@ SCREENS.defense = tools => {
         h("span", {}, String(i.count)), h("span", {}, ago(i.last)),
         h("span", { class: "fa" }, i.ip && !(i.info && i.info.local && i.kind !== "inbound")
           ? (i.blocked ? btn("Unblock", () => block(i.ip, true), "sm") : btn("Block", () => block(i.ip), "sm")) : null,
-          i.ip ? btn("Copy", () => { navigator.clipboard && navigator.clipboard.writeText(i.ip); say("Copied " + i.ip); }, "sm") : null))))
+          i.ip ? btn("Copy", () => { navigator.clipboard && navigator.clipboard.writeText(i.ip); say("Copied " + i.ip); }, "sm") : null,
+          i.dismissed ? btn("Undo", () => mark({ action: "undismiss", key: i.key }), "sm")
+            : i.level !== "low" ? btn("Dismiss", () => mark({ action: "dismiss", key: i.key }), "sm") : null))))
       : note(d.incidents.length ? "Only small stuff (single blocked packets). Show everything to see it." : "Nobody is knocking. Nothing was blocked, no failed sign-ins, no threats."),
       hidden && list.length ? note(`${hidden} small item(s) hidden: single blocked packets from one address.`) : null));
     body.append(h("div", { class: "two" },

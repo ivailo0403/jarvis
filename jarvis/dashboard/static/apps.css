@@ -329,5 +329,5 @@ a.ib{display:inline-flex;align-items:center;text-decoration:none}
 .ddeep b{display:block;font:500 14px var(--sans);color:#fff;margin-bottom:4px}
 .ddeep small{display:block;margin-top:4px;font:11px/1.35 var(--mono);color:var(--dim);overflow-wrap:anywhere}
 .dstate{font:600 12px var(--mono)}.dstate.d-ok{color:var(--grn)}.dstate.d-mid{color:#ffb547}
-.drow.dsig{grid-template-columns:44px minmax(200px,2fr) minmax(120px,1fr) 56px 90px}
+.drow.dsig{grid-template-columns:44px minmax(200px,2fr) minmax(120px,1fr) 56px 90px auto}
 .dtac{display:flex;flex-wrap:wrap;gap:4px}.dtac em{font-style:normal;font-size:11px;padding:1px 6px;border:1px solid var(--line);border-radius:3px;color:var(--cy2)}

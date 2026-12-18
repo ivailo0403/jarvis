@@ -443,6 +443,21 @@ HUNT_KEEP_DAYS = 7
 HUNT_IGNORE_DEFAULT = ("(Sysmon Alert)",)
 
 
+PROC_KEYS = ("Proc", "Image", "SrcProc", "ParentImage", "Path", "TgtProc")
+
+
+def _program(details) -> str:
+    """The program a Sigma hit is about: its Proc/Image field, else the first word of its command line."""
+    if not isinstance(details, dict):
+        return ""
+    for k in PROC_KEYS:
+        if details.get(k) not in (None, "", "-"):
+            return str(details[k]).strip()
+    cmd = str(details.get("Cmdline") or details.get("CommandLine") or "").strip()
+    m = re.match(r'"([^"]+)"|(\S+)', cmd)
+    return (m.group(1) or m.group(2)) if m else ""
+
+
 def parse_hayabusa(lines: list[str], ignore: tuple[str, ...] | list[str] = ()) -> list[dict]:
     """Hayabusa's JSONL output (dfir-timeline -t jsonl; json-timeline -L before 4.5) as detections: rule, level, when, details, ATT&CK tactics."""
     out = []
@@ -460,6 +475,7 @@ def parse_hayabusa(lines: list[str], ignore: tuple[str, ...] | list[str] = ()) -
         if any(x and x.lower() in str(r.get("RuleTitle", "")).lower() for x in ignore):
             continue
         details = r.get("Details")
+        proc = _program(details)
         if isinstance(details, dict):
             details = " ¦ ".join(f"{k}: {v}" for k, v in details.items() if v not in ("", "-", None))
         tactics = r.get("MitreTactics") or []
@@ -468,7 +484,8 @@ def parse_hayabusa(lines: list[str], ignore: tuple[str, ...] | list[str] = ()) -
         stamp = re.sub(r"^(\S+) (\S+) ?", r"\1T\2", str(r.get("Timestamp", "")).strip())  # "2026-12-18 10:00:00.000 +00:00"
         out.append({"t": _iso(stamp), "rule": str(r.get("RuleTitle", "?")), "level": level,
                     "channel": str(r.get("Channel", "")), "event": r.get("EventID", ""), "record": r.get("RecordID", ""),
-                    "details": str(details or "")[:400], "tactics": list(tactics)[:4], "rule_id": str(r.get("RuleID", ""))})
+                    "details": str(details or "")[:400], "tactics": list(tactics)[:4], "rule_id": str(r.get("RuleID", "")),
+                    "proc": proc})
     return out
 
 
@@ -552,25 +569,71 @@ class Hunt:
             return st
 
 
-def sigma_incidents(dets: list[dict], baseline: set[str] | list[str] = ()) -> list[dict]:
+def sigma_incidents(dets: list[dict], baseline: set[str] | list[str] = (), normal: set[tuple[str, str]] | None = None) -> list[dict]:
     """One incident per rule: how often it fired, when last, and the newest details. Rules in the baseline (they
-    already fired on this PC's normal activity before the first hunt) count as low, so they don't alert."""
-    baseline = set(baseline)
-    by_rule: dict[str, list[dict]] = defaultdict(list)
+    already fired on this PC's normal activity before the first hunt) count as low, so they don't alert. So do hits
+    of a rule by a program the user marked as normal (rule and program together: the same rule from any other
+    program still alerts)."""
+    baseline, normal = set(baseline), normal or set()
+    by_rule: dict[tuple[str, bool], list[dict]] = defaultdict(list)
     for d in dets:
-        by_rule[d["rule"]].append(d)
+        by_rule[(d["rule"], (d["rule"], d.get("proc", "").lower()) in normal)].append(d)
     out = []
-    for rule, rows in by_rule.items():
+    for (rule, marked), rows in by_rule.items():
         rows.sort(key=lambda d: d["t"])
         top = max(rows, key=lambda d: LEVELS.index(d["level"]))
         tactics = sorted({t for d in rows for t in d.get("tactics", [])})
-        known = rule in baseline
+        known = rule in baseline or marked
+        why = " (marked normal by you for this program, not alerted)" if marked else " (normal on this PC since setup, not alerted)"
         out.append({"kind": "sigma", "level": "low" if known else top["level"], "ip": "", "count": len(rows), "first": rows[0]["t"],
                     "last": rows[-1]["t"], "ports": [], "rule": rule, "tactics": tactics, "sample": rows[-1]["details"][:300],
-                    "known": known, "rule_level": top["level"],
+                    "known": known, "marked": marked, "rule_level": top["level"], "proc": rows[-1].get("proc", ""),
                     "detail": f"{rule}" + (f" [{', '.join(tactics)}]" if tactics else "")
-                              + (" (normal on this PC since setup, not alerted)" if known else "") + f": {rows[-1]['details'][:200]}"})
+                              + (why if known else "") + f": {rows[-1]['details'][:200]}"})
     return out
+
+
+# ---------------------------------------------------------------- what the user checked and marked
+def incident_key(i: dict) -> str:
+    return f"{i['kind']}|{i['ip']}|{i.get('rule') or (i['detail'][:60] if i['kind'] in ('threat', 'outgoing', 'bait', 'wiped', 'tamper') else '')}"
+
+
+class Marks:
+    """Sigma rule + program pairs the user marked as normal, and incidents the user dismissed (until they happen again)."""
+
+    def __init__(self, ctx: ToolContext):
+        self.path = folder(ctx) / "marks.json"
+
+    def load(self) -> dict:
+        d = _load(self.path, {})
+        return {"normal": list(d.get("normal") or []), "dismissed": dict(d.get("dismissed") or {})}
+
+    def normal(self) -> set[tuple[str, str]]:
+        return {(m["rule"], m["proc"].lower()) for m in self.load()["normal"] if m.get("rule") and m.get("proc")}
+
+    def apply(self, items: list[dict]) -> None:
+        """Dismissed incidents drop to low (a later occurrence brings them back); every incident gets its key."""
+        dismissed = self.load()["dismissed"]
+        for i in items:
+            i["key"] = incident_key(i)
+            at = dismissed.get(i["key"])
+            if at and i["last"] <= at and i["level"] != "low":
+                i.update(level="low", dismissed=True, detail=i["detail"] + " (dismissed by you)")
+
+    def mark_normal(self, rule: str, proc: str, undo: bool = False) -> None:
+        d = self.load()
+        d["normal"] = [m for m in d["normal"] if (m.get("rule"), str(m.get("proc", "")).lower()) != (rule, proc.lower())]
+        if not undo:
+            d["normal"].append({"rule": rule, "proc": proc, "at": time.time()})
+        _save(self.path, d)
+
+    def dismiss(self, key: str, undo: bool = False) -> None:
+        d = self.load()
+        d["dismissed"].pop(key, None)
+        if not undo:
+            d["dismissed"][key] = time.time()
+        d["dismissed"] = {k: v for k, v in d["dismissed"].items() if time.time() - v < 30 * 86400}
+        _save(self.path, d)
 
 
 # ---------------------------------------------------------------- copies off this PC
@@ -652,7 +715,9 @@ class Watch:
         items = incidents(drops, raw.get("logins") or [], raw.get("threats") or [], raw.get("conns") or [],
                           raw.get("listen") or [], since)
         hunt = self.hunt.state()
-        items += tamper_incidents(raw, since) + sigma_incidents(self.hunt.detections(since), hunt.get("baseline", []))
+        marks = Marks(self.ctx)
+        items += tamper_incidents(raw, since) + sigma_incidents(self.hunt.detections(since), hunt.get("baseline", []), marks.normal())
+        marks.apply(items)
         items.sort(key=lambda i: i["last"], reverse=True)
         budget = [int(conf(self.ctx.cfg).get("lookups_per_refresh", 25))]
         for i in items:
@@ -800,7 +865,7 @@ class Alerts:
         self.stop = threading.Event()
 
     def key(self, i: dict) -> str:
-        return f"{i['kind']}|{i['ip']}|{i.get('rule') or (i['detail'][:60] if i['kind'] in ('threat', 'outgoing', 'bait', 'wiped', 'tamper') else '')}"
+        return incident_key(i)
 
     def check(self) -> list[str]:
         c = conf(self.ctx.cfg)
@@ -840,6 +905,26 @@ class Alerts:
         return self
 
 
+def defense_mark(ctx: ToolContext, action: str, rule: str = "", program: str = "", key: str = "") -> str:
+    """normal / not_normal: a Sigma rule from one program; dismiss / undismiss: one incident by its key."""
+    marks = Marks(ctx)
+    w = _WATCH.get(id(ctx))
+    if w:
+        w.cached = None  # the screen shows the change at once
+    if action in ("normal", "not_normal"):
+        if not rule or not program:
+            return "ERROR: give the rule and the program."
+        marks.mark_normal(rule, program, undo=action == "not_normal")
+        return (f"'{rule}' from {program} is marked normal: it stays listed but won't alert. The same rule from any other "
+                "program still alerts." if action == "normal" else f"'{rule}' from {program} alerts again.")
+    if action in ("dismiss", "undismiss"):
+        if not key:
+            return "ERROR: give the incident's key."
+        marks.dismiss(key, undo=action == "undismiss")
+        return "Dismissed. It comes back if it happens again." if action == "dismiss" else "Brought back."
+    return "ERROR: action is normal, not_normal, dismiss or undismiss."
+
+
 def register(reg: Registry) -> None:
     reg.add(Tool("intrusion_report", "Is anyone targeting this PC? Port scans and connections the firewall blocked, failed "
                  "sign-ins, threats Defender found, and unusual connections in or out, each with the other side's IP, "
@@ -850,3 +935,12 @@ def register(reg: Registry) -> None:
                  params(["ip"], ip={"type": "string"}, unblock={"type": "boolean"}), block_ip, risk=Risk.CONFIRM,
                  never_auto=True,
                  describe=lambda a: f"{'Unblock' if a.get('unblock') else 'Block'} {a.get('ip', '')} in the Windows firewall"))
+    reg.add(Tool("defense_mark", "Mark a Sigma rule from one program as normal on this PC (it stays listed but stops "
+                 "alerting; the same rule from other programs still alerts), or dismiss one incident the user checked "
+                 "(it comes back if it happens again). Only when the user says so: this quiets the alarm.",
+                 params(["action"], action={"type": "string", "enum": ["normal", "not_normal", "dismiss", "undismiss"]},
+                        rule={"type": "string"}, program={"type": "string", "description": "full path of the program"},
+                        key={"type": "string", "description": "the incident's key from the Defense screen"}),
+                 defense_mark, risk=Risk.CONFIRM, never_auto=True,
+                 describe=lambda a: (f"Mark '{a.get('rule', '')}' from {a.get('program', '')} as normal (no alerts)"
+                                     if a.get("action") == "normal" else f"Defense: {a.get('action', '')} {a.get('rule') or a.get('key', '')}")))
