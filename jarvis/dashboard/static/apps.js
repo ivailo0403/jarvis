@@ -1632,7 +1632,7 @@ SCREENS.strix = tools => {
       if (job && job.state === "done") { say(job.result); refresh(); }
     };
     body.append(card("AI model", fld("Strix scans with", pick, "Kept after a restart. Each scan's cost depends on the model.", "wide"),
-      d.model === "local/jarvis" ? note("Your own LLM is free and stays on this PC, but it is slower, JARVIS waits while Strix uses it, and its short memory can cut a deep scan short. Quick scans suit it best.") : null));
+      d.model === "local/jarvis" ? note("Your own LLM is free and stays on this PC, but a scan usually sends far more text than its context window holds, so most scans fail with a context-size error. Use it only for very small targets; otherwise pick a cloud model like DeepSeek V4.1 Flash.", true) : null));
     const f = h("form", { class: "form", onsubmit: async e => {
       e.preventDefault(); const v = values(f); if (!v.target) { say("Give Strix a target.", true); return; }
       await run("strix_scan", { target: v.target, mode: v.mode, instruction: v.instruction, budget_usd: Number(v.budget) || undefined });

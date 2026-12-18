@@ -73,7 +73,7 @@ def choices(cfg: dict) -> list[dict]:
 
     o = ((cfg.get("brain") or {}).get("openrouter") or {}).get("models") or {}
     out = [{"id": LOCAL, "label": "My own LLM (JARVIS's local model)",
-            "about": "free and private; slower, and its short memory can cut deep scans short"}]
+            "about": "free and private, but its small context usually can't hold a scan; best for tiny targets, else a cloud model"}]
     out += [{"id": "openrouter/" + k, "label": v.get("label") or k, "about": v.get("about") or ""}
             for k, v in {**MODELS, **more_models(o)}.items()]
     extra = conf(cfg).get("models") or {}
