@@ -147,7 +147,7 @@ Setup, once, in PowerShell as administrator:
 
 It needs **Npcap** (the capture driver Wireshark uses). If it's missing the script opens npcap.com: install it
 with *WinPcap API-compatible mode* ticked and run the script again. The script runs Maltrail's own Windows
-installer from its latest release (it checks the sensor's checksum and starts it at boot as SYSTEM, task
+installer, version 3.6 (3.7's Windows sensor crashes loading any trail list over 4 MB; `-Version latest` once that is fixed) (it checks the sensor's checksum and starts it at boot as SYSTEM, task
 *Maltrail sensor*), sets a 64 MB capture buffer so it stays light next to the local AI model (roughly 150 to
 250 MB in all, most of it the trail list), and adds a daily task, *JARVIS Maltrail trails*, that downloads the
 current trail list and checks its published checksum. Maltrail's own updater is switched off because it would

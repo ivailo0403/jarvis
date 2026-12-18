@@ -9,12 +9,14 @@
 # reads. It needs Npcap, the packet-capture driver Wireshark also uses. This script:
 #   1. checks Npcap (if it's missing, it opens the download page: install it with "WinPcap API-compatible mode"
 #      ticked, then run this script again);
-#   2. downloads Maltrail's latest release and runs Maltrail's own Windows installer, which verifies the sensor's
-#      checksum and starts it at boot as SYSTEM (task "Maltrail sensor");
+#   2. downloads Maltrail (version 3.6 unless you pass -Version) and runs Maltrail's own Windows installer, which
+#      verifies the sensor's checksum and starts it at boot as SYSTEM (task "Maltrail sensor"). Not 3.7: its Windows
+#      sensor crashes (access violation) while loading any trail list over 4 MB, i.e. always. -Version latest takes
+#      the newest release once that is fixed;
 #   3. keeps its memory small (64 MB capture buffer) for a PC that also runs a local AI model;
 #   4. refreshes the list of bad addresses once a day itself (task "JARVIS Maltrail trails"), checked against its
 #      published checksum, so no Python interpreter has to run as SYSTEM.
-param()
+param([string]$Version = '3.6')
 $ErrorActionPreference = 'Stop'
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $admin) { Write-Host "Run this in PowerShell opened with 'Run as administrator'." -ForegroundColor Red; exit 1 }
@@ -37,8 +39,10 @@ if (-not (Get-Service -Name npcap -ErrorAction SilentlyContinue)) {
 Write-Host "Npcap: installed" -ForegroundColor Green
 
 # 2. Maltrail's own installer, from its latest release
-$tag = (Invoke-RestMethod -UseBasicParsing -Uri 'https://api.github.com/repos/stamparm/maltrail/releases/latest' -Headers @{ 'User-Agent' = 'jarvis-setup' }).tag_name
-if ($tag -notmatch '^[\w.\-]+$') { Write-Host "Unexpected release name from GitHub: '$tag'" -ForegroundColor Red; exit 1 }
+$tag = if ($Version -eq 'latest') {
+    (Invoke-RestMethod -UseBasicParsing -Uri 'https://api.github.com/repos/stamparm/maltrail/releases/latest' -Headers @{ 'User-Agent' = 'jarvis-setup' }).tag_name
+} else { $Version }
+if ($tag -notmatch '^[\w.\-]+$') { Write-Host "Unexpected release name: '$tag'" -ForegroundColor Red; exit 1 }
 $tmp = Join-Path $env:TEMP "jarvis-maltrail-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
 New-Item -ItemType Directory -Force $tmp | Out-Null
 Write-Host "Downloading Maltrail $tag ..." -ForegroundColor Cyan
@@ -95,6 +99,12 @@ Stop-ScheduledTask -TaskName 'Maltrail sensor' -ErrorAction SilentlyContinue
 Start-Sleep -Seconds 2
 Start-ScheduledTask -TaskName 'Maltrail sensor'
 Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
-Start-Sleep -Seconds 3
-Write-Host "Maltrail sensor: $((Get-ScheduledTask -TaskName 'Maltrail sensor').State)" -ForegroundColor Green
+Start-Sleep -Seconds 20  # it loads ~2 million trails first
+$running = Get-Process -Name maltrail-sensor -ErrorAction SilentlyContinue
+if ($running) {
+    Write-Host "Maltrail sensor: running (pid $($running.Id -join ', '), $([int](($running | Measure-Object WorkingSet64 -Sum).Sum / 1MB)) MB)" -ForegroundColor Green
+} else {
+    Write-Host "Maltrail sensor: NOT running. Check: & '$prefix\maltrail-sensor.exe' -c '$conf' -T" -ForegroundColor Red
+    exit 1
+}
 Write-Host "Done. Restart JARVIS; Apps > Defense shows Maltrail as on. Its hits appear as 'Known-bad address'." -ForegroundColor Cyan
