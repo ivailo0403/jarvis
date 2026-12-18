@@ -63,7 +63,7 @@ LEVELS = ("info", "low", "medium", "high")
 WHAT = {"scan": "Port scan", "blocked": "Blocked connection", "login": "Failed sign-in", "guessing": "Password guessing",
         "threat": "Threat found by Defender", "inbound": "Connection in from outside", "outgoing": "Unusual outgoing connection",
         "sigma": "Attacker behaviour (Sigma rule)", "wiped": "Logs erased", "tamper": "Protection switched off",
-        "bait": "Bait file opened"}
+        "bait": "Bait file opened", "trail": "Known-bad address or domain (Maltrail)", "ids": "Network attack (Suricata)"}
 
 # One PowerShell run gathers everything Windows-side; each part fails on its own (no permission, not on).
 PS_COLLECT = r"""
@@ -757,6 +757,11 @@ class Watch:
         hunt = self.hunt.state()
         marks = Marks(self.ctx)
         items += tamper_incidents(raw, since) + sigma_incidents(self.hunt.detections(since), hunt.get("baseline", []), marks.normal())
+        from . import netsensors
+
+        mt, mt_src = netsensors.read_maltrail(self.ctx.cfg, since, now)
+        su, su_src = netsensors.read_suricata(self.ctx.cfg, since)
+        items += netsensors.incidents(mt, su, raw.get("conns") or [], local_kind)
         marks.apply(items)
         items.sort(key=lambda i: i["last"], reverse=True)
         budget = [int(conf(self.ctx.cfg).get("lookups_per_refresh", 25))]
@@ -789,6 +794,7 @@ class Watch:
         if raw.get("unsupported"):
             for s in sources.values():
                 s["note"] = s["note"] or "Windows only"
+        sources["maltrail"], sources["suricata"] = mt_src, su_src  # these two can work without Windows (logs, a sensor box)
         counts = Counter(i["kind"] for i in items if not i.get("known"))  # baseline Sigma rules aren't "attacker behaviour"
         counts["tamper"] += counts["wiped"] + counts["bait"]
         return {"level": overall(items), "hours": hours, "at": now, "incidents": items[:300],
@@ -796,7 +802,7 @@ class Watch:
                            "logins": sum(i["count"] for i in items if i["kind"] in ("login", "guessing")),
                            "guessing": counts["guessing"], "threats": counts["threat"],
                            "outgoing": counts["outgoing"], "inbound": counts["inbound"],
-                           "sigma": counts["sigma"], "tamper": counts["tamper"]},
+                           "sigma": counts["sigma"], "tamper": counts["tamper"], "network": counts["trail"] + counts["ids"]},
                 "attackers": len({i["ip"] for i in items if i["ip"] and i["kind"] != "outgoing"}),
                 "hourly": hourly(items, [d for d in drops if d["t"] >= since], hours, now),
                 "exposed": exposed(raw.get("listen") or []), "talkers": talkers, "blocked_ips": sorted(blocked),

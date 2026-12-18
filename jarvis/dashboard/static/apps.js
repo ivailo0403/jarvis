@@ -1728,7 +1728,8 @@ SCREENS.defense = tools => {
   const LV = { info: ["All quiet", "d-ok"], low: ["Nothing serious", "d-low"], medium: ["Worth a look", "d-mid"], high: ["Act now", "d-high"] };
   const WHAT = { scan: "Port scan", blocked: "Blocked", login: "Failed sign-in", guessing: "Password guessing",
     threat: "Threat (Defender)", inbound: "Connection in", outgoing: "Unusual outgoing",
-    sigma: "Attacker behaviour", wiped: "Logs erased", tamper: "Protection off", bait: "Bait file opened" };
+    sigma: "Attacker behaviour", wiped: "Logs erased", tamper: "Protection off", bait: "Bait file opened",
+    trail: "Known-bad address (Maltrail)", ids: "Network attack (Suricata)" };
   const SVGNS = "http://www.w3.org/2000/svg";
   const s = (tag, attrs, ...kids) => { const n = document.createElementNS(SVGNS, tag);
     for (const [k, v] of Object.entries(attrs || {})) if (v != null) n.setAttribute(k, v);
@@ -1831,7 +1832,7 @@ SCREENS.defense = tools => {
       h("div", { class: "dlevel" }, h("b", {}, head), h("small", {}, `last ${d.hours} h · checked ${new Date(d.at * 1000).toLocaleTimeString()}`)),
       h("div", { class: "sstats" }, stat("Addresses", String(d.attackers)), stat("Blocked packets", String(c.blocked)), stat("Port scans", String(c.scans)),
         stat("Failed sign-ins", String(c.logins)), stat("Threats", String(c.threats)), stat("Unusual outgoing", String(c.outgoing)),
-        stat("Attacker behaviour", String(c.sigma || 0)), stat("Tampering", String(c.tamper || 0)))));
+        stat("Attacker behaviour", String(c.sigma || 0)), stat("Tampering", String(c.tamper || 0)), stat("Bad traffic", String(c.network || 0)))));
     if (d.guard) body.append(guardCard(d.guard));
     const on = (ok, yes, no) => h("span", { class: "dstate " + (ok ? "d-ok" : "d-mid") }, ok ? yes : no);
     const baitOn = d.bait_files.filter(b => b.there).length, mp = d.defender || {};
@@ -1840,9 +1841,11 @@ SCREENS.defense = tools => {
       h("div", {}, h("b", {}, "Sigma rules"), on(d.hunt.ran && !d.hunt.note, d.hunt.ran ? "hunted " + ago(d.hunt.ran) : "on", "not running"), h("small", {}, d.hunt.note || `${d.hunt.rules_fired} rule(s) fired in the last ${d.hours} h`)),
       h("div", {}, h("b", {}, "Bait files"), on(baitOn && baitOn === d.bait_files.length, baitOn + " armed", "not set up"), h("small", {}, "any read raises an alarm at once")),
       h("div", {}, h("b", {}, "Defender"), on(mp.realtime !== false, mp.tamper ? "on, tamper-protected" : "on", "real-time OFF"), h("small", {}, "real-time protection")),
+      h("div", {}, h("b", {}, "Maltrail"), on(d.sources.maltrail && d.sources.maltrail.ok, "watching traffic", "not installed"), h("small", {}, (d.sources.maltrail && d.sources.maltrail.note) || "known-bad addresses and domains this PC talks to")),
+      h("div", {}, h("b", {}, "Suricata"), on(d.sources.suricata && d.sources.suricata.ok, "connected", "needs a sensor box"), h("small", {}, (d.sources.suricata && d.sources.suricata.ok) ? "network attacks on the whole home network" : (d.sources.suricata && d.sources.suricata.note) || "")),
       h("div", {}, h("b", {}, "Copies off this PC"), on(!!d.offsite, "on", "Telegram only"), h("small", {}, d.offsite || "set defense.offsite_folder to a cloud-synced folder"))),
       d.sources.sysmon.ok && d.sources.bait.ok ? null : note("One-time: run scripts/defense/setup_deep_defense.ps1 in PowerShell as administrator, then restart JARVIS.")));
-    const off = Object.entries(d.sources).filter(([k, v]) => !v.ok && !["sysmon", "sigma", "bait"].includes(k));  // those: Deep watch
+    const off = Object.entries(d.sources).filter(([k, v]) => !v.ok && !["sysmon", "sigma", "bait", "maltrail", "suricata"].includes(k));  // those: Deep watch
     if (off.length) body.append(card("Not visible yet", note(off.map(([k, v]) => `${k}: ${v.note || "off"}`).join(" · "), true),
       note(`One-time fix: run ${d.setup} in PowerShell as administrator, then sign out and back in.`)));
     body.append(h("div", { class: "two" }, card("Where they come from", map(d)), card("By country", countries(d))));
