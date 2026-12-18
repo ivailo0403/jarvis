@@ -4,6 +4,7 @@
     python -m jarvis --voice    hold Right Ctrl anywhere to talk; JARVIS answers out loud
     python -m jarvis --wake     say "Hey Jarvis", then your command (experimental)
     python -m jarvis --check    check that Ollama, models, memory and voice are ready
+    python -m jarvis --replay   replay past requests to measure the brain (no tool runs)
 """
 
 from __future__ import annotations
@@ -259,6 +260,56 @@ def check(cfg: dict) -> int:
     return 0 if ok else 1
 
 
+def run_replay(cfg: dict, args) -> int:
+    """Replay past requests to measure the brain (see jarvis/replay.py). Changes nothing JARVIS knows."""
+    from . import replay as R
+
+    data = resolve_dir(cfg["paths"]["data"])
+    cases = R.collect_cases(data, limit=args.replay_cases)
+    if not cases:
+        console.print("[yellow]Nothing to replay yet. Use JARVIS for a while first, or list requests in "
+                      "data/replay_cases.json.[/yellow]")
+        return 1
+    baseline = None
+    if args.replay_baseline:  # read it first: a wrong path should not cost a whole run
+        try:
+            baseline = json.loads(Path(args.replay_baseline).read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            console.print(f"[red]Can't read the earlier run {escape(args.replay_baseline)}: {escape(str(e))}[/red]")
+            return 1
+    start_services(cfg)
+    agent = build(cfg, dry_run=True)
+    R.prepare(agent, data / "replay")  # no tool runs; memory, the diary and skills are read, never written
+    agent.on_tool = lambda name, summary: console.print(f"        [dim]would: {escape(summary)}[/dim]")
+    try:
+        first = agent.cloud if agent.mode == "claude" else agent.brain
+        if first is None or not first.available():  # every request would fail: that measures nothing
+            console.print("[red]The brain isn't running, so there is nothing to measure. "
+                          "python -m jarvis --check shows what is missing.[/red]")
+            return 1
+        console.print(f"Replaying {len(cases)} past request{'' if len(cases) == 1 else 's'} on "
+                      f"[cyan]{escape(R.brain_label(agent))}[/cyan]. No tool runs and nothing is remembered.")
+        if agent.mode != "local" and agent.cloud is not None and agent.cloud.available() and not args.yes:
+            which = "are" if agent.mode == "claude" else "can be"
+            console.print(f"[yellow]With this brain these requests {which} sent to Claude, and each answer from "
+                          "Claude costs money.[/yellow]")
+            if console.input("Type yes to go ahead: ").strip().lower() != "yes":
+                return 1
+
+        def on_case(i, n, r):
+            mark = "[green]ok  [/green]" if r.get("worked") else "[red]FAIL[/red]"
+            console.print(f"  [{i}/{n}] {mark} {float(r.get('seconds') or 0):6.1f} s  [dim]{escape(r['ask'][:60])}[/dim]")
+
+        run = R.replay(agent, cases, on_case=on_case)
+    finally:
+        agent.memory.close()
+    console.print(Panel(escape(R.report(run, baseline)), title="[bold cyan]Replay[/bold cyan]", border_style="cyan"))
+    if args.replay_out:
+        Path(args.replay_out).write_text(json.dumps(run, ensure_ascii=False, indent=1), encoding="utf-8")
+        console.print(f"[dim]Saved to {escape(args.replay_out)}[/dim]")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="jarvis")
     ap.add_argument("--voice", action="store_true", help="push-to-talk voice mode")
@@ -268,6 +319,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--devices", action="store_true", help="list microphones and speakers/headphones and exit")
     ap.add_argument("--say", metavar="TEXT", help="speak TEXT with JARVIS's voice and exit (sound test)")
     ap.add_argument("--dry-run", action="store_true", help="never actually run tools; show what would happen")
+    ap.add_argument("--replay", action="store_true",
+                    help="replay past requests (the diary, or data/replay_cases.json) to measure the brain; no tool runs")
+    ap.add_argument("--replay-cases", type=int, default=40, metavar="N", help="how many requests to replay (default 40)")
+    ap.add_argument("--replay-out", metavar="FILE", help="save the replay as JSON, to compare a later run with")
+    ap.add_argument("--replay-baseline", metavar="FILE", help="compare this replay with one saved earlier")
+    ap.add_argument("--yes", action="store_true", help="with --replay: don't ask before sending requests to Claude")
     ap.add_argument("--config", help="path to config.yaml")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args(argv)
@@ -288,6 +345,9 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         mouth.speak(args.say)
         return 0
+
+    if args.replay:
+        return run_replay(cfg, args)
 
     start_services(cfg)
     voice_mode = args.voice or args.wake

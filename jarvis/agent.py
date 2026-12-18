@@ -71,6 +71,7 @@ class Agent:
         # Its own record: a diary of every request, and the methods that worked (reused later).
         self.diary = Diary(ctx.data_dir / "diary") if cfg.get("diary", True) else None
         self.skills = Skills(ctx.data_dir / "skills.json") if cfg.get("skills", True) else None
+        self.notes = True  # False in a replay (see replay.prepare): both are read, neither is written
         if self.diary is not None and self.skills is not None and registry.get("read_diary") is None:
             journal.register(registry, self.diary, self.skills)
         # Speed and cost of every request (data/usage.jsonl), and the last one for the dashboard.
@@ -449,6 +450,8 @@ class Agent:
 
     def _note(self, ask: str, answer: str, steps: list[dict[str, Any]], worked: bool, seconds: float) -> None:
         """Write the request in the diary, and keep its method if it worked. Never fails the answer."""
+        if not self.notes:
+            return
         try:
             done = worked_steps(steps)
             if self.diary is not None:
