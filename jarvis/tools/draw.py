@@ -7,7 +7,8 @@ local brain pauses while a picture is made and starts again afterwards (pause_br
 
 make_picture draws from a description. edit_picture starts from a picture (the photo the user
 attached in chat, or a file on the PC) and redraws it to match the prompt — recolour, restyle —
-via stable-diffusion.cpp's img2img (--mode img2img --init-img --strength).
+via stable-diffusion.cpp's img2img: pass an init image (--init-img) with --strength and the build
+switches to img2img in its default img_gen mode (this build has no separate "img2img" mode).
 """
 
 from __future__ import annotations
@@ -167,7 +168,9 @@ def edit_picture(ctx: ToolContext, prompt: str, strength: float = 0.55, source: 
 
     strength = max(0.1, min(0.95, float(strength)))  # low = close to the photo, high = more change
     out = folder / f"{stamp}-{_slug(prompt)}.png"
-    extra = ["-M", "img2img", "-i", str(init_path), "--strength", f"{strength:g}",
+    # This sd.cpp build does img2img in the default img_gen mode when an init image is given (there is no
+    # separate "img2img" mode — passing -M img2img errors "invalid mode"). So: -i init + --strength.
+    extra = ["-i", str(init_path), "--strength", f"{strength:g}",
              "-p", prompt, "-W", str(w), "-H", str(h), "-s", str(int(seed)), "-o", str(out)]
     if avoid:
         extra += ["-n", avoid]

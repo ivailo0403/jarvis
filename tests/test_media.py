@@ -75,9 +75,9 @@ from PIL import Image
 a = sys.argv
 o = a[a.index('-o') + 1]
 w, h = int(a[a.index('-W') + 1]), int(a[a.index('-H') + 1])
-if '-M' in a:
-    assert a[a.index('-M') + 1] == 'img2img'
-    Image.open(a[a.index('-i') + 1]).load()          # the init image must be real and openable
+assert '-M' not in a                                  # this build has no img2img mode; -i alone triggers it
+if '-i' in a:
+    Image.open(a[a.index('-i') + 1]).load()           # the init image must be real and openable
     assert 0.0 < float(a[a.index('--strength') + 1]) <= 1.0
 Image.new('RGB', (w, h), (0, 110, 0)).save(o)
 """)
