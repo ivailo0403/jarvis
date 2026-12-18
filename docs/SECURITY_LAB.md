@@ -138,6 +138,25 @@ The tools appear on the dashboard as soon as the module is on (it is, by default
 add `security` to `tools.disabled` in config to hide it). Until the VM is set up and
 `security.vm.host` is filled in, each tool politely says the lab isn't installed yet.
 
+## Strix (AI pentesting agents)
+
+[Strix](https://github.com/usestrix/strix) is connected as its own screen, **Apps → Strix**,
+and as three tools JARVIS can use: `strix_scan`, `strix_runs` and `strix_report`. Strix runs
+on Windows itself (not in the Kali VM), with its agents inside Strix's own Docker sandbox, so
+Docker Desktop must be running.
+
+- **Targets.** A folder of your own code (inside JARVIS's allowed folders) or a git repository
+  URL is reviewed as code. Any other URL, host or IP is a live target and goes through the same
+  authorization gate as nmap and sqlmap: authorize it first (kind `web`). Every live run is logged.
+- **Asking first.** `strix_scan` always shows Allow / Refuse before it starts.
+- **Setup.** Install Strix yourself (its own installer, or `pipx install strix-agent`), then in
+  `config.yaml` set `strix.command` to its `strix.exe` and `strix.model` to the AI model. A model
+  that starts with `openrouter/` uses JARVIS's OpenRouter key (`data/openrouter.key` or
+  `OPENROUTER_API_KEY`); otherwise set `LLM_API_KEY`. The key goes to Strix in its environment
+  only. `strix.max_budget_usd` (default 2) caps what one scan may spend.
+- **Results** stay in Strix's own `strix_runs` folder (default `data/strix/strix_runs`); the
+  screen lists each run, its findings by severity, and opens the report.
+
 ## Out of scope — on purpose, for good
 
 These act on **other people** or on **the airwaves**, so "your own use" doesn't

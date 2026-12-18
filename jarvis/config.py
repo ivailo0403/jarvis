@@ -22,6 +22,10 @@ DEFAULTS: dict = {
                   "options": {"num_ctx": 16384, "temperature": 0.4}},
         "mode": "local",  # local | auto | claude (the dashboard's Brain switch saves its own choice)
         "cloud": {"model": "claude-opus-5-5", "max_tokens": 16000, "effort": "medium"},
+        # More cloud models through one OpenRouter key (brain/openrouter.py). effort "" = each model's own;
+        # tool_tokens: how much of a request may be tool descriptions; models: {"maker/model-id": "Name"} adds choices.
+        "openrouter": {"enabled": True, "model": "deepseek/deepseek-v4.1-flash", "max_tokens": 16000, "effort": "",
+                       "tool_tokens": 24000, "provider": {}, "models": {}},
     },
     "memory": {"backend": "openviking", "url": "http://127.0.0.1:1933", "commit_every": 20, "recall_limit": 5},
     "paths": {"data": "data", "workspace": "~/Documents/JARVIS"},
@@ -29,7 +33,10 @@ DEFAULTS: dict = {
     # Everyday actions run without asking. The few that always ask are listed in tools/guard.py.
     "tools": {"enabled": ["files", "apps", "shell", "control", "system", "browser", "cad", "video", "reminders", "briefing", "rules", "planner", "documents", "store"], "max_rounds": 30,
               "auto_approve": ["open_app", "close_app", "type_text", "press_keys", "mouse_click", "list_dir",
-                               "read_file", "search_files", "write_file", "make_dir", "move_path"]},
+                               "read_file", "search_files", "write_file", "make_dir", "move_path"],
+              # Who decides where the guard would ask or refuse (tools/guard.py): rules | model_asks | model.
+              # safety_brain: auto (the cloud brain when the mode uses one and it is connected) | local.
+              "safety": "rules", "safety_brain": "auto"},
     "browser": {"channel": "chrome", "headless": False},  # channel: chrome | msedge
     # The ethical-hacking lab (jarvis/tools/security.py). Its tools show on the dashboard but
     # refuse to run until the Kali VM is set up (scripts/security_lab) and security.vm.host is

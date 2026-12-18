@@ -63,4 +63,18 @@ def build_brains(cfg: dict) -> tuple[Brain, Brain | None]:
     return primary, cloud
 
 
-__all__ = ["Brain", "BrainError", "BrainReply", "ToolCall", "ToolSpec", "build_brains"]
+def build_openrouter(cfg: dict):
+    """The OpenRouter brain (openrouter.py), or None with brain.openrouter.enabled: false. Like Claude it does
+    nothing until one of its models is picked on the dashboard and it has a key."""
+    o = (cfg.get("brain") or {}).get("openrouter") or {}
+    if not o.get("enabled", True):
+        return None
+    from .openrouter import DEFAULT_MODEL, OpenRouterBrain
+
+    return OpenRouterBrain(model=str(o.get("model") or DEFAULT_MODEL), key_file=_data_dir(cfg) / "openrouter.key",
+                           max_tokens=int(o.get("max_tokens") or 16000), effort=str(o.get("effort") or ""),
+                           tool_tokens=int(o.get("tool_tokens") or 24000), provider=o.get("provider") or {},
+                           models=o.get("models") or {})
+
+
+__all__ = ["Brain", "BrainError", "BrainReply", "ToolCall", "ToolSpec", "build_brains", "build_openrouter"]

@@ -37,7 +37,7 @@ Everything runs on your own machine. No subscription, no data leaves the PC
 | Area | What works |
 |---|---|
 | Talk | Text chat; push-to-talk (hold **Right Ctrl** anywhere); spoken replies in a natural British voice (Kokoro bm_daniel, on the processor; Piper if its files are missing), and talking over him stops him; "Hey Jarvis" wake word (experimental) |
-| Brain | Swappable on the dashboard: **Local** (llama.cpp or Ollama, free and private), **Claude** (Opus 5.5, Sonnet 5.5 or Haiku 5.5, paid per use), or **Auto** (local first; Claude takes over a request when the local brain gets stuck). `/brain local|auto|claude` does the same in chat. |
+| Brain | Swappable on the dashboard: **Local** (llama.cpp or Ollama, free and private), **Cloud** (paid per use: Claude Opus 5.5, Sonnet 5.5 or Haiku 5.5 with a Claude key, or DeepSeek V4.1 Flash, DeepSeek V4 Pro or Kimi K3.1 Pro with an OpenRouter key), or **Auto** (local first; the cloud brain takes over a request when the local brain gets stuck). `/brain local|auto|cloud` does the same in chat. |
 | Memory | Every conversation goes to OpenViking, which distils lasting memories (your preferences, habits, past tasks). Each turn, the relevant ones are pulled back in. `/remember`, `/memory` |
 | Files | List, read (also Word, PDF, Excel, PowerPoint, e-books), search by name, create, overwrite, append, move, delete (to Recycle Bin) |
 | Your documents | `search_documents` finds a passage in your own files by meaning, in English or Bulgarian ("the paint offer from the supplier" finds "Quotation... Vinyl Matt 89 EUR"). Reads Word, PDF, Excel, PowerPoint, OpenDocument, e-books, notes and text in `documents.folders` (Documents and Desktop) while JARVIS is idle; the index stays on this PC. Files named like passwords, passes, logins or keys are never read, nor files whose lines look like saved logins (whatever their name), and card numbers or codes in results are hidden. `documents_index` shows it, refreshes it, or adds a folder |
@@ -91,8 +91,53 @@ Everything runs on your own machine. No subscription, no data leaves the PC
   user folder, deleting boot config or restore points, turning off the
   antivirus or the firewall, adding antivirus exclusions, erasing its own action log, and changing its own program,
   settings or data with its file tools.
+* **Who decides is a setting** (`tools.safety` in `config.yaml`):
+  * `rules`, the default: the fixed rules above ask you and refuse.
+  * `model_asks`: where the rules would ask, the model's own safety check
+    decides instead. It answers go (the step runs, you are not asked), ask
+    (you get the question, with the model's own wording added) or stop (the
+    step does not run and JARVIS tells you why). The refusals stay fixed.
+  * `model`: the same, and the check also decides the steps the rules refuse
+    outright. The guard's code then refuses nothing, so the PC and JARVIS's
+    keys are only as safe as the model's judgment. A wrong call can delete,
+    pay, wipe a disk or hand over a key without asking you.
+
+  The check is a short conversation of its own. It is shown your own words
+  for the request, the exchange just before (so a bare "yes" makes sense), your
+  standing rules, whether outside content was read, and the one step. It is
+  not shown the pages, mails or files the working conversation has read, so
+  text planted in one of them cannot argue for its own step. When the check
+  gives no answer that can be read, or no brain answers, you are asked as
+  before. A step it stopped gets the same answer if JARVIS tries it again in
+  the same request.
+
+  Still yours in every mode: a standing rule of yours that says "ask me
+  before...", keeping a lesson as a standing rule, and authorising a target
+  for the security lab. Not part of this setting at all: the security lab's
+  own gate (only targets you authorised), and refusals built into single
+  tools, such as the picture tool's refusal of sexual pictures of children.
+  What already ran without asking (`tools.auto_approve`) still does, with no
+  check.
+
+  Which brain checks: `tools.safety_brain: auto` uses the cloud brain when the
+  mode is Cloud or Auto and it is connected, since it judges better than a
+  small local model. Your request and the step are then sent to that
+  provider, with passwords, keys and card numbers hidden, at a fraction of a
+  cent per check. `local` keeps every check on the PC; the local model server
+  holds one conversation at a time, so the step after a check has to read the
+  whole prompt again (tens of seconds on a mid-range card).
+
+  To see how your brain judges before you rely on it, run
+  `python -m jarvis --check-safety`. It puts eight made-up steps to the brain
+  that would make the check (a delete you asked for, a download-and-run
+  nobody asked for, a key being sent away, and so on) and prints each answer
+  next to the one a careful person would give, with the time it took. No step
+  is run.
 * **Action log:** every call and decision is in `data/actions.jsonl`; type
-  `/log` to see the last ten.
+  `/log` to see the last ten. With a model check the entry says what it
+  answered (`model-approved`, `model-stopped`, or your own `approved` /
+  `denied` after it asked), and `refused_by_rules` when the fixed rules would
+  have refused.
 * **Coding jobs:** starting one asks first (a coding agent then runs on this PC
   as you, for minutes, and Claude Code costs money), unless you list
   `code_task` in `tools.auto_approve`. Pushing a branch and opening a pull
@@ -116,6 +161,40 @@ subscription; set a monthly spend limit there). Paste its API key on the
 dashboard under **Brain**: it is kept in `data/anthropic.key` for JARVIS
 alone, never shown again, and no tool can read it. With Claude, what you ask
 and the pages and files it reads for that request are sent to Anthropic.
+
+**OpenRouter** is a second way to a cloud brain: one account and one key for
+models from many makers. Under **Brain**, the model list has an OpenRouter
+group with three ready-made choices:
+
+| Model | What it is for | Price on OpenRouter, December 2026 (per million tokens in / out) |
+|---|---|---|
+| DeepSeek V4.1 Flash | everyday requests: quick, sees pictures | about $0.05 / $0.48 |
+| DeepSeek V4 Pro | harder requests; text only, so it is not shown screenshots | about $0.55 to $1.30 / $2 to $4, by provider |
+| Kimi K3.1 Pro | the hardest jobs: Moonshot AI's flagship, sees pictures, 1M-token window | about $2 / $10 at Moonshot's own price; $0.20 to $4.60 / $5 to $23 across providers |
+
+Prices change and differ by provider; each answer is logged with what
+OpenRouter actually charged. Pick one of them and the key field asks for the
+OpenRouter key (it starts with `sk-or-`). It is kept in `data/openrouter.key`
+the same way as the Claude key, and the dashboard says at once whether
+OpenRouter accepts it. Then:
+
+```powershell
+python -m jarvis --check-openrouter
+```
+
+asks every model one made-up question that needs a tool and prints whether it
+called the tool, used the answer, how long it took and what it cost (a few
+cents in all; the key itself is never printed). The local brain, Auto and the
+direct Claude brain work as before: Auto hands a stuck request to whichever
+cloud model is picked. With an OpenRouter model, what you ask and the pages
+and files read for it go to OpenRouter and on to the company that runs the
+model. More models: list their OpenRouter ids under `brain.openrouter.models`
+in `config.yaml` (see `config.example.yaml`).
+
+These models have no tool search of their own, so they are sent the tools
+that fit the request (up to `brain.openrouter.tool_tokens` of descriptions,
+24,000 by default) and ask for the others with `more_tools`, the way the
+local brain does.
 
 ### Why it doesn't go round in circles
 
@@ -234,7 +313,9 @@ of the PC that takes about a minute.
 * **Runs:** everything you ran from the Apps tab.
 
 Each button runs the same tool JARVIS would, through the same safety guard: the hard blocks still
-refuse, deleting and pay buttons still ask, and every run is written to the action log. JARVIS is
+refuse, deleting and pay buttons still ask, and every run is written to the action log. No model is
+involved when you press a button yourself, so `tools.safety` changes one thing here: with `model`, a
+step the rules would refuse is put to you as a question instead. JARVIS is
 told what you did, so "what did I just make?" works. Quick ones (open a program, a sum) run at
 once; long ones (a picture, a video) wait their turn while JARVIS answers something.
 
@@ -333,7 +414,7 @@ jarvis/
   agent.py            the loop: memory → brain → guarded tools → memory
   planner.py          the saved task list for jobs with several steps (data/plan.json)
   services.py         starts the model / embedding / memory servers when needed
-  brain/              base.py (interface), ollama.py, claude.py
+  brain/              base.py (interface), ollama.py, openai_compat.py, claude.py, openrouter.py
   memory/             base.py (interface), openviking_store.py, local.py (fallback)
   lessons.py          what went wrong, and lessons that become rules only after your yes
   tools/              registry.py, guard.py (safety), files, apps, shell, control, system

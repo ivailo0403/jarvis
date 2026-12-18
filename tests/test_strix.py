@@ -1,0 +1,106 @@
+"""The Strix connection, against a stand-in strix program that writes a run the way Strix does."""
+
+from __future__ import annotations
+
+import json
+import os
+import stat
+import sys
+from pathlib import Path
+
+import pytest
+
+from jarvis.config import DEFAULTS
+from jarvis.security import authz as A
+from jarvis.tools import Risk, ToolContext, build_registry, strix
+
+pytestmark = pytest.mark.skipif(os.name == "nt", reason="the stand-in program is a shell script")
+
+FAKE = """
+import json, os, sys
+from pathlib import Path
+args = sys.argv[1:]
+target = args[args.index("--target") + 1]
+run = Path.cwd() / "strix_runs" / "demo-run"
+run.mkdir(parents=True, exist_ok=True)
+(run / "run.json").write_text(json.dumps({"status": "completed", "targets_info": [{"original": target}],
+    "env": {"model": os.environ.get("STRIX_LLM"), "key_seen": os.environ.get("LLM_API_KEY") == "sk-test-123"},
+    "argv": args}))
+(run / "vulnerabilities.json").write_text(json.dumps([
+    {"id": "v1", "title": "Reflected XSS in search", "severity": "medium"},
+    {"id": "v2", "title": "SQL injection in login", "severity": "critical"}]))
+(run / "penetration_test_report.md").write_text("# Security Penetration Test Report\\n\\nTwo issues.\\n")
+print("done, key sk-test-123")
+sys.exit(2)
+"""
+
+
+def make(tmp_path: Path, **strix_cfg) -> ToolContext:
+    exe = tmp_path / "bin" / "strix"
+    exe.parent.mkdir(parents=True, exist_ok=True)
+    exe.write_text(f"#!{sys.executable}\n" + FAKE, encoding="utf-8")
+    exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
+    ws = tmp_path / "ws"
+    (ws / "myapp").mkdir(parents=True, exist_ok=True)
+    data = tmp_path / "data"
+    data.mkdir(exist_ok=True)
+    (data / "openrouter.key").write_text("sk-test-123\n", encoding="utf-8")
+    cfg = {**DEFAULTS, "strix": {"command": str(exe), "model": "openrouter/example/model", **strix_cfg}}
+    return ToolContext(workspace=ws, allowed_roots=[ws], data_dir=data, cfg=cfg)
+
+
+def test_target_kinds():
+    assert strix.kind_of("https://github.com/example/app") == "code"
+    assert strix.kind_of("git@gitlab.com:example/app.git") == "code"
+    assert strix.kind_of("https://shop.example.com") == "web"
+    assert strix.kind_of("192.0.2.10") == "web"
+    assert strix.kind_of("C:/code/app") == "folder"
+    assert strix.kind_of("./app") == "folder"
+
+
+def test_scan_of_own_code_folder(tmp_path, monkeypatch):
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    ctx = make(tmp_path)
+    out = strix.scan(ctx, "myapp", mode="standard")
+    assert "2 finding(s)" in out and out.index("SQL injection") < out.index("Reflected XSS")
+    assert "sk-test-123" not in out
+    rec = json.loads((tmp_path / "data" / "strix" / "strix_runs" / "demo-run" / "run.json").read_text())
+    assert rec["env"] == {"model": "openrouter/example/model", "key_seen": True}
+    assert "--non-interactive" in rec["argv"] and rec["argv"][rec["argv"].index("--scan-mode") + 1] == "standard"
+    st = strix.status(ctx)
+    assert st["installed"] and st["key"] and st["runs"][0]["findings"] == 2 and st["findings"][0]["severity"] == "critical"
+    assert "Two issues" in strix.report(ctx) and "demo-run" in strix.list_runs(ctx)
+
+
+def test_folder_outside_roots_and_web_without_grant_are_blocked(tmp_path, monkeypatch):
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
+    ctx = make(tmp_path)
+    (tmp_path / "elsewhere").mkdir()
+    assert strix.scan(ctx, str(tmp_path / "elsewhere")).startswith("BLOCKED")
+    assert strix.scan(ctx, "https://shop.example.com").startswith("BLOCKED")
+    assert not (tmp_path / "data" / "strix" / "strix_runs").exists()
+
+
+def test_web_target_with_grant_runs_and_is_logged(tmp_path, monkeypatch):
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
+    ctx = make(tmp_path)
+    A.store(ctx).grant("web", "shop.example.com", "written-permission", permission_ref="test contract")
+    assert "2 finding(s)" in strix.scan(ctx, "https://shop.example.com")
+    log = (tmp_path / "data" / "security" / "audit.jsonl").read_text()
+    assert '"tool": "strix"' in log and "sk-test-123" not in log
+
+
+def test_not_set_up(tmp_path, monkeypatch):
+    monkeypatch.delenv("STRIX_LLM", raising=False)
+    ctx = make(tmp_path, command=str(tmp_path / "missing"))
+    assert "isn't connected" in strix.scan(ctx, "myapp")
+    assert strix.status(ctx)["installed"] is False and strix.report(ctx) == "No Strix runs yet."
+    ctx = make(tmp_path, model="")
+    assert "no AI model" in strix.scan(ctx, "myapp")
+
+
+def test_registered_and_scan_asks_first():
+    reg = build_registry(DEFAULTS)
+    assert reg.get("strix_scan").risk == Risk.CONFIRM
+    assert reg.get("strix_runs") and reg.get("strix_report")

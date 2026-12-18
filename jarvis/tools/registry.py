@@ -59,6 +59,10 @@ class Tool:
     describe: Callable[[dict], str] | None = None
     # Tools that can never be auto-approved from config.
     never_auto: bool = False
+    # When this tool asks, the yes must be the user's own: the model's safety check (tools.safety)
+    # never answers for them. For a yes that hands out a lasting permission (a target authorised for
+    # the security lab, a lesson kept as a standing rule).
+    ask_user: bool = False
 
     def spec(self) -> ToolSpec:
         return ToolSpec(self.name, self.description, self.parameters)

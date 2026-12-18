@@ -11,6 +11,10 @@
 4. **Act.** Each tool call goes to `tools/guard.py`:
    hard-block check → risk check (SAFE runs, CONFIRM asks you) → run → log.
    The result goes back to the brain. Up to `tools.max_rounds` rounds.
+   With `tools.safety: model_asks` or `model`, the ask (and with `model` the
+   hard block too) goes to `Agent.judge` instead: one more brain call that is
+   shown your words and the step and nothing the conversation has read, and
+   answers GO, ASK or STOP. An unreadable answer is an ASK.
 5. **Answer.** Final text is shown (and spoken by Piper if voice is on).
 6. **Record.** Both sides of the turn go into the memory session. Every
    `memory.commit_every` messages (and on exit / `/new`), the session is
@@ -22,7 +26,7 @@ These are interfaces so parts can be swapped without touching the rest:
 
 | Seam | Interface | Today | Later |
 |---|---|---|---|
-| Brain | `brain/base.py: Brain.chat(messages, tools) -> BrainReply` | Ollama, Claude | auto-escalation (local tries, cloud takes over when stuck), a vision model for the screen |
+| Brain | `brain/base.py: Brain.chat(messages, tools) -> BrainReply` | Ollama, llama.cpp, Claude, OpenRouter | auto-escalation (local tries, cloud takes over when stuck), a vision model for the screen |
 | Memory | `memory/base.py: recall / record / remember / commit` | OpenViking, SQLite fallback | learned skills, resources (your documents indexed) |
 | Tools | `tools/registry.py: Tool(name, schema, func, risk)` | files, apps, shell, control, system | browser automation, Agent OS, email/calendar, security lab |
 

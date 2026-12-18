@@ -13,6 +13,7 @@ from typing import Any, Callable
 from . import journal, lessons, settings, toolpick, usage
 from .journal import Diary, Skills, worked_steps
 from .lessons import Lessons
+from .safety import PROMPT as SAFETY_PROMPT, case_text, read_verdict
 from .shrink import noisy, shrink
 from .brain import Brain, BrainError
 from .memory import Memory
@@ -28,8 +29,8 @@ Speak like a calm, capable British butler-engineer: brief, precise, a little dry
 How you work:
 - You can act on this PC through tools. Use them whenever an action or fresh information is needed; don't just describe what you would do.
 - Never claim you did something unless a tool result says it succeeded, and never describe a page you have not opened: open it first.
-- When the user asks for something, do it: their request is the yes. Don't ask whether to go ahead, don't ask them to confirm, and don't offer to do it instead of doing it. The app itself asks them before deleting or uninstalling something, a buy/pay click, or running a program from the internet, so never ask that yourself either. Ask a question only when you can't tell what they want (which of two files, who to message); if a small detail is missing, pick the most likely one and say what you picked.
-- If a result says DENIED or BLOCKED, accept it, say so plainly, and do not try a workaround.
+- When the user asks for something, do it: their request is the yes. Don't ask whether to go ahead, don't ask them to confirm, and don't offer to do it instead of doing it. {asks} Ask a question only when you can't tell what they want (which of two files, who to message); if a small detail is missing, pick the most likely one and say what you picked.
+- If a result says {refused}, accept it, say so plainly, and do not try a workaround.
 - To see the screen use the screenshot tool (browser_look for the browser page), never shell commands; when unsure what is on screen, look instead of guessing.
 - For anything on a website use the browser_ tools: browser_open, then click or type by the numbers in CONTROLS. After a step on the same page you are shown only what changed; all other numbers still work. To look up a fact on a page use browser_find, not scrolling. Keep going until the task is done. On web pages click links and buttons with browser_click (not mouse_click, type_text or press_keys); where there is no field (games), type whole words with browser_keys. If a pop-up covers the page, close it first. To play Wordle use play_wordle. If a site needs a login, ask the user to log in in that browser window. If a site shows a CAPTCHA or robot check, ask the user to solve it there. Optional cookies are turned down for you. Say a video is playing only if the page says VIDEO ON PAGE: playing.
 - Memories are about the past. Never use them to say what is open, playing or done right now: do it, or check with a tool.
@@ -39,12 +40,25 @@ How you work:
 - Keep spoken replies short (1-3 sentences) unless asked for detail. The user sees only your final answer, not text you write next to a tool call, so put everything they asked for in the final answer.
 - Each user message may start with a [context] block (current time, your steps for the previous question, the open web page, relevant memories, the user's standing rules). Use it, also to answer questions about what you did; never mention the block itself."""
 
+# Who asks before a risky step, as the brain is told (tools.safety). The first is the wording the prompt
+# always had, kept letter for letter: the local model server keeps the prompt it has read.
+ASKS_RULES = ("The app itself asks them before deleting or uninstalling something, a buy/pay click, or running a "
+              "program from the internet, so never ask that yourself either.")
+ASKS_MODEL = ("A separate safety check weighs a risky step (deleting or uninstalling something, a buy/pay click, "
+              "running a program from the internet) against the user's own words before it runs, and puts it to "
+              "them when it is unsure, so never ask that yourself either.")
+
 
 class Agent:
     def __init__(self, brain: Brain, memory: Memory, registry: Registry, guard: Guard, ctx: ToolContext,
-                 cfg: dict, cloud: Brain | None = None, on_tool: Callable[[str, str], None] | None = None):
+                 cfg: dict, cloud: Brain | None = None, on_tool: Callable[[str, str], None] | None = None,
+                 openrouter: Brain | None = None):
         self.brain = brain
+        # The cloud brain in use: the direct Claude brain, or OpenRouter when one of its models is picked
+        # (see _pick_cloud). `direct` keeps the Claude brain while OpenRouter stands in.
         self.cloud = cloud
+        self.openrouter = openrouter
+        self.direct: Brain | None = None
         self.memory = memory
         self.registry = registry
         self.guard = guard
@@ -60,14 +74,15 @@ class Agent:
         # on the Apps view as its own card. The dashboard sets this; it must never raise (it's wrapped).
         self.on_tool_done: Callable[[str, str, str], None] = lambda name, summary, result: None
         self.last_steps = ""  # what it did for the previous question, told to the model once
-        # Which brain answers: local (free, private), claude (much stronger, paid per use) or
-        # auto (local first; Claude takes over a request when the local brain gets stuck).
+        # Which brain answers: local (free, private), claude (the cloud brain: much stronger, paid per use) or
+        # auto (local first; the cloud brain takes over a request when the local one gets stuck).
         saved = settings.load(ctx.data_dir)
         self.mode = saved.get("brain") or cfg.get("brain", {}).get("mode", "local")
         if self.mode not in MODES:
             self.mode = "local"
-        if cloud is not None and saved.get("cloud_model"):
-            cloud.model = saved["cloud_model"]
+        picked = str(saved.get("cloud_model") or "")
+        if picked and not self._pick_cloud(picked) and cloud is not None and "/" not in picked:
+            cloud.model = picked  # a Claude model this version doesn't list: as it was saved
         self.answered_by = ""  # the brain that gave the last answer
         # Its own record: a diary of every request, and the methods that worked (reused later).
         self.diary = Diary(ctx.data_dir / "diary") if cfg.get("diary", True) else None
@@ -85,6 +100,15 @@ class Agent:
         if self.lessons is not None and registry.get("lessons") is None:
             lessons.register(registry, self.lessons)
         self.last_answer = ""
+        # For the model's safety check: the exchange before this request in the same conversation (a bare
+        # "yes" answers it), and the running request's meter so a check's time and cost are counted.
+        self.prior: tuple[str, str] = ("", "")
+        self._meter: usage.Meter | None = None
+        # What the check answered for each step of the running request (step -> verdict, why, summary).
+        # A step it stopped or passed on to the user gets that answer again, so trying it once more is
+        # not another roll of the dice. A "go" is never reused: the same click can mean something else
+        # on the next page.
+        self._verdicts: dict[str, tuple[str, str, str]] = {}
         self.slip = ""  # how the current request went wrong by itself, if it did: stuck, steps or claimed
         self.corrected: dict[str, Any] | None = None  # the mistake this request corrects, told to the brain once
         # The local brain sees only the tools that fit this request (see toolpick): these say which.
@@ -92,6 +116,9 @@ class Agent:
         self.last_request = ""
         self.shown: list[Any] = []  # the tool list the local brain gets in this request
         self.current_tools: list[str] = []  # names of that list, kept for the next request (same order: cache reuse)
+        # The same two for a cloud brain that is sent a fitted list (OpenRouter; Claude searches its own).
+        self.cloud_shown: list[Any] = []
+        self.cloud_current: list[str] = []
         self.warm_sig = ""  # what the local model server last read as the start of every request
         self.asking: Any = None  # the brain whose tool calls are running now (more_tools answers each its own way)
         if registry.get("more_tools") is None:
@@ -109,37 +136,144 @@ class Agent:
             coder.register(registry, ctx)
 
     def set_brain(self, mode: str | None = None, model: str | None = None) -> dict[str, Any]:
-        """Switch brains (from the dashboard or /brain). Remembered across restarts."""
-        from .brain.claude import MODELS
-
+        """Switch brains (from the dashboard or /brain). Remembered across restarts. `model` is a Claude
+        model or one of OpenRouter's; picking it also picks whose key is used."""
+        if mode == "cloud":
+            mode = "claude"  # the name the switch has always saved for "the cloud brain answers"
+        if mode is not None and mode not in MODES:
+            raise ValueError(f"brain must be one of {', '.join(MODES)}")
+        if model is not None and (self.cloud is not None or self.openrouter is not None):
+            if not self._pick_cloud(model):
+                raise ValueError(f"model must be one of {', '.join(m['id'] for m in self.cloud_models())}")
+            settings.save(self.ctx.data_dir, cloud_model=model)
         if mode is not None:
-            if mode not in MODES:
-                raise ValueError(f"brain must be one of {', '.join(MODES)}")
             self.mode = mode
             settings.save(self.ctx.data_dir, brain=mode)
-        if model is not None and self.cloud is not None:
-            if model not in MODELS:
-                raise ValueError(f"model must be one of {', '.join(MODELS)}")
-            self.cloud.model = model
-            settings.save(self.ctx.data_dir, cloud_model=model)
         return self.brain_info()
 
+    def brain_command(self, words: str) -> dict[str, Any]:
+        """/brain auto, /brain cloud, /brain deepseek/deepseek-v4-pro-0813, or a mode and a model together."""
+        mode = model = None
+        for word in words.split():
+            if word.lower() in (*MODES, "cloud"):
+                mode = word.lower()
+            else:
+                model = word
+        if model is not None and model not in {m["id"] for m in self.cloud_models()}:
+            raise ValueError(f"brain must be one of {', '.join(MODES)}, or a model: "
+                             f"{', '.join(m['id'] for m in self.cloud_models()) or 'none set up'}")
+        return self.set_brain(mode, model)
+
+    def cloud_models(self) -> list[dict[str, str]]:
+        """Every model the Brain switch can point the cloud brain at, and whose key each one uses."""
+        from .brain.claude import ABOUT, MODELS
+
+        router = self.openrouter
+        claude = self.direct if router is not None and self.cloud is router else self.cloud
+        out = [{"id": mid, "label": label, "about": ABOUT.get(mid, ""), "provider": "claude"}
+               for mid, label in MODELS.items()] if claude is not None else []
+        return out + (list(router.choices()) if router is not None and hasattr(router, "choices") else [])
+
+    def _pick_cloud(self, model: str) -> bool:
+        """Make `model` the cloud model, moving between the Claude brain and OpenRouter as it needs. False if
+        nothing here offers it."""
+        from .brain.claude import MODELS
+
+        router = self.openrouter
+        if router is not None and model in getattr(router, "models", {}):
+            if self.cloud is not router:
+                self.direct, self.cloud = self.cloud, router
+            router.model = model
+            return True
+        if model not in MODELS:
+            return False
+        if router is not None and self.cloud is router:
+            if self.direct is None:
+                return False
+            self.cloud = self.direct
+        if self.cloud is None:
+            return False
+        self.cloud.model = model
+        return True
+
     def brain_info(self) -> dict[str, Any]:
-        cloud = self.cloud
+        cloud, router = self.cloud, self.openrouter
+        claude = self.direct if router is not None and cloud is router else cloud
         return {
             "mode": self.mode,
             "local": {"engine": getattr(self.brain, "name", ""), "model": getattr(self.brain, "model", "")},
             "cloud": {"model": getattr(cloud, "model", ""), "label": getattr(cloud, "label", ""),
-                      "ready": bool(cloud and cloud.available())},
+                      "ready": bool(cloud and cloud.available()),
+                      "provider": "openrouter" if router is not None and cloud is router else "claude"},
+            "models": self.cloud_models(),
+            "keys": {"claude": bool(claude and claude.available()), "openrouter": bool(router and router.available())},
             "answered_by": self.answered_by,
         }
 
     def _system(self) -> str:
         # Static on purpose: model servers cache this prefix (system + tools), so turns stay fast.
+        by_model = self.safety != "rules"
         return SYSTEM_PROMPT.format(
             assistant=self.cfg["assistant"]["name"], user=self.cfg["user"]["name"], os=platform.system(),
-            workspace=self.ctx.workspace,
+            workspace=self.ctx.workspace, asks=ASKS_MODEL if by_model else ASKS_RULES,
+            refused="DENIED, BLOCKED or STOPPED" if by_model else "DENIED or BLOCKED",
         ) + self._docs_hint() + self._desktop_hint()
+
+    # ---- the model's safety check ----
+    @property
+    def safety(self) -> str:
+        """tools.safety, as the guard holds it: rules | model_asks | model."""
+        return getattr(self.guard, "safety", "rules")
+
+    def safety_brain(self) -> Brain:
+        """The brain that checks a step. The cloud brain when it is doing the work, or when the mode lets
+        it work (Cloud, Auto) and it is connected: it judges better than a small local model, and a
+        second kind of request costs the local model server the prompt it has read (see warm_prefix),
+        so the step after a local check starts slowly. tools.safety_brain: local keeps every check on
+        the PC."""
+        if str(self.cfg.get("tools", {}).get("safety_brain", "auto")).lower() == "local":
+            return self.brain
+        if self.cloud is not None and (self.asking is self.cloud or self.mode in ("claude", "auto")) \
+                and self.cloud.available():
+            return self.cloud
+        return self.brain
+
+    def _safety_case(self, case: dict[str, Any]) -> str:
+        """One step, as the safety check is shown it (see safety.case_text)."""
+        try:
+            from .rules import store
+
+            rules = [("ask me before anything with: " if r["kind"] == "ask" else "") + r["text"]
+                     for r in store(self.ctx).items()]
+        except Exception as e:
+            log.warning("rules unreadable: %s", e)
+            rules = []
+        stopped = [what for verdict, _, what in self._verdicts.values() if verdict == "stop"]
+        return case_text(case, request=self.ctx.request, prior=self.prior, rules=rules,
+                         outside=self.ctx.web_seen, stopped=stopped)
+
+    def judge(self, case: dict[str, Any]) -> tuple[str, str]:
+        """Decide one step the fixed rules would ask about or refuse: ("go" | "ask" | "stop", why).
+
+        A conversation of its own, on purpose: the user's own words, their standing rules and the step
+        are in it, and none of the pages, mails or files the working conversation has read. Text
+        planted in one of those can't argue for the step it asks for. Raises BrainError when no brain
+        answers; the guard then asks the user (Guard._verdict)."""
+        key = str(case.get("tool", "")) + json.dumps(case.get("args") or {}, sort_keys=True, default=str)
+        if key in self._verdicts and self._verdicts[key][0] != "go":
+            return self._verdicts[key][:2]
+        brain = self.safety_brain()
+        self.on_tool("brain", "Checking this step against what you asked for")
+        began = time.monotonic()
+        name = self.cfg["assistant"]["name"]
+        reply = brain.chat([{"role": "system", "content": SAFETY_PROMPT.format(assistant=name)},
+                            {"role": "user", "content": self._safety_case(case)}], [])
+        if self._meter is not None:
+            self._meter.brain(time.monotonic() - began, reply.usage,
+                              getattr(brain, "model", "") or getattr(brain, "label", ""), check=True)
+        verdict, why = read_verdict(reply.text)
+        self._verdicts[key] = (verdict, why, str(case.get("summary", "")))
+        return verdict, why
 
     def _docs_hint(self) -> str:
         out = ""
@@ -269,7 +403,7 @@ class Agent:
         mode = "claude" if use_cloud else self.mode
         cloud_ready = bool(self.cloud and self.cloud.available())
         if mode == "claude" and not cloud_ready:
-            return NO_CLAUDE
+            return getattr(self.cloud, "not_connected", NO_CLAUDE)
         brain = self.cloud if mode == "claude" else self.brain
 
         # The context block (time, memories) is stored with the message, so every request is an
@@ -285,6 +419,7 @@ class Agent:
         tools = self.registry.specs()  # Claude gets them all
         self.shown = self._local_tools(text, tools)  # the local brain gets what fits its window
         self.current_tools = [s.name for s in self.shown]
+        self.cloud_shown = []  # fitted on first use, if this request reaches a cloud brain that needs it
         if brain is self.brain:
             self.warm_sig = _sig(system["content"], self._base_tools())  # this request reads (and keeps) it
         shrunk = False  # already sent again smaller once, after "too big for the context"
@@ -292,7 +427,8 @@ class Agent:
         answer = ""
         worked = False  # True only when the brain gave a final answer (not stuck, offline or out of steps)
         began = time.monotonic()
-        meter = usage.Meter()
+        meter = self._meter = usage.Meter()
+        self._verdicts = {}
         self.last_meter = None
         aside: list[str] = []  # what the model wrote next to its tool calls
         start = len(self.history) - 1
@@ -307,7 +443,7 @@ class Agent:
             force = nudged and not _used_tools(self.history[start + 1:]) and getattr(brain, "can_require_tool", False)
             asked = time.monotonic()
             try:
-                showing = self._cloud_tools(tools) if brain is self.cloud else self.shown
+                showing = self._cloud_tools(tools, text) if brain is self.cloud else self.shown
                 with _thinking(brain, loops.idle >= THINK_AFTER):
                     reply = (brain.chat([system, *self.history], showing, require_tool=True) if force
                              else brain.chat([system, *self.history], showing))
@@ -372,6 +508,8 @@ class Agent:
             step = {"role": "assistant", "content": reply.text, "tool_calls": reply.tool_calls}
             if reply.raw:
                 step["raw"] = reply.raw
+            if getattr(reply, "extra", None):
+                step["extra"] = reply.extra
             self.history.append(step)
             earlier = self.history[start + 1:-1]  # this request's steps before this round
             results = []
@@ -387,7 +525,7 @@ class Agent:
                 else:
                     self.on_tool(call.name, tool.summary(call.arguments))
                     ran = time.monotonic()
-                    result = self.guard.run(tool, call.arguments)
+                    result = self.guard.run(tool, call.arguments, judge=self.judge)
                     try:  # show this run on the Apps view; a hiccup here must never break the tool loop
                         self.on_tool_done(call.name, tool.summary(call.arguments), result)
                     except Exception:
@@ -433,6 +571,8 @@ class Agent:
                            if c.name != "more_tools"}
         self.last_request = text
         self.last_answer = answer
+        self.prior = (text, answer)
+        self._meter = None
         self._trim()
         return answer
 
@@ -451,16 +591,36 @@ class Agent:
                              earlier=self.last_request if earlier is None else earlier,
                              current=self.current_tools if current is None else current)
 
-    def _cloud_tools(self, specs: list[Any]) -> list[Any]:
-        """What Claude is sent (see toolpick.for_claude). Plug-in tools named in the instructions stay loaded, and
-        so do tools the local brain already called in this conversation (Auto hands a request over with its steps):
-        Claude reads those calls in the history, and its search never loaded them. Claude's own calls need nothing,
-        since its search results travel with them."""
+    def _cloud_tools(self, specs: list[Any], text: str = "") -> list[Any]:
+        """What the cloud brain is sent. Claude (see toolpick.for_claude): plug-in tools named in the instructions
+        stay loaded, and so do tools the local brain already called in this conversation (Auto hands a request
+        over with its steps): Claude reads those calls in the history, and its search never loaded them. Claude's
+        own calls need nothing, since its search results travel with them.
+
+        A cloud brain with a tool budget (OpenRouter's models have no such search) gets what the local brain
+        gets, only with far more room: the steady start of the list, then what this request needs, in an order
+        that changes as little as possible so the provider's cache is reused. more_tools adds to it."""
         keep = set(re.findall(r"\w+__\w+", self._system()))
-        keep |= {c.name for m in self.history if not m.get("raw") for c in (m.get("tool_calls") or [])}
-        return toolpick.for_claude(specs, keep)
+        budget = int(getattr(self.cloud, "tool_budget", 0) or 0)
+        if not budget:
+            keep |= {c.name for m in self.history if not m.get("raw") for c in (m.get("tool_calls") or [])}
+            return toolpick.for_claude(specs, keep)
+        if not self.cloud_shown:
+            keep |= self.last_tools | {c.name for m in self.history for c in (m.get("tool_calls") or [])}
+            picked = toolpick.pick(specs, text, budget, keep=keep, earlier=self.last_request, current=self.cloud_current)
+            self.cloud_shown = picked[: int(getattr(self.cloud, "tool_limit", 0) or len(picked))]
+            if text:  # a real request (not the warm-up): the next one starts from this list
+                self.cloud_current = [s.name for s in self.cloud_shown]
+        return self.cloud_shown
 
     def _more_tools(self, what: str) -> str:
+        if self.asking is not None and self.asking is self.cloud and getattr(self.cloud, "tool_budget", 0):
+            found = toolpick.find(self.registry.specs(), what, shown=[s.name for s in self.cloud_shown])
+            if not found:
+                return "No other tools match that. Use the ones you have, or tell the user it can't be done."
+            self.cloud_shown = self.cloud_shown + found
+            self.cloud_current = [s.name for s in self.cloud_shown]
+            return "Added for your next step: " + "; ".join(f"{s.name}: {s.description[:120]}" for s in found)
         if self.asking is not None and self.asking is self.cloud:
             mine = self._cloud_tools(self.registry.specs())
             if any(getattr(s, "defer", False) for s in mine):
@@ -498,7 +658,7 @@ class Agent:
             done = worked_steps(steps)
             if self.diary is not None:
                 self.diary.add(ask, answer, done, self.answered_by, seconds)
-            denied = any(m["role"] == "tool" and str(m.get("content", "")).startswith("DENIED") for m in steps)
+            denied = any(m["role"] == "tool" and str(m.get("content", "")).startswith(("DENIED", "STOPPED")) for m in steps)
             if worked and not denied and self.skills is not None:
                 self.skills.learn(ask, done, self.answered_by)
             if self.slip and self.lessons is not None:
@@ -580,7 +740,7 @@ class Agent:
         if warm is not None and self.cloud.available():
             ok = bool(warm([{"role": "system", "content": self._system()}, {"role": "user", "content": "Hello"}],
                            self._cloud_tools(self.registry.specs())))
-        log.info("Claude warm-up %s in %.1f s", "done" if ok else "skipped", time.monotonic() - began)
+        log.info("cloud warm-up %s in %.1f s", "done" if ok else "skipped", time.monotonic() - began)
         return ok
 
     def reset(self) -> None:
@@ -590,6 +750,7 @@ class Agent:
             pass
         self.history.clear()
         self.last_steps = ""
+        self.prior = ("", "")
         self.ctx.web_seen = False
 
 
@@ -638,7 +799,7 @@ NEGATED = re.compile(r"\b(?:not|never|n't|haven't|hasn't|didn't|couldn't|can't|c
                      r"won't|without|yet to|failed)\b|n't\b", re.I)
 HONEST = ("I haven't actually done that, sir: I answered without taking a single step. Ask me again, "
           "or switch me to Claude for this one.")
-FAILED = re.compile(r"^(?:ERROR|REFUSED|DENIED|BLOCKED|Couldn't|Could not|Failed)\b|\bstill open\b|didn't work", re.I)
+FAILED = re.compile(r"^(?:ERROR|REFUSED|DENIED|BLOCKED|STOPPED|Couldn't|Could not|Failed)\b|\bstill open\b|didn't work", re.I)
 
 
 def _last_failure(steps: list[dict[str, Any]]) -> str:
@@ -750,7 +911,7 @@ def steps_summary(messages: list[dict[str, Any]], stopped: bool = False, head: s
 # Small local models are poor at noticing that they repeat themselves, so this is checked in code,
 # for every tool: the same step with the same outcome is pointed out once and then refused, and a
 # run of steps that change nothing ends the request with an honest "I got stuck".
-NO_PROGRESS = ("ERROR", "REFUSED", "DENIED", "BLOCKED")
+NO_PROGRESS = ("ERROR", "REFUSED", "DENIED", "BLOCKED", "STOPPED")
 NOTHING = ("Nothing on the page changed.", "That changed nothing several times", "There is no control with that number")
 AGAIN = ("NOTE: you already did exactly this step and got exactly the same result. Repeating it will not help: "
          "do something different, or tell the user what is in the way.")

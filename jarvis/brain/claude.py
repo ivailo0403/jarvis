@@ -28,6 +28,7 @@ MODELS = {
     "claude-sonnet-5-5": "Claude Sonnet 5.5",
     "claude-haiku-5-5": "Claude Haiku 5.5",
 }
+ABOUT = {"claude-opus-5-5": "smartest", "claude-sonnet-5-5": "half the price", "claude-haiku-5-5": "cheapest"}
 DEFAULT_MODEL = "claude-opus-5-5"
 # Server-side fallback reruns a declined request on another model. Haiku 5.5 has none.
 WITH_FALLBACK = {"claude-opus-5-5", "claude-sonnet-5-5"}

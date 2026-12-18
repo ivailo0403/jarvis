@@ -346,14 +346,18 @@ class Dashboard:
             return 202, {"ok": True}
         if path == "/api/stop":
             return 200, {"stopping": core.stop()}
-        if path == "/api/brain":  # {"mode": "local"|"claude"|"auto", "model": "claude-..."}, either or both
+        if path == "/api/brain":  # {"mode": "local"|"claude"|"auto", "model": a Claude or OpenRouter model}, either or both
             try:
                 info = core.agent.set_brain(body.get("mode"), body.get("model"))
             except ValueError as e:
                 return 400, {"error": str(e)}
             core.hub.publish({"type": "brain", **info})
             return 200, info
-        if path == "/api/brain/key":  # {"key": "sk-ant-..."} saves it for JARVIS alone; {"key": ""} removes it
+        # {"key": "sk-ant-..."} saves it for JARVIS alone; {"key": ""} removes it. With "provider": "openrouter"
+        # the same for the OpenRouter key ("sk-or-...").
+        if path == "/api/brain/key":
+            if str(body.get("provider", "claude")) == "openrouter":
+                return self._openrouter_key(str(body.get("key", "")).strip())
             return self._claude_key(str(body.get("key", "")).strip())
         if path == "/api/telegram":  # {"token": "123:AA..."} connects a bot; {"token": ""} disconnects it
             res = self._telegram().set_token(str(body.get("token", "")))
@@ -531,6 +535,34 @@ class Dashboard:
         info = core.agent.brain_info()
         core.hub.publish({"type": "brain", **info})
         return 200, info
+
+    def _openrouter_key(self, key: str) -> tuple[int, Any]:
+        """Keep the OpenRouter key in data/openrouter.key, the way the Claude key is kept. OpenRouter is asked
+        first whether it accepts it (free; nothing is generated): a key it refuses is not kept; one it couldn't
+        be asked about (no internet) is, and the page says so. The key is never sent back to the page."""
+        core = self.core
+        router = getattr(core.agent, "openrouter", None)
+        if router is None:
+            return 400, {"error": "OpenRouter is switched off in config.yaml (brain.openrouter.enabled)."}
+        path = Path(core.agent.ctx.data_dir) / "openrouter.key"
+        checked: dict[str, Any] = {"ok": None, "note": "OpenRouter key removed from this PC."}
+        if not key:
+            path.unlink(missing_ok=True)
+        elif not re.fullmatch(r"sk-or-[A-Za-z0-9_\-]{20,300}", key):
+            return 400, {"error": "That doesn't look like an OpenRouter API key. It starts with sk-or-."}
+        else:
+            acct = router.account(key)
+            if acct.get("ok") is False:
+                return 400, {"error": str(acct.get("note", "OpenRouter does not accept this key."))}
+            path.parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(key)
+            router.key_file = path
+            checked = {"ok": acct.get("ok"), "note": "OpenRouter key saved on this PC. " + str(acct.get("note", ""))}
+        info = core.agent.brain_info()
+        core.hub.publish({"type": "brain", **info})
+        return 200, {**info, "checked": checked}
 
     def _phone(self):
         from .. import phone
