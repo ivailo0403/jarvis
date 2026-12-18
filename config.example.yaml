@@ -176,6 +176,8 @@ defense:
   alert: medium           # low | medium | high: the least serious thing that pings you
   ip_lookup: true         # look up internet addresses (only those) at ipinfo.io; false = no map
   ipinfo_token: ""        # optional free token from ipinfo.io for more lookups
+  offsite_folder: auto    # every alert is also written here (a cloud-synced folder); auto = OneDrive, "" = none
+  hunt_minutes: 10        # how often Hayabusa's Sigma rules check the newest events (scripts/defense/setup_deep_defense.ps1)
 
 apps:
   # Extra names you can say -> what to launch (program, path, or URI)

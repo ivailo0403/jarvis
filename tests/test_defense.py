@@ -144,3 +144,91 @@ def test_the_screen_and_tools_are_registered(env):
     assert "defense" in SCREEN_MODULES and reg.get("intrusion_report") and reg.get("block_ip").never_auto
     assert APP_FOR["intrusion_report"] == "defense"
     assert D.status(env["ctx"])["level"] == "high"
+
+
+# ---------------- deep defense: Sigma hunting, tampering, bait files, copies off the PC ----------------
+HB_LINES = [
+    '{"Timestamp":"2026-12-18 10:00:00.000 +00:00","RuleTitle":"Suspicious Encoded PowerShell","Level":"high","Channel":"Microsoft-Windows-PowerShell/Operational","EventID":4104,"RecordID":11,"Details":{"ScriptBlock":"-enc SQBFAFgA"},"MitreTactics":["Exec"],"RuleID":"x1"}',
+    '{"Timestamp":"2026-12-18 10:05:00.000 +00:00","RuleTitle":"Suspicious Encoded PowerShell","Level":"med","Channel":"Microsoft-Windows-PowerShell/Operational","EventID":4104,"RecordID":12,"Details":"ScriptBlock: -enc AAAA","MitreTactics":"Exec ¦ Evas"}',
+    '{"Timestamp":"2026-12-18 10:06:00.000 +00:00","RuleTitle":"Logon","Level":"info","Channel":"Security","EventID":4624,"RecordID":13}',
+    'not json', '',
+]
+
+
+def test_hayabusa_output_becomes_detections():
+    got = D.parse_hayabusa(HB_LINES)
+    assert [(d["rule"], d["level"]) for d in got] == [("Suspicious Encoded PowerShell", "high"), ("Suspicious Encoded PowerShell", "medium")]
+    assert got[0]["tactics"] == ["Exec"] and got[1]["tactics"] == ["Exec", "Evas"] and "SQBFAFgA" in got[0]["details"]
+    inc = D.sigma_incidents(got)
+    assert len(inc) == 1 and inc[0]["count"] == 2 and inc[0]["level"] == "high" and inc[0]["tactics"] == ["Evas", "Exec"]
+
+
+def test_hunt_exports_recent_logs_runs_hayabusa_and_keeps_new_detections_once(env, monkeypatch, tmp_path):
+    exe = tmp_path / "hb" / "hayabusa-3.0.0-win-x64.exe"
+    exe.parent.mkdir()
+    exe.write_text("")
+    env["cfg"]["defense"]["hayabusa"] = str(exe)
+    calls = []
+
+    class R:
+        def __init__(self, rc=0):
+            self.returncode, self.stdout, self.stderr = rc, "", ""
+
+    def runner(argv, cwd=None):
+        calls.append((argv, cwd))
+        if argv[0] == str(exe):
+            Path(argv[argv.index("--output") + 1]).write_text("\n".join(HB_LINES[:2]), encoding="utf-8")
+        return R()
+
+    hunt = D.Hunt(env["ctx"], runner)
+    now = D._iso("2026-12-18T11:00:00Z")
+    st = hunt.run(now)
+    assert st["new"] == 2 and st["note"] == "" and len(st["items"]) == 2
+    exports = [a for a, _ in calls if a[0] == "wevtutil"]
+    assert len(exports) == len(D.HUNT_CHANNELS) and all("timediff(@SystemTime) <= 86400000" in a[4] for a in exports)  # first run: a day
+    hb = next((a, c) for a, c in calls if a[0] == str(exe))
+    assert "--JSONL-output" in hb[0] and hb[1] == str(exe.parent)
+    calls.clear()
+    st = hunt.run(now + 600)
+    assert st["new"] == 0 and len(st["items"]) == 2  # the same records aren't counted twice
+    assert "timediff(@SystemTime) <= 660000" in [a for a, _ in calls if a[0] == "wevtutil"][0][4]  # since last run, plus a minute
+
+
+def test_hunt_says_when_hayabusa_is_missing(env):
+    env["cfg"]["defense"]["hayabusa"] = str(env["tmp"] / "nope.exe")
+    st = D.Hunt(env["ctx"], lambda argv, cwd=None: pytest.fail("must not run")).run()
+    assert "setup_deep_defense" in st["note"]
+
+
+def test_signs_of_tampering_and_bait_reads_are_high(env):
+    import os
+
+    now = time.time()
+    raw = {"wiped": [{"t": _iso(now - 60), "log": "Security"}], "sysmon": "Stopped", "defender": {"realtime": False, "antivirus": True},
+           "bait": [{"t": _iso(now - 30), "file": "C:\\Users\\me\\Desktop\\bank-logins.txt", "user": "me", "pid": 4242, "process": "C:\\Windows\\System32\\cmd.exe"},
+                    {"t": _iso(now - 20), "file": "C:\\Users\\me\\Desktop\\bank-logins.txt", "user": "SYSTEM", "pid": 7, "process": "C:\\ProgramData\\Microsoft\\Windows Defender\\MsMpEng.exe"},
+                    {"t": _iso(now - 10), "file": "C:\\Users\\me\\Documents\\Passwords.kdbx", "user": "me", "pid": os.getpid(), "process": "C:\\x\\python.exe"}]}
+    got = D.tamper_incidents(raw, now - 3600)
+    kinds = sorted(i["kind"] for i in got)
+    assert kinds == ["bait", "tamper", "tamper", "wiped"] and all(i["level"] == "high" for i in got)
+    bait = next(i for i in got if i["kind"] == "bait")
+    assert "cmd.exe" in bait["detail"] and "MsMpEng" not in bait["detail"] and bait["count"] == 1  # antivirus and JARVIS itself don't count
+    assert D.tamper_incidents({"sysmon": "Running", "defender": {"realtime": True, "antivirus": True}}, now - 3600) == []
+
+
+def test_tampering_reaches_the_report_and_the_screen(env):
+    env["raw"].update({"sysmon": "Running", "wiped": [{"t": _iso(time.time() - 60), "log": "Security"}]})
+    d = env["watch"].report(24, fresh=True)
+    assert d["counts"]["tamper"] == 1 and any(i["kind"] == "wiped" for i in d["incidents"])
+    assert d["sources"]["sysmon"]["ok"] and "Logs erased" in D.intrusion_report(env["ctx"], 24)
+
+
+def test_alerts_are_copied_off_the_pc(env, tmp_path):
+    off = tmp_path / "cloud"
+    env["cfg"]["defense"]["offsite_folder"] = str(off)
+    told = []
+    D.Alerts(env["ctx"], told.append).check()
+    files = list(off.glob("alerts-*.jsonl"))
+    assert files and SCANNER in files[0].read_text(encoding="utf-8") and "Copied off this PC" in told[0]
+    env["cfg"]["defense"]["offsite_folder"] = ""
+    assert D.offsite_dir(env["cfg"]) is None
