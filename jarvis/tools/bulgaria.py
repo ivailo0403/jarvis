@@ -30,12 +30,13 @@ AIR = "https://air-quality-api.open-meteo.com/v1/air-quality"
 FIRMS = "https://firms.modaps.eosdis.nasa.gov/api/area/csv/{key}/{source}/{area}/{days}"
 FIRMS_SOURCE = "VIIRS_SNPP_NRT"
 SOURCES_FILE = Path(__file__).with_name("bulgaria_sources.yaml")
+BORDER_FILE = Path(__file__).with_name("bulgaria_border.json")
 
 # Bulgaria with a margin, so strong earthquakes just across the border (and Vrancea, felt in the north) count.
 QUAKE_BOX = {"minlat": 40.8, "maxlat": 46.0, "minlon": 21.8, "maxlon": 29.8}
-# Bulgaria itself, for fire detections: west, south, east, north.
+# Bulgaria itself, for fire detections: west, south, east, north. What comes back is then checked against the
+# border itself, so a field burning across the Danube or near Edirne is not counted as Bulgaria.
 FIRE_BOX = (22.3, 41.2, 28.7, 44.25)
-NEAR_KM = 60  # a fire further than this from every town below is outside Bulgaria or in the sea
 
 # The 28 district centres and a few more, for "12 km NE of Pernik". Approximate centres.
 TOWNS = {
@@ -96,6 +97,45 @@ def where(lat: float, lon: float) -> str:
     if d < 5:
         return f"in {town}"
     return f"{d:.0f} km {_bearing(TOWNS[town], (lat, lon))} of {town}"
+
+
+@lru_cache(maxsize=1)
+def border() -> tuple[tuple[float, float], ...]:
+    """Bulgaria's land border as (lon, lat) points (Natural Earth 1:10m, public domain; about 1 km accurate)."""
+    import json
+
+    return tuple((float(x), float(y)) for x, y in json.loads(BORDER_FILE.read_text(encoding="utf-8"))["border"])
+
+
+BORDER_SLACK_KM = 0.5  # a point this close outside the drawn border still counts (Silistra sits right on it)
+
+
+def _km_to_border(lat: float, lon: float, pts: tuple[tuple[float, float], ...]) -> float:
+    kx, ky = 111.2 * math.cos(math.radians(lat)), 111.2  # km per degree here; fine over a few km
+    best = math.inf
+    x2, y2 = pts[-1]
+    for x1, y1 in pts:
+        ax, ay, bx, by = (x2 - lon) * kx, (y2 - lat) * ky, (x1 - lon) * kx, (y1 - lat) * ky
+        dx, dy = bx - ax, by - ay
+        seg = dx * dx + dy * dy
+        t = 0.0 if seg == 0 else max(0.0, min(1.0, -(ax * dx + ay * dy) / seg))
+        best = min(best, math.hypot(ax + t * dx, ay + t * dy))
+        x2, y2 = x1, y1
+    return best
+
+
+def in_bulgaria(lat: float, lon: float) -> bool:
+    """True inside Bulgaria's border (the sea and the neighbours are outside)."""
+    if not (FIRE_BOX[0] <= lon <= FIRE_BOX[2] and FIRE_BOX[1] <= lat <= FIRE_BOX[3]):
+        return False
+    pts = border()
+    inside = False
+    x2, y2 = pts[-1]
+    for x1, y1 in pts:
+        if (y1 > lat) != (y2 > lat) and lon < (x2 - x1) * (lat - y1) / (y2 - y1) + x1:
+            inside = not inside
+        x2, y2 = x1, y1
+    return inside or _km_to_border(lat, lon, pts) <= BORDER_SLACK_KM
 
 
 def _local(t: dt.datetime) -> str:
@@ -183,11 +223,15 @@ def bg_quakes(ctx: ToolContext, days: int = 7, min_mag: float = 2.5, near: str =
     for q in found[:15]:
         depth = f", {q['depth']:.0f} km deep" if q["depth"] is not None else ""
         extra = f", {km(ref[1], (q['lat'], q['lon'])):.0f} km from {ref[0]}" if ref else ""
-        lines.append(f"- {_local(q['time'])} ({_ago(q['time'], now)}): M{q['mag']:.1f}{depth}, {where(q['lat'], q['lon'])}{extra}")
+        abroad = "" if in_bulgaria(q["lat"], q["lon"]) else " (outside Bulgaria)"
+        lines.append(f"- {_local(q['time'])} ({_ago(q['time'], now)}): M{q['mag']:.1f}{depth}, "
+                     f"{where(q['lat'], q['lon'])}{abroad}{extra}")
     if len(found) > 15:
         lines.append(f"...and {len(found) - 15} more.")
     big = max(found, key=lambda q: q["mag"])
-    lines.append(f"Strongest: M{big['mag']:.1f} {where(big['lat'], big['lon'])}. Bulgarian institute's page: https://ndc.niggg.bas.bg/en/")
+    abroad = "" if in_bulgaria(big["lat"], big["lon"]) else " (outside Bulgaria)"
+    lines.append(f"Strongest: M{big['mag']:.1f} {where(big['lat'], big['lon'])}{abroad}. "
+                 "Bulgarian institute's page: https://ndc.niggg.bas.bg/en/")
     return "\n".join(lines)
 
 
@@ -215,7 +259,13 @@ def bg_air(ctx: ToolContext, place_name: str = "") -> str:
     parts = [f"{label} {cur[k]:.0f} µg/m³" for k, label in (("pm2_5", "PM2.5"), ("pm10", "PM10"), ("nitrogen_dioxide", "NO2"),
                                                           ("ozone", "ozone"), ("sulphur_dioxide", "SO2")) if cur.get(k) is not None]
     out = f"Air in {name} now: European AQI {aqi:.0f} ({aqi_band(aqi)})" + (f"; {', '.join(parts)}." if parts else ".")
-    later = [v for v in ((data.get("hourly") or {}).get("european_aqi") or []) if v is not None]
+    hourly = data.get("hourly") or {}
+    values = hourly.get("european_aqi") or []
+    times = hourly.get("time") or []
+    now_at = str(cur.get("time") or "")
+    if times and now_at:  # the day's list starts at midnight: only the hours still to come count
+        values = [v for t, v in zip(times, values) if str(t) > now_at]
+    later = [v for v in values if v is not None]
     if later and max(later) > aqi + 10:
         out += f" It gets worse later today, up to {max(later):.0f} ({aqi_band(max(later))})."
     return out + (" Model estimate (CAMS via Open-Meteo), not a measuring station; the stations are at "
@@ -251,10 +301,14 @@ def bg_fires(ctx: ToolContext, days: int = 1) -> str:
             lat, lon = float(row["latitude"]), float(row["longitude"])
         except (KeyError, ValueError):
             continue
-        town, d = nearest_town(lat, lon)
-        if d > NEAR_KM:
+        if not in_bulgaria(lat, lon):  # across the border or in the sea
             continue
-        groups.setdefault(town, []).append({"lat": lat, "lon": lon, "frp": float(row.get("frp") or 0),
+        try:
+            frp = float(row.get("frp") or 0)
+        except ValueError:
+            frp = 0.0
+        town, _ = nearest_town(lat, lon)
+        groups.setdefault(town, []).append({"lat": lat, "lon": lon, "frp": frp,
                                             "date": row.get("acq_date", ""), "conf": row.get("confidence", "")})
     span = "the last 24 hours" if days == 1 else f"the last {days} days"
     if not groups:

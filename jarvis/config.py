@@ -14,6 +14,10 @@ DEFAULTS: dict = {
     "user": {"name": "Sir"},
     "assistant": {"name": "JARVIS"},
     "briefing": {"location": ""},
+    # Jarvis Eye, the live 3D globe (tools/eye.py). folder: the jarvis-eye checkout (empty = ../jarvis-eye when it
+    # is there); node: Node 24's node.exe (empty = a node-v24* folder next to it, or PATH); history: record Bulgaria's
+    # flights, buses, quakes and fires (7 days) for questions like "what landed in Sofia this morning?".
+    "eye": {"folder": "", "node": "", "url": "http://localhost:4173", "history": True},
     # Folders search_documents reads (tools/documents.py); the index stays in data/documents.sqlite3.
     "documents": {"folders": ["~/Documents", "~/Desktop"], "refresh_minutes": 60, "start_delay": 120},
     "brain": {

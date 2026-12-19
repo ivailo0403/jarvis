@@ -1723,6 +1723,44 @@ SCREENS.strix = tools => {
   });
 };
 
+/* Jarvis Eye: the live 3D globe (its own app, tools/eye.py) shown here, started and stopped by JARVIS */
+SCREENS.eye = tools => {
+  let view = "";  // the frame's link once flown somewhere, so a refresh keeps the place
+  return xscreen("eye", (body, d, refresh) => {
+    tools.textContent = "";
+    const act = async (tool, args, wait) => {
+      const job = await run(tool, args || {}, { wait: wait || 90, quiet: true });
+      if (job && job.state === "done") say(job.result);
+      refresh();
+      return job;
+    };
+    tools.append(...[d.running ? btn("Open in browser", () => act("eye_open", {}), "sm") : null,
+      d.running && d.ours ? btn("Stop", () => act("eye_stop", {}, 20), "sm") : null,
+      !d.running && d.installed ? btn("Start", () => { say("Starting Jarvis Eye… the first start takes up to a minute."); act("eye_start"); }, "sm go") : null,
+      btn("Refresh", refresh, "sm")].filter(Boolean));
+    body.append(card("Connection", h("div", { class: "sstats" },
+      stat("Jarvis Eye", d.folder ? "found" : "not found"), stat("Packages", d.installed ? "installed" : "not installed"),
+      stat("Running", d.running ? "yes" : "no"), stat("History", d.history ? "recording" : "off"),
+      stat("Tools for JARVIS", d.connected ? String(d.tools.length) : "after a restart")),
+      d.folder ? null : note("Clone github.com/ivailo0403/jarvis-eye next to the jarvis folder (or set eye.folder in config.yaml), with the portable node-v24 folder beside it.", true),
+      d.folder && !d.installed ? h("div", { class: "acts" }, btn("Install its packages", () => { say("Installing Jarvis Eye's packages… a few minutes."); act("eye_setup", {}, 5); }, "go")) : null,
+      d.installed && !d.connected ? note("Restart JARVIS once so the brain can use the Eye's tools (flights, ships, cameras, history).") : null));
+    if (!d.running) return;
+    const f = h("form", { class: "form", onsubmit: async e => {
+      e.preventDefault(); const v = values(f); if (!v.place) return;
+      const job = await run("eye_open", { place: v.place, height_km: Number(v.height) || 25, browser: false }, { wait: 30, quiet: true });
+      const link = job && job.state === "done" ? (job.result.match(/https?:\/\/\S+$/) || [""])[0] : "";
+      if (link) { view = link; frame.src = link; }
+    } },
+      fld("Fly to", inp("place", { placeholder: "Sofia Airport, Varna, Mount Everest…" }), "", "wide"),
+      fld("Height, km", inp("height", { type: "number", min: "0.3", step: "1", value: "25" })),
+      h("div", { class: "acts" }, h("button", { class: "ib go", type: "submit" }, "Fly")));
+    const frame = h("iframe", { class: "eyeframe", src: view || d.embed, title: "Jarvis Eye", allow: "fullscreen; geolocation; microphone" });
+    body.append(card("Globe", f, frame,
+      note("Ask JARVIS too: \"what landed in Sofia in the last hour?\", \"which planes are over Varna?\", \"show me the cameras in Bansko\".")));
+  });
+};
+
 /* Defense: who is knocking on this PC (tools/defense.py). Read-only; Block asks first, then Windows' admin prompt. */
 SCREENS.defense = tools => {
   const LV = { info: ["All quiet", "d-ok"], low: ["Nothing serious", "d-low"], medium: ["Worth a look", "d-mid"], high: ["Act now", "d-high"] };

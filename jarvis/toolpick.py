@@ -58,7 +58,7 @@ ALSO = {
     "forecast": "weather", "rain": "weather", "news": "briefing",
     "earthquake": "earthquakes bulgaria", "quake": "earthquakes", "quakes": "earthquakes",
     "smog": "air quality", "pollution": "air quality", "aqi": "air quality",
-    "wildfire": "fires", "fire": "fires", "bulgarian": "bulgaria",
+    "wildfire": "fires", "wildfires": "fires", "burning": "fires", "bulgarian": "bulgaria",
     "bug": "code", "program": "code", "programming": "code", "coding": "code", "repo": "code repository",
     "github": "code repository", "refactor": "code", "feature": "code", "pr": "code publish pull",
 }
@@ -75,9 +75,16 @@ def _stem(w: str) -> str:
     return w
 
 
+# Sayings where a tool's word means something else: "fire up Blender" is no wildfire.
+IDIOMS = ((re.compile(r"\bfir(?:e|ed|ing) (?:up|off|away)\b"), "start"),)
+
+
 def words(text: str) -> list[str]:
     out = []
-    for w in re.findall(r"[a-z0-9]+", (text or "").lower()):
+    text = (text or "").lower()
+    for pattern, plain in IDIOMS:
+        text = pattern.sub(plain, text)
+    for w in re.findall(r"[a-z0-9]+", text):
         if w in STOP or len(w) < 2:
             continue
         out.append(_stem(w))

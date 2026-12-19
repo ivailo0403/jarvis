@@ -252,6 +252,16 @@ services: []
 #   pause: [brain]      # which helper servers to stop while drawing
 #   timeout: 900        # seconds
 
+# Jarvis Eye (github.com/ivailo0403/jarvis-eye): the live 3D globe, on its own Apps screen. With the
+# jarvis-eye folder next to this one (and the portable node-v24 folder next to that) nothing needs setting.
+# eye:
+#   folder: C:/Users/you/Documents/GitHub/jarvis-eye   # empty = ../jarvis-eye
+#   node: C:/Users/you/Documents/GitHub/node-v24.24.0-win-x64/node.exe   # empty = node-v24* next to it, or PATH
+#   url: http://localhost:4173
+#   history: true         # record Bulgaria's flights, buses, quakes and fires (7 days) while JARVIS runs the Eye
+#   tools: []             # which of its tools the brain gets (empty = the usual 18; see tools/eye.py)
+#   enabled: true         # false: no Eye screen tools and no Eye plug-in
+
 # Strix (github.com/usestrix/strix): AI agents that test your own code and web apps for security
 # holes, in their own Docker sandbox. JARVIS starts its scans and shows the findings (Apps > Strix).
 # Live web targets need a grant from the security lab first (authorize_target), like nmap or sqlmap.
