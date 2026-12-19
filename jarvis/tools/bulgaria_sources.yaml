@@ -1,0 +1,187 @@
+# Public data sources for Bulgaria, used by the bg_* tools (tools/bulgaria.py) and listed by bg_sources.
+#
+# Only sources that a publisher puts out for public use. A source is "api" only when the publisher
+# documents a machine interface for it; everything else is "link": JARVIS names it and opens the
+# publisher's own page, and never reads hidden stream addresses out of a page.
+#
+# Fields: id, name, owner, kind, region, method (api | link), url (the publisher's page), api (the
+# documented endpoint, for method api), cadence, terms, status (in_use | to_verify | link_only).
+
+sources:
+  # In use by the tools
+  - id: emsc_quakes
+    name: EMSC earthquake catalogue (FDSN event service)
+    owner: European-Mediterranean Seismological Centre
+    kind: seismic
+    region: Bulgaria and neighbours
+    method: api
+    url: https://www.emsc-csem.org/
+    api: https://www.seismicportal.eu/fdsnws/event/1/query
+    cadence: minutes; automatic solutions are revised
+    terms: free public service; credit EMSC
+    status: in_use
+  - id: usgs_quakes
+    name: USGS earthquake catalogue (fallback)
+    owner: U.S. Geological Survey
+    kind: seismic
+    region: worldwide
+    method: api
+    url: https://earthquake.usgs.gov/
+    api: https://earthquake.usgs.gov/fdsnws/event/1/query
+    cadence: minutes
+    terms: U.S. public domain
+    status: in_use
+  - id: openmeteo_air
+    name: Open-Meteo air quality (CAMS Europe model)
+    owner: Open-Meteo, data from Copernicus Atmosphere Monitoring Service
+    kind: air_quality
+    region: any place
+    method: api
+    url: https://open-meteo.com/en/docs/air-quality-api
+    api: https://air-quality-api.open-meteo.com/v1/air-quality
+    cadence: hourly model values, not station measurements
+    terms: CC BY 4.0; non-commercial use without a key
+    status: in_use
+  - id: nasa_firms
+    name: NASA FIRMS active fire detections (VIIRS)
+    owner: NASA LANCE / FIRMS
+    kind: wildfire
+    region: Bulgaria
+    method: api
+    url: https://firms.modaps.eosdis.nasa.gov/
+    api: https://firms.modaps.eosdis.nasa.gov/api/area/csv/
+    cadence: several passes a day, about 3 hours behind
+    terms: free MAP_KEY (your own account); credit NASA FIRMS
+    status: in_use
+
+  # Bulgarian public sources still to check (terms, format, access) before a tool uses them
+  - id: niggg_quakes
+    name: NIGGG-BAS real-time earthquake events
+    owner: National Institute of Geophysics, Geodesy and Geography (BAS)
+    kind: seismic
+    region: Bulgaria
+    method: link
+    url: https://ndc.niggg.bas.bg/en/
+    cadence: real time, automatic preliminary data
+    terms: read the site's conditions
+    status: link_only
+  - id: exea_air
+    name: ExEA real-time ambient air quality
+    owner: Executive Environment Agency
+    kind: air_quality
+    region: Bulgaria (measuring stations)
+    method: link
+    url: https://eea.government.bg/kav/
+    cadence: hourly
+    terms: to verify
+    status: to_verify
+  - id: nimh_air_forecast
+    name: NIMH air-quality forecast maps
+    owner: National Institute of Meteorology and Hydrology
+    kind: air_quality
+    region: Bulgaria
+    method: link
+    url: https://airquality.meteo.bg/
+    cadence: daily forecast
+    terms: to verify
+    status: link_only
+  - id: nimh_open_data
+    name: NIMH experimental open data (runoff, precipitation, snow)
+    owner: National Institute of Meteorology and Hydrology
+    kind: weather
+    region: Bulgaria
+    method: link
+    url: https://info.meteo.bg/openData
+    cadence: daily
+    terms: to verify
+    status: to_verify
+  - id: effis
+    name: Copernicus EFFIS current wildfire situation
+    owner: European Commission JRC
+    kind: wildfire
+    region: Europe
+    method: link
+    url: https://forest-fire.emergency.copernicus.eu/apps/effis_current_situation/index.html
+    cadence: daily
+    terms: see https://forest-fire.emergency.copernicus.eu/downloads-instructions
+    status: to_verify
+  - id: sofia_gtfs
+    name: Sofia Traffic GTFS and GTFS-Realtime
+    owner: Sofia Urban Mobility Center
+    kind: transit
+    region: Sofia
+    method: link
+    url: https://sofiatraffic.bg/en/info-center/gtfs-danni
+    cadence: real time
+    terms: some categories need an application
+    status: to_verify
+  - id: plovdiv_gtfs
+    name: Plovdiv public transport GTFS
+    owner: Plovdiv Municipality
+    kind: transit
+    region: Plovdiv
+    method: link
+    url: https://mobilitydatabase.org/feeds/gtfs/mdb-3607
+    cadence: schedule
+    terms: to verify
+    status: to_verify
+  - id: bdz_live
+    name: BDZ live arrivals, departures and train radar
+    owner: BDZ Passenger Services
+    kind: rail
+    region: Bulgaria
+    method: link
+    url: https://live.bdz.bg/en
+    cadence: about every 10 minutes
+    terms: no documented API; link only unless BDZ grants access
+    status: link_only
+  - id: bgnap
+    name: Bulgarian National Access Point for transport data (DATEX II, GTFS, NeTEx)
+    owner: Road Infrastructure Agency
+    kind: roads
+    region: Bulgaria
+    method: link
+    url: https://sipbg.gov.bg/bgnap/portal/en/catalog
+    cadence: real time for road events
+    terms: registration may be needed
+    status: to_verify
+  - id: bgtoll_traffic
+    name: BG Toll traffic map
+    owner: National Toll Administration
+    kind: roads
+    region: Bulgaria
+    method: link
+    url: https://bgtoll.bg/traffic_passes/
+    cadence: about every 15 minutes
+    terms: to verify
+    status: link_only
+  - id: open_data_portal
+    name: Bulgaria Open Data Portal
+    owner: Government of Bulgaria
+    kind: datasets
+    region: Bulgaria
+    method: link
+    url: https://data.egov.bg/
+    cadence: varies by dataset
+    terms: per dataset
+    status: to_verify
+  - id: inspire
+    name: National INSPIRE spatial data portal
+    owner: Government of Bulgaria
+    kind: geospatial
+    region: Bulgaria
+    method: link
+    url: https://inspire.egov.bg/en
+    cadence: varies
+    terms: per dataset
+    status: to_verify
+  - id: procurement
+    name: Public Procurement Register open data (OCDS)
+    owner: Public Procurement Agency
+    kind: procurement
+    region: Bulgaria
+    method: link
+    url: https://www2.aop.bg/pp_opendata/
+    cadence: daily
+    terms: to verify
+    status: to_verify
