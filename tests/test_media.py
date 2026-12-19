@@ -520,3 +520,21 @@ def test_motion_render_argv_is_well_formed():
     argv = motion.render_argv(["npx", "-y", "hyperframes"], Path("/w/comp.html"), Path("/w/out.mp4"), fps=60)
     assert argv[:4] == ["npx", "-y", "hyperframes", "render"]
     assert "-c" in argv and "-o" in argv and argv[argv.index("--fps") + 1] == "60"
+
+
+def test_defense_screen_can_force_a_fresh_read(tmp_path):
+    from jarvis.dashboard.core import Core
+    from jarvis.dashboard.server import Dashboard
+    from tests.test_dashboard import parts, serve
+
+    agent, power, brain, ws = parts(tmp_path)
+    core = Core(agent, DEFAULTS, confirm_timeout=5)
+    d = serve(Dashboard(core, power, voice=None, port=0), brain, ws)
+    try:
+        # ?fresh=1 is accepted (defense.status takes a fresh flag); other screens ignore the query.
+        assert d.client.get("/api/x/defense", params={"fresh": "1"}).status_code == 200
+        assert d.client.get("/api/x/defense").status_code == 200
+    finally:
+        d.client.close()
+        d.stop()
+        core.close()

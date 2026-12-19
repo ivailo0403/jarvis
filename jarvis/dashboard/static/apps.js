@@ -1594,13 +1594,13 @@ SCREENS.tools = tools => {
 
 
 /* ---- module screens: each asks GET /api/x/<name> for what it has ---- */
-async function xstatus(name) { return api("/api/x/" + name); }
+async function xstatus(name, opts) { return api("/api/x/" + name + ((opts && opts.fresh) ? "?fresh=1" : "")); }
 const pill = (on, yes, no) => h("span", { class: "pill" + (on ? " on" : "") }, on ? yes : no);
 function xscreen(name, fill) {
   const wrap = h("div"), body = h("div");
   wrap.append(body);
-  const refresh = async () => {
-    let d; try { d = await xstatus(name); } catch (e) { body.textContent = ""; body.append(card(null, note(e.message, true))); return; }
+  const refresh = async opts => {
+    let d; try { d = await xstatus(name, opts); } catch (e) { body.textContent = ""; body.append(card(null, note(e.message, true))); return; }
     body.textContent = ""; fill(body, d, refresh);
   };
   wrap.refresh = refresh; refresh();
@@ -1811,20 +1811,49 @@ SCREENS.defense = tools => {
       h("span", { class: "d-mid" }, "failed sign-ins"), h("span", { class: "d-high" }, "threats")));
   };
 
-  const block = async (ip, un) => {
-    const j = await run("block_ip", un ? { ip, unblock: true } : { ip }, { wait: 120, quiet: true });
-    if (j && j.state === "done") { say(j.result); SCREENS.defense.ref && SCREENS.defense.ref(); }
+  // These actions pass through JARVIS's safety guard, which may ask "may I?" first. That question is
+  // published to the chat, but this screen has no chat, so the button looked dead. Show it right here.
+  const confirmBox = (ask, decide) => {
+    const shade = h("div", { class: "pickshade", role: "dialog", "aria-modal": "true", "aria-label": "Needs your OK" });
+    const close = () => { shade.remove(); document.removeEventListener("keydown", esc); };
+    const esc = e => { if (e.key === "Escape") { close(); decide(false); } };
+    const go = allow => () => { close(); decide(allow); };
+    shade.append(h("section", { class: "panel pickbox dconfirm" },
+      h("div", { class: "ph" }, h("h2", {}, "Needs your OK")),
+      h("div", { class: "pickbody" }, h("p", { class: "dcq" }, ask.summary),
+        h("div", { class: "fa" }, btn("Allow", go(true), "go"), btn("Not now", go(false), "sm")))));
+    shade.addEventListener("click", e => { if (e.target === shade) { close(); decide(false); } });
+    document.addEventListener("keydown", esc);
+    document.body.append(shade);
+  };
+  const done = j => { say((j.result || "").replace(/^ERROR:\s*/, ""), j.state === "failed"); SCREENS.defense.ref && SCREENS.defense.ref(); };
+  // Run a guarded tool and surface its "may I?" here. The live job updates arrive over SSE into A.jobs.
+  const guardedRun = async (tool, args) => {
+    const j0 = await run(tool, args, { wait: 1, quiet: true });
+    if (!j0) return;
+    if (j0.state === "done" || j0.state === "failed") return done(j0);
+    let answered = false, start = Date.now();
+    const tick = () => {
+      const j = A.jobs.get(j0.id) || j0;
+      if (j.ask && j.ask.id && !answered) {
+        answered = true;
+        confirmBox(j.ask, async allow => {
+          try { await api("/api/confirm", { id: j.ask.id, allow }); } catch (e) { say(e.message, true); return; }
+          if (allow) { say("Working…"); start = Date.now(); watch(); }
+          else say("Left as it is.");
+        });
+        return;  // stop polling until the answer; watch() resumes it
+      }
+      if (j.state === "done" || j.state === "failed") return done(j);
+      if (Date.now() - start < 180000) setTimeout(tick, 500);
+    };
+    const watch = () => { const w = () => { const j = A.jobs.get(j0.id); if (j && (j.state === "done" || j.state === "failed")) return done(j); if (Date.now() - start < 180000) setTimeout(w, 500); }; w(); };
+    tick();
   };
 
-  const mark = async args => {
-    const j = await run("defense_mark", args, { wait: 120, quiet: true });
-    if (j && j.state === "done") { say(j.result); SCREENS.defense.ref && SCREENS.defense.ref(); }
-  };
-
-  const guardAct = async (action, pid) => {
-    const j = await run("guard_mode", pid ? { action, pid } : { action }, { wait: 180, quiet: true });
-    if (j && j.state === "done") { say(j.result); SCREENS.defense.ref && SCREENS.defense.ref(); }
-  };
+  const block = (ip, un) => guardedRun("block_ip", un ? { ip, unblock: true } : { ip });
+  const mark = args => guardedRun("defense_mark", args);
+  const guardAct = (action, pid) => guardedRun("guard_mode", pid ? { action, pid } : { action });
 
   // Info: everything JARVIS has on one warning (tools/defense_info.py), in a panel over the screen.
   const when = t => t ? new Date(t * 1000).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "";
@@ -1935,7 +1964,14 @@ SCREENS.defense = tools => {
   const wrap = xscreen("defense", (body, d, refresh) => {
     SCREENS.defense.ref = refresh;
     tools.textContent = "";
-    tools.append(btn(showLow ? "Hide small stuff" : "Show everything", () => { showLow = !showLow; refresh(); }, "sm"), btn("Refresh", refresh, "sm"));
+    tools.append(
+      btn(showLow ? "Hide small stuff" : "Show everything", () => { showLow = !showLow; say(showLow ? "Showing small items too." : "Hiding single blocked packets."); refresh(); }, "sm"),
+      btn("Refresh", async () => {
+        say("Refreshing…");
+        await refresh({ fresh: true });
+        const hd = body.querySelector(".dhead"); if (hd) { hd.classList.add("flash"); setTimeout(() => hd.classList.remove("flash"), 900); }
+        say("Updated " + new Date().toLocaleTimeString() + ".");
+      }, "sm"));
     clearInterval(timer);
     timer = setInterval(() => { if (!document.body.contains(wrap)) { clearInterval(timer); return; } refresh(); }, 30000);
     const c = d.counts, [head, cls] = LV[d.level];

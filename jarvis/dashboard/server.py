@@ -214,7 +214,10 @@ class Dashboard:
             import importlib
 
             mod = importlib.import_module(f"..tools.{name}", __package__)
-            return 200, mod.status(self.core.agent.ctx)
+            import inspect
+
+            kw = {"fresh": True} if (query.get("fresh") or [""])[0] == "1" and "fresh" in inspect.signature(mod.status).parameters else {}
+            return 200, mod.status(self.core.agent.ctx, **kw)
         if path == "/api/contacts":
             from ..contacts import book
 
