@@ -3,9 +3,10 @@ from .registry import Registry, Risk, Tool, ToolContext
 
 
 NEWER = ("contacts", "mail", "messages", "business", "phone", "workshop", "upscayl", "obs", "music", "audiobooks", "openscad",
-         "sketch", "sync", "security", "motion", "recolour", "planner", "strix", "defense", "bulgaria")
+         "sketch", "sync", "security", "motion", "recolour", "planner", "strix", "defense", "bulgaria", "eye")
 # Each module with its own Apps screen; status(ctx) feeds the screen (GET /api/x/<name>).
-SCREEN_MODULES = ("workshop", "upscayl", "obs", "music", "audiobooks", "openscad", "sketch", "sync", "motion", "strix", "defense")
+SCREEN_MODULES = ("workshop", "upscayl", "obs", "music", "audiobooks", "openscad", "sketch", "sync", "motion", "strix", "defense",
+                  "eye")
 
 
 def build_registry(cfg: dict) -> Registry:
@@ -90,10 +91,15 @@ def build_registry(cfg: dict) -> Registry:
         from . import security
 
         security.register(reg)
-    if (cfg.get("mcp") or {}).get("servers"):  # plug-ins from MCP servers
+    servers = list((cfg.get("mcp") or {}).get("servers") or [])
+    if "eye" in enabled:  # Jarvis Eye's tools, once it is installed next to JARVIS (tools/eye.py)
+        from . import eye
+
+        servers = eye.servers(cfg)
+    if servers:  # plug-ins from MCP servers
         from . import mcp_client
 
-        reg.mcp = mcp_client.register(reg, cfg)
+        reg.mcp = mcp_client.register(reg, {**cfg, "mcp": {**(cfg.get("mcp") or {}), "servers": servers}})
     if "browser_open" in reg.tools:
         reg.tools.pop("open_url", None)  # one way to open a site, so the model can't pick the blind one
     return reg

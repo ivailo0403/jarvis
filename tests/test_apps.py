@@ -264,7 +264,7 @@ def test_every_app_and_button_has_an_icon(dash):
     wanted = set(re.findall(r'"[^"]*",\s*"([a-z0-9-]+)"\]', catalog))        # the last field of each app
     wanted |= set(re.findall(r'data-icon="([a-z0-9-]+)"', page))
     wanted |= set(re.findall(r'\bicon\("([a-z0-9-]+)"', page + apps_js))
-    assert len(re.findall(r'\["[a-z0-9]+", "[A-Z0-9]+", ', catalog)) == 30
+    assert len(re.findall(r'\["[a-z0-9]+", "[A-Z0-9]+", ', catalog)) == 31
     assert wanted and not wanted - have, f"missing icons: {sorted(wanted - have)}"
 
 

@@ -35,7 +35,7 @@ PAGE_HEADERS = {
     "Referrer-Policy": "no-referrer",
     "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; "
                                "script-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; "
-                               "font-src 'self'",
+                               "font-src 'self'; frame-src http://localhost:* http://127.0.0.1:*",  # the Jarvis Eye screen
 }
 
 

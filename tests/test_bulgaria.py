@@ -147,3 +147,40 @@ def test_registered_and_found_by_the_words_people_use():
         assert tool in [s.name for s in toolpick.pick(specs, ask, core + 2500)], ask
     off = build_registry({**DEFAULTS, "tools": {"disabled": ["bulgaria"]}})
     assert "bg_quakes" not in off.tools
+    assert "start" in toolpick.words("fire up Blender") and "fire" not in toolpick.words("fire up Blender")
+
+
+def test_border_tells_bulgaria_from_its_neighbours():
+    for town in ("Sofia", "Ruse", "Vidin", "Svilengrad", "Silistra", "Lom", "Burgas", "Petrich"):
+        assert BG.in_bulgaria(*BG.TOWNS[town]), town
+    # Just across the Danube, the southern border, the west, and the sea off Varna
+    for lat, lon in ((43.90, 25.97), (43.99, 22.94), (41.677, 26.555), (43.153, 22.586), (41.135, 24.888), (43.2, 28.3)):
+        assert not BG.in_bulgaria(lat, lon), (lat, lon)
+
+
+def test_fires_across_the_border_are_not_counted_as_bulgaria(service, ctx, monkeypatch):
+    (Path(ctx.data_dir) / "firms.key").write_text("abc123\n", encoding="utf-8")
+    giurgiu = "43.90,25.97,330.1,0.4,0.4,2026-12-19,0112,N,VIIRS,n,2.0NRT,290.1,80.0,N\n"  # across the Danube from Ruse
+    edirne = "41.677,26.555,330.1,0.4,0.4,2026-12-19,0112,N,VIIRS,n,2.0NRT,290.1,60.0,N\n"  # Turkey, near Svilengrad
+    monkeypatch.setattr(BG, "_get", lambda url, query=None, *, text=False: FIRMS_CSV + giurgiu + edirne)
+    out = BG.bg_fires(ctx)
+    assert out.splitlines()[0].startswith("3 satellite fire detections in Bulgaria")
+    assert "Ruse" not in out and "Svilengrad" not in out
+
+
+def test_air_warning_only_counts_the_hours_still_to_come(service, ctx, monkeypatch):
+    reply = {"current": {"time": "2026-12-19T18:45", "european_aqi": 30.0},
+             "hourly": {"time": ["2026-12-19T08:00", "2026-12-19T09:00", "2026-12-19T19:00", "2026-12-19T20:00"],
+                        "european_aqi": [90, 85, 32, 35]}}
+    monkeypatch.setattr(BG, "_get", lambda url, query=None, *, text=False: reply)
+    out = BG.bg_air(ctx, "Sofia")
+    assert "gets worse" not in out  # the bad morning is over
+    reply["hourly"]["european_aqi"][3] = 61
+    assert "up to 61 (poor)" in BG.bg_air(ctx, "Sofia")
+
+
+def test_quakes_across_the_border_say_so(service, ctx):
+    out = BG.bg_quakes(ctx, now=NOW)
+    lines = out.splitlines()
+    assert "(outside Bulgaria)" not in lines[1]  # near Pernik
+    assert "(outside Bulgaria)" in lines[2]  # Vrancea, Romania
