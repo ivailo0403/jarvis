@@ -1688,7 +1688,12 @@ SCREENS.strix = tools => {
   const sev = s => h("i", { class: "tag" }, (s || "?").slice(0, 4).toUpperCase());
   return xscreen("strix", (body, d, refresh) => {
     tools.textContent = "";
-    tools.append(btn("Open runs folder", () => openPath(d.folder), "sm"), btn("Refresh", refresh, "sm"));
+    tools.append(btn("Open runs folder", () => openPath(d.folder), "sm"),
+      btn("Strix dashboard", async () => {
+        await run("strix_dashboard", {}, { wait: 8, quiet: true });
+        say("Opening Strix's dashboard in your browser…");
+      }, "sm", "Strix's own web view of your runs, live and finished"),
+      btn("Refresh", refresh, "sm"));
     body.append(card("Connection", h("div", { class: "sstats" },
       stat("Strix", d.installed ? "found" : "not found"), stat("AI model", d.model || "not set"), stat("Key", d.model === "local/jarvis" ? "not needed" : (d.key ? "ready" : "missing"))),
       d.installed ? null : note("Set strix.command in config.yaml to Strix's strix.exe (the one in its .venv folder).", true),
@@ -1711,13 +1716,37 @@ SCREENS.strix = tools => {
       fld("Mode", sel("mode", [["quick", "Quick"], ["standard", "Standard"], ["deep", "Deep (slow)"]], "quick")),
       fld("Budget (USD)", inp("budget", { type: "number", min: "0.1", step: "0.1", value: String(d.budget) })),
       fld("Focus (optional)", inp("instruction", { placeholder: "e.g. check the login and file upload" }), "", "wide"),
-      h("div", { class: "acts" }, h("button", { class: "ib go", type: "submit" }, "Start scan")));
-    body.append(card("New scan", f, note("Your own code folders and repos scan straight away. For a live web app or host, approving the scan also authorizes that target — do it only for something you own or have permission to test. Docker Desktop must be running.")),
+      h("div", { class: "acts" }, h("button", { class: "ib go", type: "submit" }, "Start scan"),
+        btn("Open live terminal", async () => {
+          const v = values(f);
+          await run("strix_terminal", { target: v.target || undefined, mode: v.mode, instruction: v.instruction || undefined });
+          say("Opening Strix's live terminal — approve the prompt, then watch it in the new window.");
+        }, "", "Strix's own full-screen terminal: watch the agents and type instructions to them")));
+    body.append(card("New scan", f,
+      note("Start scan runs quietly and brings the findings back here. Open live terminal opens Strix's real terminal in its own window, like running it yourself: you watch the agents and type more instructions to them, and the run and report still land here. Leave the target empty to choose it inside the terminal."),
+      note("Your own code folders and repos scan straight away. For a live web app or host, approving also authorizes that target — do it only for something you own or have permission to test. Docker Desktop must be running.")),
       jobsBox("strix"));
+    // A run's findings and full report, read right here in JARVIS (not only as a file to open elsewhere).
+    const reportBox = h("div");
+    const showReport = async r => {
+      const title = "Report — " + (r.target || r.name);
+      reportBox.textContent = "";
+      reportBox.append(card(title, note("Loading the report…")));
+      const job = await run("strix_report", { run: r.name }, { wait: 20, quiet: true });
+      reportBox.textContent = "";
+      reportBox.append(card(title,
+        h("pre", { style: "white-space:pre-wrap;word-break:break-word;max-height:60vh;overflow:auto;margin:0;font:12px/1.5 ui-monospace,Consolas,monospace" },
+          job && job.state === "done" ? job.result : "Couldn't load this report."),
+        h("div", { class: "acts" },
+          r.report ? btn("Open the file", () => openPath(r.report), "sm") : null,
+          btn("Close", () => { reportBox.textContent = ""; }, "sm"))));
+      reportBox.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    };
     if (d.runs.length) body.append(card("Runs", h("div", { class: "recent" }, d.runs.map(r => h("div", { class: "frow" },
       sev(r.worst || (r.findings ? "" : "ok")),
       h("div", { class: "fn" }, h("span", {}, (r.target || r.name) + " — " + r.findings + " finding(s), " + r.status), h("small", {}, ago(r.mtime))),
-      h("div", { class: "fa" }, r.report ? btn("Report", () => openPath(r.report), "sm") : null, btn("Folder", () => openPath(r.folder), "sm")))))));
+      h("div", { class: "fa" }, btn("Report", () => showReport(r), "sm"), btn("Folder", () => openPath(r.folder), "sm")))))));
+    body.append(reportBox);
     if (d.findings.length) body.append(card("Findings in the newest run", h("div", {}, d.findings.map(x => h("div", { class: "frow" },
       sev(x.severity), h("div", { class: "fn" }, h("span", {}, x.title)))))));
   });

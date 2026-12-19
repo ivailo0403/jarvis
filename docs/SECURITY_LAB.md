@@ -146,9 +146,23 @@ add `security` to `tools.disabled` in config to hide it). Until the VM is set up
 ## Strix (AI pentesting agents)
 
 [Strix](https://github.com/usestrix/strix) is connected as its own screen, **Apps → Strix**,
-and as tools JARVIS can use: `strix_scan`, `strix_model`, `strix_runs` and `strix_report`. Strix runs
-on Windows itself (not in the Kali VM), with its agents inside Strix's own Docker sandbox, so
-Docker Desktop must be running.
+and as tools JARVIS can use: `strix_scan`, `strix_terminal`, `strix_dashboard`, `strix_model`,
+`strix_runs` and `strix_report`. Strix runs on Windows itself (not in the Kali VM), with its agents
+inside Strix's own Docker sandbox, so Docker Desktop must be running.
+
+There are two ways to run it:
+
+- **Start scan** (`strix_scan`) runs Strix quietly in the background (`--non-interactive`) and
+  brings the findings back to JARVIS. Good for voice, chat, and "just tell me what it found".
+- **Open live terminal** (`strix_terminal`) opens Strix's own full-screen terminal in a window of
+  its own, exactly as when you run Strix yourself: you watch the agents work and type more
+  instructions to them while it runs. The AI key is handed to that window's process only, never
+  saved into your Windows environment. The run still lands in Strix's runs folder, so its findings
+  and report appear on the Strix screen afterwards. Leave the target empty to pick it inside the
+  terminal. In this mode Strix's own budget cap isn't passed, so watch the cost in the terminal.
+
+**Strix dashboard** (`strix_dashboard`) starts `strix view`, Strix's own web page of your runs (live
+and finished), and opens it in the browser; close its small terminal window to stop it.
 
 - **Targets.** A folder of your own code (inside JARVIS's allowed folders) or a git repository
   URL is reviewed as code, with no authorization needed. Any other URL, host or IP is a live
@@ -158,20 +172,31 @@ Docker Desktop must be running.
   so approve only for a site or server you own or have written permission to test. A target you
   already authorized just reuses its grant. Every live run is logged, and you can revoke a target
   on the Security lab screen like any other.
-- **Asking first.** `strix_scan` always shows Allow / Refuse before it starts, and can never be
-  auto-approved.
+- **Asking first.** `strix_scan` and `strix_terminal` always show Allow / Refuse before they start,
+  and can never be auto-approved. Approving the terminal on a live target authorizes it the same way.
 - **Setup.** Install Strix yourself (its own installer, or `pipx install strix-agent`), then in
   `config.yaml` set `strix.command` to its `strix.exe`.
 - **AI model.** Pick it on the Strix screen, or tell JARVIS ("use DeepSeek V4 Pro for Strix"); the
   choice is kept in `data/settings.json`. The list starts with **My own LLM**: JARVIS's local model
   (`brain.local`, e.g. llama.cpp on this PC), free and private, but slower, shared with JARVIS
-  (he waits while Strix uses it), and its context window is usually far too small to hold a scan (a real scan can send 50k+ tokens), so most scans fail with a context-size error on it — use it only for very small targets, otherwise a cloud model. Then JARVIS's own OpenRouter models (and any added
-  under `brain.openrouter.models`), plus `strix.models` for other providers. A model that starts
-  with `openrouter/` uses JARVIS's OpenRouter key (`data/openrouter.key` or `OPENROUTER_API_KEY`)
-  first; any other model uses `LLM_API_KEY`. One scan can also use another model (`model_id`). The key goes to Strix in its environment
-  only. `strix.max_budget_usd` (default 2) caps what one scan may spend.
+  (he waits while Strix uses it), and its context window is usually far too small to hold a scan (a real scan can send 50k+ tokens), so most scans fail with a context-size error on it — use it only for very small targets, or point `brain.local` at a model server started with a much larger context, otherwise a cloud model. Then JARVIS's own OpenRouter models (and any added
+  under `brain.openrouter.models`), then these extra providers:
+  - **GLM-5.3 (OpenRouter)** — `openrouter/z-ai/glm-5.3`, on JARVIS's OpenRouter key.
+  - **ChatGPT (your subscription)** — `chatgpt/gpt-5.4`. Uses your ChatGPT sign-in, no key: run
+    `strix auth login chatgpt` once in a terminal first.
+  - **Claude Haiku 5.5 / Claude Sonnet 5.5** — `anthropic/claude-haiku-5-5`,
+    `anthropic/claude-sonnet-5-5`, on JARVIS's Anthropic key (`data/anthropic.key` or
+    `ANTHROPIC_API_KEY`). Anthropic refuses security-testing requests until your account passes
+    its Cyber Verification Program, so these may be refused until then.
+
+  Plus `strix.models` for other providers. A model that starts with `openrouter/` uses JARVIS's
+  OpenRouter key (`data/openrouter.key` or `OPENROUTER_API_KEY`) first; `anthropic/` uses JARVIS's
+  Anthropic key; `chatgpt/` needs none; any other model uses `LLM_API_KEY`. One scan can also use
+  another model (`model_id`). The key goes to Strix in its environment only.
+  `strix.max_budget_usd` (default 2) caps what one background scan may spend.
 - **Results** stay in Strix's own `strix_runs` folder (default `data/strix/strix_runs`); the
-  screen lists each run, its findings by severity, and opens the report.
+  screen lists each run with its findings by severity, and **Report** shows the run's findings and
+  full report right inside JARVIS (with a button to open the file itself).
 
 ## Out of scope — on purpose, for good
 
