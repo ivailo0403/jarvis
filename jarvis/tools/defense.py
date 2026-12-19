@@ -859,10 +859,10 @@ def watch(ctx: ToolContext) -> Watch:
 
 
 # ---------------------------------------------------------------- the screen, the tools, the alerts
-def status(ctx: ToolContext) -> dict:
+def status(ctx: ToolContext, fresh: bool = False) -> dict:
     from . import guardmode
 
-    return {**watch(ctx).report(int(conf(ctx.cfg).get("hours", 24))), "guard": guardmode.status(ctx)}
+    return {**watch(ctx).report(int(conf(ctx.cfg).get("hours", 24)), fresh=fresh), "guard": guardmode.status(ctx)}
 
 
 def _when(t: float) -> str:
