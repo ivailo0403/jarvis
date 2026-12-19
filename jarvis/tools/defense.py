@@ -441,10 +441,11 @@ HUNT_CHANNELS = ("Security", "System", "Microsoft-Windows-Sysmon/Operational", "
                  "Microsoft-Windows-TerminalServices-LocalSessionManager/Operational", "Microsoft-Windows-Windows Firewall With Advanced Security/Firewall")
 HUNT_LEVEL = {"crit": "high", "critical": "high", "high": "high", "med": "medium", "medium": "medium", "low": "low"}
 HUNT_KEEP_DAYS = 7
-HUNT_PARSER = 2  # bump when parse_hayabusa learns something: the next hunt re-reads the last day with it
+HUNT_PARSER = 3  # bump when parse_hayabusa learns something: the next hunt re-reads the last day with it
 # Hayabusa's generic "(Sysmon Alert)" rules fire on every Sysmon event that sysmon-modular tags: hundreds a day
 # on a normal PC (measured: ~1,100 of ~1,700 medium/high hits in one day). The specific Sigma rules stay.
 HUNT_IGNORE_DEFAULT = ("(Sysmon Alert)",)
+HUNT_FIELDS_PER_RULE = 5  # hits per rule that keep every event field for the Info panel
 
 
 PROC_KEYS = ("Proc", "Image", "SrcProc", "Path", "TgtProc")
@@ -505,6 +506,8 @@ def parse_hayabusa(lines: list[str], ignore: tuple[str, ...] | list[str] = ()) -
             pid = int(raw_pid, 16) if raw_pid.lower().startswith("0x") else int(raw_pid)  # Security 4688 writes hex
         except (TypeError, ValueError):
             pid = 0
+        fields = _fields(details)
+        extra = _fields(r.get("ExtraFieldInfo"))
         if isinstance(details, dict):
             details = " ¦ ".join(f"{k}: {v}" for k, v in details.items() if v not in ("", "-", None))
         tactics = r.get("MitreTactics") or []
@@ -514,7 +517,24 @@ def parse_hayabusa(lines: list[str], ignore: tuple[str, ...] | list[str] = ()) -
         out.append({"t": _iso(stamp), "rule": str(r.get("RuleTitle", "?")), "level": level,
                     "channel": str(r.get("Channel", "")), "event": r.get("EventID", ""), "record": r.get("RecordID", ""),
                     "details": str(details or "")[:400], "tactics": list(tactics)[:4], "rule_id": str(r.get("RuleID", "")),
-                    "proc": proc, "pid": pid})
+                    "proc": proc, "pid": pid, "fields": fields, "extra": extra, "computer": str(r.get("Computer", ""))[:80],
+                    "techniques": [str(x) for x in (r.get("MitreTags") or [])][:8] if isinstance(r.get("MitreTags"), list)
+                    else [t.strip() for t in str(r.get("MitreTags") or "").split("¦") if t.strip()][:8],
+                    "rule_file": str(r.get("RuleFile", ""))[:120], "author": str(r.get("RuleAuthor", ""))[:120]})
+    return out
+
+
+def _fields(d, keys: int = 40, chars: int = 600, total: int = 3000) -> dict:
+    """An event's fields for the Info panel, trimmed so a week of detections stays small."""
+    if not isinstance(d, dict):
+        return {}
+    out, used = {}, 0
+    for k, v in list(d.items())[:keys]:
+        if v in ("", "-", None) or used >= total:
+            continue
+        v = str(v)[:min(chars, total - used)]
+        out[str(k)[:60]] = v
+        used += len(v)
     return out
 
 
@@ -596,6 +616,12 @@ class Hunt:
             new = [d for d in found if (d["rule"], d["channel"], str(d["record"])) not in seen]
             keep = now - HUNT_KEEP_DAYS * 86400
             st["items"] = sorted([d for d in st["items"] + new if d["t"] >= keep], key=lambda d: d["t"], reverse=True)[:2000]
+            per_rule: Counter = Counter()
+            for d in st["items"]:  # every field of the newest few hits of each rule; older ones keep the summary
+                per_rule[d["rule"]] += 1
+                if per_rule[d["rule"]] > HUNT_FIELDS_PER_RULE:
+                    d.pop("fields", None)
+                    d.pop("extra", None)
             st.update({"last": now, "ran": now, "logs": got, "note": "" if got else "no logs could be read (Event Log Readers?)",
                        "new": len(new)})
             _save(self.path, st)
@@ -721,6 +747,7 @@ class Watch:
         self.lookup = lookup or Lookup(folder(ctx) / "ipinfo.json", bool(c.get("ip_lookup", True)), token=str(c.get("ipinfo_token") or ""))
         self.hunt = hunt or Hunt(ctx)
         self.cached: tuple[float, int, dict] | None = None
+        self.evidence: dict = {}
         self.lock = threading.Lock()
 
     def _powershell(self, hours: int) -> dict:
@@ -768,6 +795,9 @@ class Watch:
         items += netsensors.incidents(mt, su, raw.get("conns") or [], local_kind)
         marks.apply(items)
         items.sort(key=lambda i: i["last"], reverse=True)
+        # Everything behind the incidents, for the Info panel (defense_info.py): kept in memory only.
+        self.evidence = {"at": now, "since": since, "drops": drops, "raw": raw, "maltrail": mt, "suricata": su,
+                         "sigma": self.hunt.detections(since), "items": items}
         budget = [int(conf(self.ctx.cfg).get("lookups_per_refresh", 25))]
         for i in items:
             if i["ip"]:
