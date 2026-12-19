@@ -253,14 +253,17 @@ services: []
 #   timeout: 900        # seconds
 
 # Strix (github.com/usestrix/strix): AI agents that test your own code and web apps for security
-# holes, in their own Docker sandbox. JARVIS starts its scans and shows the findings (Apps > Strix).
-# Live web targets need a grant from the security lab first (authorize_target), like nmap or sqlmap.
+# holes, in their own Docker sandbox. JARVIS starts its scans and shows the findings and reports
+# (Apps > Strix). "Open live terminal" opens Strix's own interactive terminal in a window, to watch
+# the agents and type to them. For a live web target, approving the scan or terminal authorizes it.
+# The picker already lists JARVIS's OpenRouter models plus GLM-5.3, ChatGPT (subscription) and
+# Claude Haiku/Sonnet; add any others under models.
 # strix:
 #   command: C:/Users/you/strix/.venv/Scripts/strix.exe   # Strix's own program
 #   model: openrouter/deepseek/deepseek-v4.1-flash         # the starting model; change it on the Strix screen
-#   models: {}            # extra choices for the picker, e.g. {"anthropic/claude-sonnet-5-5": "Sonnet (own key)"}
+#   models: {}            # extra choices for the picker, e.g. {"openai/gpt-5.4-mini": "GPT mini (LLM_API_KEY)"}
 #   folder: ""            # where strix_runs is kept (empty = data/strix)
-#   max_budget_usd: 2     # the most one scan may spend on its AI model
+#   max_budget_usd: 2     # the most one background scan may spend on its AI model
 #   timeout: 7200         # seconds
 
 # Plug-ins: tools from MCP servers (pip install -r requirements-mcp.txt). Each server's tools

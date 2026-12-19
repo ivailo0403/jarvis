@@ -84,7 +84,7 @@ GROUPS = [
     ("Security lab", {"lab_status", "list_authorizations", "authorize_target", "revoke_authorization",
                       "nmap_scan", "run_sqlmap", "msf_run", "hashcat_crack", "wifi_scan", "wifi_capture",
                       "analyze_file", "decompile_apk"}),
-    ("Strix", {"strix_scan", "strix_model", "strix_runs", "strix_report"}),
+    ("Strix", {"strix_scan", "strix_terminal", "strix_dashboard", "strix_model", "strix_runs", "strix_report"}),
     ("Defense", {"intrusion_report", "block_ip", "defense_mark", "guard_mode"}),
     ("Documents", {"search_documents", "documents_index"}),
     ("Day", {"weather", "briefing", "remind_me", "set_timer", "reminders", "get_time"}),
@@ -95,7 +95,7 @@ PLUGIN_GROUPS = {"concat": "Video", "desktop": "Screen and keyboard"}  # plug-in
 # (the browser insists on one thread, and the graphics card does one big job at a time).
 INSTANT = {"workshop_prices", "obs", "music", "syncthing", "open_app", "open_with", "open_web", "close_app", "focus_window", "list_running", "calculate", "materials",
            "get_time", "system_status", "usage_report", "ai_call", "phone_line", "call_log", "weather", "briefing", "remind_me", "set_timer", "reminders", "make_offer",
-           "lab_status", "list_authorizations", "strix_model", "strix_runs", "strix_report", "intrusion_report"}
+           "lab_status", "list_authorizations", "strix_model", "strix_runs", "strix_report", "strix_terminal", "strix_dashboard", "intrusion_report"}
 
 
 # Which Apps screen a tool's live run belongs on, so a run JARVIS does from voice or chat shows up on
@@ -116,7 +116,8 @@ APP_FOR = {
     "list_authorizations": "security", "authorize_target": "security", "revoke_authorization": "security",
     "nmap_scan": "security", "run_sqlmap": "security", "msf_run": "security", "hashcat_crack": "security",
     "wifi_scan": "security", "wifi_capture": "security", "analyze_file": "security", "decompile_apk": "security",
-    "strix_scan": "strix", "strix_model": "strix", "strix_runs": "strix", "strix_report": "strix",
+    "strix_scan": "strix", "strix_terminal": "strix", "strix_dashboard": "strix",
+    "strix_model": "strix", "strix_runs": "strix", "strix_report": "strix",
     "intrusion_report": "defense", "block_ip": "defense", "defense_mark": "defense", "guard_mode": "defense",
 }
 # Tools whose run can leave a file or picture worth showing on its card; others skip the folder scan,
