@@ -56,6 +56,9 @@ ALSO = {
     "doc": "document", "docs": "document", "pdf": "document",
     "price": "materials offer store", "quote": "offer", "paint": "materials picture",
     "forecast": "weather", "rain": "weather", "news": "briefing",
+    "earthquake": "earthquakes bulgaria", "quake": "earthquakes", "quakes": "earthquakes",
+    "smog": "air quality", "pollution": "air quality", "aqi": "air quality",
+    "wildfire": "fires", "fire": "fires", "bulgarian": "bulgaria",
     "bug": "code", "program": "code", "programming": "code", "coding": "code", "repo": "code repository",
     "github": "code repository", "refactor": "code", "feature": "code", "pr": "code publish pull",
 }

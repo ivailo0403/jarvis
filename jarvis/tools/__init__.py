@@ -3,7 +3,7 @@ from .registry import Registry, Risk, Tool, ToolContext
 
 
 NEWER = ("contacts", "mail", "messages", "business", "phone", "workshop", "upscayl", "obs", "music", "audiobooks", "openscad",
-         "sketch", "sync", "security", "motion", "recolour", "planner", "strix", "defense")
+         "sketch", "sync", "security", "motion", "recolour", "planner", "strix", "defense", "bulgaria")
 # Each module with its own Apps screen; status(ctx) feeds the screen (GET /api/x/<name>).
 SCREEN_MODULES = ("workshop", "upscayl", "obs", "music", "audiobooks", "openscad", "sketch", "sync", "motion", "strix", "defense")
 
@@ -70,6 +70,10 @@ def build_registry(cfg: dict) -> Registry:
         from . import briefing
 
         briefing.register(reg)
+    if "bulgaria" in enabled:  # earthquakes, air quality and fires in Bulgaria from public data
+        from . import bulgaria
+
+        bulgaria.register(reg)
     if (cfg.get("pictures") or {}).get("command"):  # only once picture making is set up on this PC
         from . import draw
 
