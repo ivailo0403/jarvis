@@ -1797,6 +1797,88 @@ SCREENS.defense = tools => {
     if (j && j.state === "done") { say(j.result); SCREENS.defense.ref && SCREENS.defense.ref(); }
   };
 
+  // Info: everything JARVIS has on one warning (tools/defense_info.py), in a panel over the screen.
+  const when = t => t ? new Date(t * 1000).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "";
+  const LABEL = k => k === "t" ? "When" : k.replace(/_/g, " ").replace(/^./, c => c.toUpperCase());
+  const val = (k, v) => v == null || v === "" ? null : typeof v === "boolean" ? (v ? "yes" : "no")
+    : /^(t|last|first|started|modified|created|collected_at|since)$/.test(k) && typeof v === "number" ? when(v)
+    : k === "size" ? size(v) : Array.isArray(v) ? (v.length ? v.map(x => typeof x === "object" ? JSON.stringify(x) : String(x)).join(", ") : null)
+    : typeof v === "object" ? JSON.stringify(v) : String(v);
+  const kv = (o, skip) => { const rows = Object.entries(o || {}).filter(([k, v]) => !(skip || []).includes(k) && val(k, v) != null);
+    return rows.length ? h("div", { class: "dkv" }, rows.map(([k, v]) => [h("b", {}, LABEL(k)), h("span", {}, val(k, v))])) : null; };
+  const links = ls => ls && ls.length ? h("div", { class: "dlinks" }, ls.map(l => h("a", { href: l.url, target: "_blank", rel: "noopener noreferrer" }, l.name))) : null;
+  const sect = (title, ...kids) => kids.flat().some(k => k) ? h("section", { class: "dinfo-s" }, h("h4", {}, title), ...kids) : null;
+  const records = d => {
+    const rs = d.records || [];
+    if (!rs.length) return null;
+    return sect(`Every record behind it (${d.records_total}${d.records_total > rs.length ? ", newest " + rs.length + " shown" : ""})`,
+      h("div", { class: "drecs" }, rs.map((r, n) => {
+        const head = [when(r.t), r.program || r.account || r.trail || r.signature || r.file || r.port || r.remote || r.log || ""].filter(Boolean).join(" · ");
+        const flat = Object.fromEntries(Object.entries(r).filter(([k]) => !["fields", "more_fields"].includes(k)));
+        return h("details", { open: n < 3 || null }, h("summary", {}, head || "record " + (n + 1)), kv(flat),
+          r.fields ? h("div", {}, h("small", { class: "dsub" }, "Event fields"), kv(r.fields)) : null,
+          r.more_fields ? h("div", {}, h("small", { class: "dsub" }, "More fields"), kv(r.more_fields)) : null);
+      })));
+  };
+  const program = p => h("details", { open: true, class: "dprog" },
+    h("summary", {}, p.name + (p.running && p.running.length ? "  · running now" : p.exists ? "" : "  · not on disk any more")),
+    kv({ path: p.path, exists: p.exists, size: p.size, created: p.created, modified: p.modified, sha256: p.sha256,
+      unusual_folder: p.odd_place || null,
+      signature: p.signature ? `${p.signature.status}${p.signature.signer ? " · " + p.signature.signer : ""}` : (p.exists ? "not checked" : null),
+      signed_by_authority: p.signature && p.signature.issuer, signature_valid_until: p.signature && p.signature.valid_until }),
+    (p.running || []).map(r => h("div", { class: "drun" }, h("small", { class: "dsub" }, `Running as pid ${r.pid}`),
+      kv({ status: r.status, user: r.user, started: r.started, command_line: r.cmdline,
+        started_by: (r.parents || []).map(x => `${x.name} (pid ${x.pid})`).join(" ← "),
+        connections: (r.connections || []).map(c => `${c.remote} ${c.status}`).join(", ") }))),
+    links(p.links));
+  const info = async i => {
+    const shade = h("div", { class: "pickshade", role: "dialog", "aria-modal": "true", "aria-label": "Everything about this warning" });
+    const body = h("div", { class: "pickbody dinfo" }, note("Gathering everything about it..."));
+    const close = () => { shade.remove(); document.removeEventListener("keydown", esc); };
+    const esc = e => { if (e.key === "Escape") close(); };
+    const acts = h("span", { class: "fa" }), title = h("h2", {}, WHAT[i.kind] || i.kind);
+    shade.append(h("section", { class: "panel pickbox dinfobox" }, h("div", { class: "ph" }, title, acts, btn("Close", close, "sm")), body));
+    shade.addEventListener("click", e => { if (e.target === shade) close(); });
+    document.addEventListener("keydown", esc);
+    document.body.append(shade);
+    let d;
+    try { d = await api("/api/defense/info?key=" + encodeURIComponent(i.key)); } catch (e) { body.textContent = ""; body.append(note(e.message, true)); return; }
+    body.textContent = "";
+    if (d.error) { body.append(note(d.error, true)); return; }
+    const text = JSON.stringify(d, null, 2);
+    acts.append(btn("Copy all", () => { navigator.clipboard && navigator.clipboard.writeText(text); say("Copied everything about this warning"); }, "sm"),
+      h("a", { class: "ib sm", href: URL.createObjectURL(new Blob([text], { type: "application/json" })), download: `defense-${i.kind}-${Math.round(d.collected_at)}.json` }, "Save"));
+    const inc = d.incident, a = d.address, g = d.guard || {};
+    body.append(...[
+      h("div", { class: "dinfo-top" }, lvTag(d.level), h("b", {}, inc.rule || inc.detail),
+        h("small", {}, `${inc.count} time(s) · first ${when(inc.first)} · last ${when(inc.last)}`)),
+      sect("What it means", h("p", {}, d.what_it_means), d.what_to_do ? h("p", { class: "dtodo" }, d.what_to_do) : null),
+      sect("The warning", kv(inc, ["key", "pidpaths", "info", "sample"]), inc.sample ? h("pre", { class: "dlog" }, inc.sample) : null),
+      a ? sect("The other side's address", kv({ address: a.ip, ip_version: a.version ? "IPv" + a.version : "", network_kind: a.local,
+        reverse_dns: a.reverse_dns, hostname: a.host, place: a.where, city: a.city, country: a.country, network_owner: a.org, asn: a.asn,
+        latitude: a.lat, longitude: a.lon, blocked_by_you: a.blocked_by_you, blocked_by_guard: a.blocked_by_guard,
+        packets_dropped: a.firewall_drops, protocols: Object.entries(a.protocols || {}).map(([k, v]) => `${k} ${v}`).join(", "),
+        ports_tried: (a.ports_tried || []).map(p => `${p.port} (${p.times}×)`).join(", "), failed_sign_ins: a.failed_signins,
+        connected_now: (a.connected_now || []).map(c => `${c.program} pid ${c.pid} ${c.local_port}→${c.remote_port}`).join(", "),
+        on_bad_lists: (a.on_bad_lists || []).join("; ") }),
+        (a.other_warnings || []).length ? h("div", {}, h("small", { class: "dsub" }, "Other warnings from this address"),
+          h("div", { class: "drecs" }, a.other_warnings.map(o => h("div", { class: "dline" }, lvTag(o.level), ` ${o.what} · ${o.count}× · ${when(o.last)}`)))) : null,
+        links(a.links), a.links && a.links.length ? note("These sites only see the address when you open a link.") : null) : null,
+      d.rule ? sect("The rule", kv(d.rule)) : null,
+      (d.programs || []).length ? sect("Programs involved", d.programs.map(program)) : null,
+      sect("Touched", kv({ files: (d.files || []).join("\n"), registry_keys: (d.registry || []).join("\n"), accounts: (d.accounts || []).join(", "),
+        other_addresses: (d.other_addresses || []).join(", ") })),
+      sect("Guard mode", kv({ guard_now: g.mode, automatic_guard: g.setting, guard_acts_on_this: g.would_act, address_blocked_by_guard: g.blocked,
+        frozen: (g.frozen || []).map(f => `${(f.path || "").split("\\").pop()} pid ${f.pid}`).join(", ") }),
+        (g.history || []).length ? h("div", { class: "drecs" }, g.history.map(x => h("div", { class: "dline" }, `${when(x.t)}  ${x.what}`))) : null),
+      records(d),
+      (d.timeline || []).length ? sect("Timeline around it (same address or programs, ±10 min)",
+        h("div", { class: "drecs" }, d.timeline.map(x => h("div", { class: "dline" }, h("code", {}, when(x.t)), ` ${x.source}: ${x.what}`)))) : null,
+      sect("Look it up", links(d.links)),
+      note(`Collected ${when(d.collected_at)} on this PC. Nothing here leaves the PC unless you copy, save or open a link.`)].filter(Boolean));
+  };
+  const infoBtn = i => i.key ? btn("Info", () => info(i), "sm", "Everything JARVIS knows about this warning") : null;
+
   // Guard mode (tools/guardmode.py): Guard starts by itself on a real alarm; Lockdown only when you press it.
   const guardCard = g => {
     if (!g) return null;
@@ -1856,7 +1938,7 @@ SCREENS.defense = tools => {
         h("span", { title: i.detail }, i.rule, h("small", {}, (i.known ? "normal on this PC since setup, not alerted. " : "") + (i.sample || ""))),
         h("span", { class: "dtac" }, (i.tactics || []).map(t => h("em", {}, t))),
         h("span", {}, i.count + "×"), h("span", {}, ago(i.last)),
-        h("span", { class: "fa" }, i.marked ? btn("Alert again", () => mark({ action: "not_normal", rule: i.rule, program: i.proc }), "sm")
+        h("span", { class: "fa" }, infoBtn(i), i.marked ? btn("Alert again", () => mark({ action: "not_normal", rule: i.rule, program: i.proc }), "sm")
           : i.dismissed ? btn("Undo", () => mark({ action: "undismiss", key: i.key }), "sm")
           : !i.known && i.proc ? btn("Mark normal", () => mark({ action: "normal", rule: i.rule, program: i.proc }), "sm",
             "Checked it and it's fine: stop alerting on this rule from " + i.proc + " (other programs still alert)")
@@ -1872,7 +1954,7 @@ SCREENS.defense = tools => {
         h("span", { title: i.detail }, WHAT[i.kind] || i.kind, h("small", {}, i.detail)),
         h("code", {}, i.ip || "—"), h("span", { class: "dwhere" }, where(i) || "—"),
         h("span", {}, String(i.count)), h("span", {}, ago(i.last)),
-        h("span", { class: "fa" }, i.ip && !(i.info && i.info.local && i.kind !== "inbound")
+        h("span", { class: "fa" }, infoBtn(i), i.ip && !(i.info && i.info.local && i.kind !== "inbound")
           ? (i.blocked ? btn("Unblock", () => block(i.ip, true), "sm") : btn("Block", () => block(i.ip), "sm")) : null,
           i.ip ? btn("Copy", () => { navigator.clipboard && navigator.clipboard.writeText(i.ip); say("Copied " + i.ip); }, "sm") : null,
           i.dismissed ? btn("Undo", () => mark({ action: "undismiss", key: i.key }), "sm")

@@ -19,6 +19,18 @@ acts against the other side.
 | Open doors | programs listening for the network (not only for this PC) |
 | Blocked by you | the addresses you blocked from here |
 
+**Info** on any warning opens everything JARVIS has on it: what it means and what to do; every record
+behind it (each dropped packet, each failed sign-in with the account and how, each Sigma hit with all its
+event fields such as command line, parent program, user, hashes and target file or registry key, each bait
+read, each Maltrail or Suricata hit); the other side's address (place, network owner, reverse DNS, ports
+tried, other warnings from it, whether it is blocked, links to AbuseIPDB, VirusTotal, GreyNoise, Shodan and
+Talos); every program involved (path, size, SHA-256, signature, unusual folder, and if it runs now its
+command line, user, parent chain and connections); files, registry keys and accounts touched; what Guard
+did; and a timeline of everything with the same address or programs ten minutes either side. *Copy all*
+and *Save* give the lot as JSON. It is gathered on this PC only; the lookup sites see an address or a file
+hash only if you open their link (files are never uploaded). The newest five hits of each Sigma rule keep
+every event field; older ones keep a summary.
+
 How things are judged:
 
 - **Port scan** (medium): one address tried 10 or more different ports within 2 minutes, and the firewall
